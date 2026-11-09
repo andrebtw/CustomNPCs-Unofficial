@@ -40,6 +40,8 @@ import net.minecraft.world.entity.projectile.ProjectileUtil;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Explosion;
+import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -130,6 +132,11 @@ public class EntityProjectile extends Projectile {
         builder.define(DATA_IN_GROUND, false);
     }
 
+    /** Size drives the hitbox, so it is kept to 1..50 (0.1 to 5 blocks; the 1.12.2 GUI allowed 5..20). */
+    static int clampSize(int size) {
+        return Math.clamp(size, 1, 50);
+    }
+
     /** 1.12.2 {@code getStatProperties}. */
     public void applyRanged(DataRanged r) {
         damage = r.getPDamage();
@@ -140,7 +147,7 @@ public class EntityProjectile extends Projectile {
         duration = r.getPDur();
         amplify = r.getPEffAmp();
         entityData.set(DATA_TRAIL, r.getPTrail());
-        entityData.set(DATA_SIZE, r.getPSize());
+        entityData.set(DATA_SIZE, clampSize(r.getPSize()));
         entityData.set(DATA_GLOWS, r.isGlows());
         entityData.set(DATA_VELOCITY, r.getPSpeed());
         entityData.set(DATA_GRAVITY, r.isPhysics());
@@ -188,7 +195,11 @@ public class EntityProjectile extends Projectile {
         }
         if (isInGround()) {
             if (server) {
-                if (tilePos != null && level().getBlockState(tilePos) == inBlockState) {
+                BlockState now = tilePos == null ? null : level().getBlockState(tilePos);
+                if (now != null && now != inBlockState && insideTile()) {
+                    inBlockState = now; // the block changed but still holds the shot (slab to double slab)
+                }
+                if (now != null && now == inBlockState) {
                     if (++ticksInGround >= LIFESPAN) {
                         discard();
                     }
@@ -346,12 +357,18 @@ public class EntityProjectile extends Projectile {
         }
         if (explosiveRadius > 0) {
             Entity owner = getOwner();
-            level.explode(owner == null ? this : owner, getX(), getY(), getZ(), explosiveRadius, effect == 1,
-                    Level.ExplosionInteraction.MOB);
+            level.explode(owner == null ? this : owner, null, new ExplosionDamageCalculator() {
+                @Override
+                public boolean shouldDamageEntity(Explosion explosion, Entity entity) {
+                    return !sparedByArea(entity) && super.shouldDamageEntity(explosion, entity);
+                }
+            }, getX(), getY(), getZ(), explosiveRadius, effect == 1, Level.ExplosionInteraction.MOB);
             if (effect != 0) {
                 double r = explosiveRadius * 2.0d;
                 for (LivingEntity living : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(r))) {
-                    applyEffect(living);
+                    if (!sparedByArea(living)) {
+                        applyEffect(living);
+                    }
                 }
                 level.levelEvent(LevelEvent.PARTICLES_SPELL_POTION_SPLASH, blockPosition(), potionColor(effect));
             }
@@ -361,6 +378,14 @@ public class EntityProjectile extends Projectile {
         if (!sticksOrArrow()) {
             discard();
         }
+    }
+
+    /**
+     * The shooter and its friends are spared by area shots (player-friendly over 1.12.2, which blasted and
+     * poisoned everyone around, the shooter and the players it escorts included).
+     */
+    private boolean sparedByArea(Entity entity) {
+        return entity == getOwner() || isFriendOfThrower(entity);
     }
 
     private void hitEntity(ServerLevel level, Entity entity) {
@@ -557,7 +582,7 @@ public class EntityProjectile extends Projectile {
         canBePickedUp = in.getBooleanOr("canBePickedUp", false);
         damage = in.getFloatOr("damagev2", damage);
         punch = in.getIntOr("punch", 0);
-        entityData.set(DATA_SIZE, in.getIntOr("size", 10));
+        entityData.set(DATA_SIZE, clampSize(in.getIntOr("size", 10)));
         entityData.set(DATA_VELOCITY, in.getIntOr("velocity", 10));
         explosiveRadius = in.getIntOr("explosiveRadius", 0);
         duration = in.getIntOr("effectDuration", 5);

@@ -180,6 +180,12 @@ range, 2 also fires out of sight); the item is never used up. The renderer draws
 arrow model, 3D shots as the item model along the flight, flat shots as a camera-facing sprite.
 Not ported (later stages): scripted ranged/projectile events, the soulstone callback, the aiming pose,
 the `ProjectileLifespan` config.
+Review fixes: a stuck shot whose block changes but still holds it stays stuck and despawns; area shots spare
+the shooter and its friends (player-friendly over 1.12.2); no shot at a target the NPC dropped (HitAndRun
+runs); the shot size is clamped to 1..50.
+Deferred minors from 2b-4: accelerating shots stutter on the client (acceleration not synced); stuck tile
+coordinates are saved as shorts; test gaps (friendly player in the line of fire, FireIndirect 2 reaching
+the target, round trip of a stuck shot).
 **Stage 2b ✅** (all four slices). Carried over from 2b:
 - Deferred minors from 2b-1 (still open): `Faction.description` defaults to `""` instead of
   `{"text":""}`; `FactionRegistry` `lastId` can load as 0; `DataAI.getMovingPath()` exposes the live

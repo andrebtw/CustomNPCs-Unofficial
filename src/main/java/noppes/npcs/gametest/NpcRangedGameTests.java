@@ -62,6 +62,10 @@ public final class NpcRangedGameTests {
         FUNCTIONS.register("npc_hit_makes_pig_panic", () -> NpcRangedGameTests::npcHitMakesPigPanic);
         FUNCTIONS.register("exit_ranged_npc_shoots_then_switches_to_melee", () -> NpcRangedGameTests::exitRangedNpcShootsThenSwitchesToMelee);
         FUNCTIONS.register("exit_default_npc_never_shoots", () -> NpcRangedGameTests::exitDefaultNpcNeverShoots);
+        FUNCTIONS.register("stuck_shot_stays_stuck_when_its_block_grows", () -> NpcRangedGameTests::stuckShotStaysStuckWhenItsBlockGrows);
+        FUNCTIONS.register("area_shot_spares_friends", () -> NpcRangedGameTests::areaShotSparesFriends);
+        FUNCTIONS.register("hit_and_run_never_shoots_while_running", () -> NpcRangedGameTests::hitAndRunNeverShootsWhileRunning);
+        FUNCTIONS.register("projectile_size_is_clamped", () -> NpcRangedGameTests::projectileSizeIsClamped);
         FUNCTIONS.register("non_living_hits_respect_max_hurt_time", () -> NpcRangedGameTests::nonLivingHitsRespectMaxHurtTime);
     }
 
@@ -522,5 +526,105 @@ public final class NpcRangedGameTests {
             player.discard();
             h.succeed();
         });
+    }
+
+    /**
+     * Review fix: a shot stuck in a block that changes to a state still holding it (bottom slab to double
+     * slab, farmland trampled to dirt) stays stuck and still despawns; it used to re-stick and come loose
+     * every tick, resetting both lifespans for good.
+     */
+    private static void stuckShotStaysStuckWhenItsBlockGrows(GameTestHelper h) {
+        var npc = npc(h, -4, 0);
+        var slabPos = CENTER.east(2);
+        h.setBlock(slabPos, Blocks.STONE_SLAB);
+        EntityProjectile p = new EntityProjectile(h.getLevel(), npc, new ItemStack(Items.ARROW));
+        p.applyRanged(npc.stats.ranged);
+        p.setPos(h.absoluteVec(Vec3.atBottomCenterOf(slabPos).add(0, 2, 0)));
+        p.shoot(0, -1, 0, -90.0f, 0.0f);
+        h.getLevel().addFreshEntity(p);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(p.isInGround(), "stuck in the slab"))
+                .thenExecute(() -> h.setBlock(slabPos, Blocks.STONE_SLAB.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.SlabBlock.TYPE, net.minecraft.world.level.block.state.properties.SlabType.DOUBLE)))
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    h.assertTrue(p.isInGround(), "still stuck in the double slab");
+                    p.setTicksInGround(EntityProjectile.LIFESPAN - 2);
+                })
+                .thenWaitUntil(() -> h.assertTrue(p.isRemoved(), "despawns at the lifespan"))
+                .thenSucceed();
+    }
+
+    /** Review fix (player-friendly over 1.12.2): an area shot spares the shooter's friends and the shooter. */
+    private static void areaShotSparesFriends(GameTestHelper h) {
+        var npc = straightShooter(h, -2, 0); // default faction 0, friendly to players
+        npc.stats.ranged.setPArea(2);
+        npc.stats.ranged.setPEffect(2);
+        for (int y = 0; y < 4; y++) {
+            for (int z = -2; z <= 2; z++) {
+                h.setBlock(CENTER.east(4).above(y).south(z), Blocks.OBSIDIAN);
+            }
+        }
+        var pig = pig(h, 3, -1.5);
+        var friend = npc(h, 3, 1.5);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(2.5, 2.5));
+        shoot(h, npc, new ItemStack(Items.FLINT), new Vec3(1, 0, 0));
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(pig.hasEffect(MobEffects.POISON), "the pig near the impact is poisoned"))
+                .thenExecute(() -> {
+                    h.assertFalse(player.hasEffect(MobEffects.POISON), "friendly player not poisoned");
+                    h.assertValueEqual(player.getMaxHealth(), player.getHealth(), "friendly player not blasted");
+                    h.assertFalse(friend.hasEffect(MobEffects.POISON), "same-faction NPC not poisoned");
+                    h.assertFalse(npc.hasEffect(MobEffects.POISON), "shooter not poisoned");
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    /** Review fix: HitAndRun drops its target while running; the burst must not keep firing then. */
+    private static void hitAndRunNeverShootsWhileRunning(GameTestHelper h) {
+        var npc = archer(h, -5, 0, new ItemStack(Items.ARROW));
+        npc.ai.setTactic(3);
+        npc.stats.ranged.setBurstCount(4);
+        npc.stats.ranged.setFireRate(1);
+        npc.stats.ranged.setMinDelay(1);
+        npc.stats.ranged.setMaxDelay(2);
+        npc.stats.ranged.setPDamage(0);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(5, 0));
+        int[] state = {0, 0, 0}; // last count, ran (target null seen), shots fired while targetless
+        boolean[] wasNull = {false};
+        h.onEachTick(() -> {
+            int count = shotsBy(h, npc).size();
+            boolean isNull = npc.getTarget() == null && npc.tickCount > 5;
+            if (isNull && wasNull[0] && count > state[0]) {
+                state[2]++;
+            }
+            if (isNull) {
+                state[1] = 1;
+            }
+            wasNull[0] = isNull;
+            state[0] = count;
+        });
+        h.runAfterDelay(200, () -> {
+            h.assertTrue(state[1] == 1, "the NPC ran at least once (target cleared)");
+            h.assertValueEqual(0, state[2], "shots fired while running with no target");
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    /** Review fix: the shot's size is clamped to 1..50 (it drives the hitbox; 1.12.2's GUI allowed 5..20). */
+    private static void projectileSizeIsClamped(GameTestHelper h) {
+        var npc = npc(h);
+        npc.stats.ranged.setPSize(100000);
+        EntityProjectile big = new EntityProjectile(h.getLevel(), npc, new ItemStack(Items.FLINT));
+        big.applyRanged(npc.stats.ranged);
+        h.assertValueEqual(50, big.getSize(), "clamped to 50");
+        h.assertTrue(big.getBbWidth() <= 5.0f, "hitbox at most 5, was " + big.getBbWidth());
+        npc.stats.ranged.setPSize(0);
+        EntityProjectile small = new EntityProjectile(h.getLevel(), npc, new ItemStack(Items.FLINT));
+        small.applyRanged(npc.stats.ranged);
+        h.assertValueEqual(1, small.getSize(), "clamped to 1");
+        h.succeed();
     }
 }

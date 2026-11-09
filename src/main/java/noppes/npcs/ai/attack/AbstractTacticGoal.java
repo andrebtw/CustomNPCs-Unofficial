@@ -178,7 +178,9 @@ public abstract class AbstractTacticGoal extends Goal {
      * and fires when it says so ({@code FireIndirect} 1 lobs at less than half range, 2 when out of sight).
      */
     public void updateRanged() {
-        if (!startRangedAttack || target == null || !target.isAlive() || !npc.isAlive()) {
+        // The NPC must still hold the target: HitAndRun clears it while running, and aiStep drops targets
+        // that turn invisible (1.12.2 stopped the goal instead, so its update() had nothing to shoot at).
+        if (!startRangedAttack || target == null || !target.isAlive() || !npc.isAlive() || target != npc.getTarget()) {
             startRangedAttack = false;
             return;
         }
