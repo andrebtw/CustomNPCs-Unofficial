@@ -60,6 +60,8 @@ public final class NpcRangedGameTests {
         FUNCTIONS.register("killed_npc_never_shoots", () -> NpcRangedGameTests::killedNpcNeverShoots);
         FUNCTIONS.register("out_of_range_walks_closer", () -> NpcRangedGameTests::outOfRangeWalksCloser);
         FUNCTIONS.register("npc_hit_makes_pig_panic", () -> NpcRangedGameTests::npcHitMakesPigPanic);
+        FUNCTIONS.register("exit_ranged_npc_shoots_then_switches_to_melee", () -> NpcRangedGameTests::exitRangedNpcShootsThenSwitchesToMelee);
+        FUNCTIONS.register("exit_default_npc_never_shoots", () -> NpcRangedGameTests::exitDefaultNpcNeverShoots);
         FUNCTIONS.register("non_living_hits_respect_max_hurt_time", () -> NpcRangedGameTests::nonLivingHitsRespectMaxHurtTime);
     }
 
@@ -474,5 +476,51 @@ public final class NpcRangedGameTests {
                     h.assertValueEqual(npc.getMaxHealth() - 4, npc.getHealth(), "two hits went through");
                 })
                 .thenSucceed();
+    }
+
+    private static boolean lastHitIs(TestPlayer player, net.minecraft.resources.ResourceKey<net.minecraft.world.damagesource.DamageType> type) {
+        var src = player.getLastDamageSource();
+        return src != null && src.is(type);
+    }
+
+    /** 2b-4 exit: a ranged NPC shoots per DataRanged and switches to melee inside DistanceToMelee, and back. */
+    private static void exitRangedNpcShootsThenSwitchesToMelee(GameTestHelper h) {
+        var npc = archer(h, -5, 0, new ItemStack(Items.ARROW));
+        npc.stats.ranged.setMeleeDistance(4);
+        npc.stats.ranged.setPDamage(3);
+        npc.stats.melee.setStrength(2);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(5, 0));
+        int[] hits = new int[1];
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(!player.hits.isEmpty() && lastHitIs(player, NpcDamageTypes.NPC_PROJECTILE),
+                        "shot from 10 blocks"))
+                .thenExecute(() -> {
+                    player.setHealth(player.getMaxHealth());
+                    player.teleportTo(npc.getX() + 2, npc.getY(), npc.getZ());
+                    hits[0] = player.hits.size();
+                })
+                .thenWaitUntil(() -> h.assertTrue(player.hits.size() > hits[0] && lastHitIs(player, NpcDamageTypes.NPC),
+                        "hit in melee inside DistanceToMelee"))
+                .thenExecute(() -> {
+                    player.setHealth(player.getMaxHealth());
+                    player.teleportTo(npc.getX() + 10, npc.getY(), npc.getZ());
+                    hits[0] = player.hits.size();
+                })
+                .thenWaitUntil(() -> h.assertTrue(player.hits.size() > hits[0] && lastHitIs(player, NpcDamageTypes.NPC_PROJECTILE),
+                        "shot again once out of DistanceToMelee"))
+                .thenExecute(player::discard)
+                .thenSucceed();
+    }
+
+    /** 2b-4 exit: a default NPC (empty projectile slot, friendly faction) never shoots. */
+    private static void exitDefaultNpcNeverShoots(GameTestHelper h) {
+        var npc = h.spawn(NpcEntities.CUSTOM_NPC.get(), NpcCombatGameTests.offset(-3, 0));
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(3, 0));
+        h.runAfterDelay(100, () -> {
+            h.assertTrue(shotsBy(h, npc).isEmpty(), "no projectile");
+            h.assertTrue(player.hits.isEmpty(), "no hit");
+            player.discard();
+            h.succeed();
+        });
     }
 }

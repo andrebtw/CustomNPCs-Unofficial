@@ -154,14 +154,33 @@ attribute and tag settings) stay data only until the stage 4 drop editor gives t
 NPCs never use a held totem. Old `NpcInv`+`DropChance` saves load as drops and int item `Slot`s are kept
 (2b-1 minors). Not ported: scripted death events, killed lines, death animations, the `TotalTicksAlive`
 counter, `HomeDimensionId`, the corpse loot screen look (stage 4).
-Deferred minors from 2b-3: hits in the death tick still run faction defence/targeting; `canDamage`'s
-window test disagrees with the new hurt window for non-living sources; `die()` clears effects before
-`LivingDeathEvent`; XP shares floor per player; void damage revives SpawnCycle 3/4 bodies during their
-removal; `customnpcs:npc` is in no vanilla damage tags (`#panic_causes`); `LivingExperienceDropEvent` is
-not fired.
-Still owed by 2b:
-- **2b-4 ranged and projectiles:** `EntityProjectile` (`customnpcs:projectile`) driven by
-  `DataRanged`, switching to melee at `DistanceToMelee`.
+Deferred minors from 2b-3 (still open): hits in the death tick still run faction defence/targeting;
+`die()` clears effects before `LivingDeathEvent`; XP shares floor per player; void damage revives
+SpawnCycle 3/4 bodies during their removal; `LivingExperienceDropEvent` is not fired. (Fixed in 2b-4:
+`customnpcs:npc` is in `#minecraft:panic_causes` and `#neoforge:is_physical`; `canDamage`'s non-living
+window test now matches the hurt window.)
+**2b-4 ✅ (plan `docs/superpowers/plans/2026-11-09-stage-2b4-ranged-projectiles.md`):** `EntityProjectile`
+(`customnpcs:customnpcprojectile`, the 1.12.2 id, user ruling) carries the item it renders and the
+`DataRanged` projectile settings: speed, damage, knockback, size (hitbox and render scale), area (explosion,
+blocks broken only with `mobGriefing`, plus the effect on everything around), trail particles, gravity,
+acceleration, glow, spin, stick (arrows and sticky 3D shots stick in blocks, wobble, fall out when the block
+changes), fire/potion effect, hit and ground sounds (any sound id, resource-pack sounds too). Flight follows
+1.12.2 (no air drag, 0.03 gravity, 0.8 in water, 1200-tick lifespan in the air and in the ground; the
+shooter is immune for 25 ticks; shots pass through its friends and creative players). It saves under the
+1.12.2 keys (`Item` in the 1.21.11 format, vanilla `Owner`, `inBlockState`). Damage type
+`customnpcs:npc_projectile`: message id `thrown`, never difficulty-scaled (user ruling; 1.12.2 `thrown` did
+0 to players in peaceful), tagged like vanilla `thrown`. User rulings: `pImpact` knockback is applied (vanilla
+Punch; 1.12.2 never used it), the ballistic range cap only applies with gravity, a shot finds its thrower
+again after a reload (1.12.2 only found players), `AimWhileShooting` stays data only until stage 4.
+Shooting: the ranged half of `EntityAICustom` (the `isRanged()` seam): an NPC with an item in its projectile
+slot shoots while the target is beyond `DistanceToMelee` and within `MaxFiringRange` (capped by the ballistic
+reach), stops to shoot in RUSH/NONE, uses the 1.12.2 burst cycle (`FireRate` wind-up, `BurstCount` shots,
+`minDelay`..`maxDelay`), `ShotCount` per volley, `Accuracy` spread, `FireIndirect` (1 lobs at under half
+range, 2 also fires out of sight); the item is never used up. The renderer draws arrows with the vanilla
+arrow model, 3D shots as the item model along the flight, flat shots as a camera-facing sprite.
+Not ported (later stages): scripted ranged/projectile events, the soulstone callback, the aiming pose,
+the `ProjectileLifespan` config.
+**Stage 2b ✅** (all four slices). Carried over from 2b:
 - Deferred minors from 2b-1 (still open): `Faction.description` defaults to `""` instead of
   `{"text":""}`; `FactionRegistry` `lastId` can load as 0; `DataAI.getMovingPath()` exposes the live
   `int[]` arrays.
@@ -169,7 +188,11 @@ Still owed by 2b:
   2b-2 combat check.
 - Manual `runClient` checks still owed (the user runs them at the end of the port): 2b-3 (death tilt and
   red tint, clean stand-up on respawn, hidden body, corpse loot chest is take-only and does not use the
-  held item, corpse loot survives a reload, ground/XP drops, sun burning, shield sound on a blocked hit).
+  held item, corpse loot survives a reload, ground/XP drops, sun burning, shield sound on a blocked hit);
+  2b-4 (an archer NPC shoots arrows drawn with the arrow model, tipped/spectral textures; a 3D item shot vs a
+  flat sprite with `pRender3D` off; spin; glow in the dark; `pSize` scales the shot; stuck arrows wobble and
+  stay; trail particles; fire, hit and ground sounds; an area shot explodes and splashes its effect; the
+  NPC swings when it fires and switches to melee up close).
 
 1. Copy bucket A (`constants`, `markovnames`).
 2. `EntityCustomNpc extends PathfinderMob`, entity type, attributes, spawn egg.
