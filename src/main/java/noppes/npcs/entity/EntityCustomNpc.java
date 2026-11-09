@@ -10,6 +10,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Entity;
@@ -64,6 +65,7 @@ import noppes.npcs.entity.data.DataStats;
 import noppes.npcs.faction.Faction;
 import noppes.npcs.faction.FactionChecks;
 import noppes.npcs.faction.FactionRegistry;
+import noppes.npcs.registry.NpcDamageTypes;
 import noppes.npcs.util.NpcNames;
 
 /**
@@ -469,7 +471,7 @@ public class EntityCustomNpc extends PathfinderMob {
 
     /**
      * 1.12.2 {@code tryAttackEntityAsMob} (no animation hitboxes, no scripted event): MeleeStrength
-     * through a mob attack, short delays skip the target's hurt cooldown, the potion effect is applied
+     * as {@code customnpcs:npc} damage (not difficulty-scaled), short delays skip the target's hurt cooldown, the potion effect is applied
      * on every swing, and KnockBack pushes the target away on a hit.
      */
     @Override
@@ -481,7 +483,7 @@ public class EntityCustomNpc extends PathfinderMob {
         if (melee.getDelay() < 10) {
             target.invulnerableTime = 0;
         }
-        boolean hit = target.hurtServer(level, damageSources().mobAttack(this), melee.getStrength());
+        boolean hit = target.hurtServer(level, NpcDamageTypes.npc(this), melee.getStrength());
         if (hit) {
             setLastHurtMob(target);
             if (melee.getKnockback() > 0 && target instanceof LivingEntity living) {
@@ -637,15 +639,19 @@ public class EntityCustomNpc extends PathfinderMob {
     /**
      * 1.12.2 {@code attackEntityFrom}, for the parts that exist in 2b-2: the NPC refuses damage from
      * its owner, its own faction and friendly players, and from suffocation; otherwise nearby NPCs
-     * may defend it and it takes up the fight. Resistances, blocking, the killed state and void reset
-     * (2b-3), scripted events and animations are not ported.
+     * may defend it and it takes up the fight. Resistances apply first (by damage message id). Scripted
+     * events and animations are not ported.
      */
     @Override
     public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
         if (tacticRefusesDamage()) {
             return false;
         }
-        if (source.is(DamageTypes.IN_WALL) || !combat.canDamage(source, amount)) {
+        if (source.is(DamageTypes.IN_WALL)) {
+            return false;
+        }
+        amount = stats.resistances.apply(source.getMsgId(), source.is(DamageTypeTags.IS_PROJECTILE), amount);
+        if (!combat.canDamage(source, amount)) {
             return false;
         }
         LivingEntity attacker = source.getEntity() instanceof LivingEntity living ? living : null;
@@ -665,7 +671,7 @@ public class EntityCustomNpc extends PathfinderMob {
             return false;
         }
         if (attacker == null || (attacker instanceof Player player && player.isCreative())) {
-            return super.hurtServer(level, source, amount);
+            return superHurt(level, source, amount);
         }
         if (amount > 0.0f && faction != null) {
             for (EntityCustomNpc npc : level.getEntitiesOfClass(EntityCustomNpc.class, getBoundingBox().inflate(32.0, 16.0, 32.0))) {
@@ -683,12 +689,24 @@ public class EntityCustomNpc extends PathfinderMob {
         } else if (amount > 0.0f) {
             setTarget(attacker);
         }
+        return superHurt(level, source, amount);
+    }
+
+    /** Vanilla damage with {@link #zeroDamageHit} set for its duration (saved and restored: hits may nest). */
+    private boolean superHurt(ServerLevel level, DamageSource source, float amount) {
+        boolean outer = zeroDamageHit;
         zeroDamageHit = amount <= 0.0f;
         try {
             return super.hurtServer(level, source, amount);
         } finally {
-            zeroDamageHit = false;
+            zeroDamageHit = outer;
         }
+    }
+
+    /** 1.12.2 {@code knockBack}: scaled by the {@code knockback} resistance (2 - value). */
+    @Override
+    public void knockback(double strength, double x, double z) {
+        super.knockback(strength * (2.0f - stats.resistances.get("knockback")), x, z);
     }
 
     /**

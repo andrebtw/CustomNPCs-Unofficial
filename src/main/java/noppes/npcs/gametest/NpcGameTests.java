@@ -97,6 +97,9 @@ public final class NpcGameTests {
     public static void register(IEventBus modBus) {
         FUNCTIONS.register(modBus);
         NpcCombatGameTests.FUNCTIONS.register(modBus);
+        NpcDeathGameTests.FUNCTIONS.register(modBus);
+        NpcDeathGameTests.NOON.register(modBus);
+        NpcDeathGameTests.MIDNIGHT.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
     }
 
@@ -109,9 +112,24 @@ public final class NpcGameTests {
         }
         TestData<Holder<TestEnvironmentDefinition>> arena =
                 new TestData<>(env, NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true);
-        for (DeferredHolder<Consumer<GameTestHelper>, ? extends Consumer<GameTestHelper>> fn
-                : NpcCombatGameTests.FUNCTIONS.getEntries()) {
-            event.registerTest(fn.getId(), new FunctionGameTestInstance(fn.getKey(), arena));
+        registerAll(event, NpcCombatGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcDeathGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcDeathGameTests.NOON, arenaAt(event, "noon", 6000));
+        registerAll(event, NpcDeathGameTests.MIDNIGHT, arenaAt(event, "midnight", 18000));
+    }
+
+    /** The combat arena in its own environment: a fixed time of day and clear weather. */
+    private static TestData<Holder<TestEnvironmentDefinition>> arenaAt(RegisterGameTestsEvent event, String name, int time) {
+        Holder<TestEnvironmentDefinition> env = event.registerEnvironment(
+                Identifier.fromNamespaceAndPath(CustomNpcs.MODID, name), new TestEnvironmentDefinition.TimeOfDay(time),
+                new TestEnvironmentDefinition.Weather(TestEnvironmentDefinition.Weather.Type.CLEAR));
+        return new TestData<>(env, NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true);
+    }
+
+    private static void registerAll(RegisterGameTestsEvent event, DeferredRegister<Consumer<GameTestHelper>> functions,
+            TestData<Holder<TestEnvironmentDefinition>> data) {
+        for (DeferredHolder<Consumer<GameTestHelper>, ? extends Consumer<GameTestHelper>> fn : functions.getEntries()) {
+            event.registerTest(fn.getId(), new FunctionGameTestInstance(fn.getKey(), data));
         }
     }
 

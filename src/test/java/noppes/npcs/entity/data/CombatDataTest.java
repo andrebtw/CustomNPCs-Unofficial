@@ -256,4 +256,21 @@ class CombatDataTest {
         m.setDelay(120);
         assertEquals(120, m.getDelayRNG(net.minecraft.util.RandomSource.create(1)));
     }
+
+    @Test
+    void resistanceApplyFollows1122Aliases() {
+        var r = new Resistances(() -> {});
+        r.set("arrow", 2.0f);
+        assertEquals(0f, r.apply("arrow", false, 10f));
+        assertEquals(0f, r.apply("magic", true, 10f), "projectile flag uses arrow");
+        assertEquals(0f, r.apply("thrown", false, 10f));
+        r.set("mob", 0.0f);
+        assertEquals(10f, r.apply("player", false, 5f));
+        assertEquals(10f, r.apply("mob", false, 5f));
+        r.set("explosion", 1.5f);
+        assertEquals(5f, r.apply("explosion.player", false, 10f));
+        r.set("npc", 2.0f);
+        assertEquals(0f, r.apply("npc", false, 10f));
+        assertEquals(7f, r.apply("lava", false, 7f), "no entry: unchanged");
+    }
 }

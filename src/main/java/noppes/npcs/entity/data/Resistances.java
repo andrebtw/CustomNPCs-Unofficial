@@ -46,6 +46,26 @@ public final class Resistances {
         return 1.0f;
     }
 
+    /**
+     * 1.12.2 {@code applyResistance}: arrows, thrown things and every projectile use {@code arrow},
+     * player/mob attacks {@code mob}, explosions {@code explosion}, anything else its own entry (by
+     * damage message id); damage * (2 - value). No entry leaves the damage unchanged.
+     */
+    public float apply(String msgId, boolean projectile, float damage) {
+        String key;
+        if (projectile || msgId.equals("arrow") || msgId.equals("thrown")) {
+            key = "arrow";
+        } else if (msgId.equals("player") || msgId.equals("mob")) {
+            key = "mob";
+        } else if (msgId.equals("explosion") || msgId.equals("explosion.player")) {
+            key = "explosion";
+        } else {
+            key = msgId;
+        }
+        Float v = data.get(key);
+        return v == null ? damage : damage * (2.0f - v);
+    }
+
     public void set(String damageName, float value) {
         if (damageName == null || damageName.isEmpty()) { return; }
         if (Float.isNaN(value)) { value = 1.0f; }
