@@ -90,6 +90,8 @@ public final class NpcGameTests {
         FUNCTIONS.register("data_merge_equipment_is_kept", () -> NpcGameTests::dataMergeEquipmentIsKept);
         FUNCTIONS.register("unknown_faction_syncs_effective_id", () -> NpcGameTests::unknownFactionSyncsEffectiveId);
         FUNCTIONS.register("guaranteed_drop_keeps_chance_zero", () -> NpcGameTests::guaranteedDropKeepsChanceZero);
+        FUNCTIONS.register("legacy_npc_inv_with_drop_chance_loads", () -> NpcGameTests::legacyNpcInvWithDropChanceLoads);
+        FUNCTIONS.register("int_slot_is_not_masked", () -> NpcGameTests::intSlotIsNotMasked);
     }
 
     private NpcGameTests() {}
@@ -350,6 +352,48 @@ public final class NpcGameTests {
         h.assertValueEqual(2, inv.drops.get(0).amount[0], "amount min from int list");
         h.assertValueEqual(4, inv.drops.get(0).amount[1], "amount max from int list");
         h.assertValueEqual(2, inv.getDropType(), "DropType -5 -> 5 -> 5 % 3 = 2");
+        h.succeed();
+    }
+
+    /** 1.12.2 DataInventory.load: a DropChance list turns old NpcInv items into drops (chance <= 0 skipped). */
+    private static void legacyNpcInvWithDropChanceLoads(GameTestHelper h) {
+        var items = new ListTag();
+        items.add(itemEntry(0, "minecraft:diamond", 3));
+        items.add(itemEntry(1, "minecraft:emerald", 1));
+        var chances = new ListTag();
+        var c0 = new CompoundTag();
+        c0.putInt("Slot", 0);
+        c0.putInt("Integer", 50);
+        chances.add(c0);
+        var c1 = new CompoundTag();
+        c1.putInt("Slot", 1);
+        c1.putInt("Integer", 0);
+        chances.add(c1);
+        var tag = new CompoundTag();
+        tag.put("NpcInv", items);
+        tag.put("DropChance", chances);
+        var inv = new DataInventory(() -> {});
+        inv.load(input(h, tag));
+        h.assertValueEqual(1, inv.drops.size(), "one drop (chance 0 skipped)");
+        h.assertTrue(inv.drops.get(0).item.is(Items.DIAMOND), "the diamond");
+        h.assertValueEqual(50.0d, inv.drops.get(0).chance, "chance from DropChance");
+        h.assertValueEqual(3, inv.drops.get(0).amount[0], "amount min = stack count");
+        h.assertValueEqual(3, inv.drops.get(0).amount[1], "amount max = stack count");
+        h.succeed();
+    }
+
+    /** 1.12.2 NBTTags.getIItemStackMap: an int Slot is used as is, only a byte Slot is masked. */
+    private static void intSlotIsNotMasked(GameTestHelper h) {
+        var entry = itemEntry(null, "minecraft:diamond_sword", 1);
+        entry.putInt("Slot", 300);
+        var weapons = new ListTag();
+        weapons.add(entry);
+        var tag = new CompoundTag();
+        tag.put("Weapons", weapons);
+        var inv = new DataInventory(() -> {});
+        inv.load(input(h, tag));
+        h.assertTrue(inv.getWeapon(300).is(Items.DIAMOND_SWORD), "slot 300 kept");
+        h.assertTrue(inv.getWeapon(300 & 0xFF).isEmpty(), "not masked to 44");
         h.succeed();
     }
 

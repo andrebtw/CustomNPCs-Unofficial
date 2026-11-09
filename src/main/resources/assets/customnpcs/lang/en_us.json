@@ -4,6 +4,7 @@
   "item.customnpcs.npcwand": "Npc Wand",
   "death.attack.npc": "%1$s was killed by %2$s",
   "death.attack.npc.player": "%1$s was killed by %2$s",
+  "container.customnpcs.npc_loot": "NPC Loot",
   "availability.permission": "You don't have permission to do this",
   "faction.name.aggressive": "Aggressive",
   "faction.name.friendly": "Friendly",

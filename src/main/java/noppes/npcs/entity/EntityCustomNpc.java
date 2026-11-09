@@ -71,6 +71,28 @@ import noppes.npcs.faction.FactionRegistry;
 import noppes.npcs.registry.NpcDamageTypes;
 import noppes.npcs.entity.combat.NpcBlocking;
 import noppes.npcs.entity.combat.NpcRespawn;
+import noppes.npcs.entity.combat.DeadLoot;
+import noppes.npcs.entity.combat.NpcLoot;
+import noppes.npcs.entity.data.DropSet;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.util.Util;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.neoforged.neoforge.common.CommonHooks;
 import noppes.npcs.util.NpcNames;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.core.particles.ParticleTypes;
@@ -125,6 +147,9 @@ public class EntityCustomNpc extends PathfinderMob {
 
     /** Set when AI-relevant data changes; the goals are rebuilt on the next server tick (1.12.2 updateAI). */
     private boolean goalsDirty = true;
+    /** Corpse loot (LootMode 2) of the last death; null when there is none. */
+    @Nullable
+    public DeadLoot deadLoot;
     /** 1.12.2 {@code killedTime}: wall-clock millis after which a killed NPC may respawn; 0 when unset. */
     private long killedTime = 0L;
     /** True while {@link #hurtServer} handles a hit of 0 damage or less. */
@@ -544,6 +569,218 @@ public class EntityCustomNpc extends PathfinderMob {
         super.die(source);
     }
 
+    /**
+     * 1.12.2 {@code onDeath} + {@code DataInventory.dropStuff}, replacing vanilla's loot table, equipment and
+     * XP: each DataInventory drop is rolled once (chance raised by the aggressors' luck and looting) and
+     * goes by its LootMode: 0 on the ground (through LivingDropsEvent), 1 to the attackers, 2 into the
+     * corpse loot. Then the XP. doMobLoot is ignored, as in 1.12.2 (user ruling).
+     */
+    @Override
+    protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
+        deadLoot = null;
+        List<Map.Entry<LivingEntity, Double>> aggressors = new ArrayList<>(combat.aggressors.entrySet());
+        aggressors.sort(Map.Entry.<LivingEntity, Double>comparingByValue().reversed());
+        double base = baseDropChance(level, aggressors);
+        List<List<ItemStack>> byMode = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        for (DropSet drop : inventory.drops) {
+            if (drop.item.isEmpty() || !NpcLoot.passes(drop.chance, base, random.nextDouble())) {
+                continue;
+            }
+            ItemStack stack = drop.createLoot(random, stats.getLevel());
+            if (!stack.isEmpty()) {
+                byMode.get(drop.lootMode).add(stack);
+            }
+        }
+        dropOnGround(level, source, byMode.get(0));
+        dropToAttackers(level, aggressors, byMode.get(1));
+        fillCorpseLoot(aggressors, byMode.get(2));
+        payExperience(level, aggressors);
+    }
+
+    /** {@link NpcLoot#baseChance} over the aggressors' LUCK attribute and main-hand looting level. */
+    private static double baseDropChance(ServerLevel level, List<Map.Entry<LivingEntity, Double>> aggressors) {
+        Holder<Enchantment> looting = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.LOOTING);
+        double luck = 0.0d;
+        double lootingSum = 0.0d;
+        int luckCount = 0;
+        int lootingCount = 0;
+        for (Map.Entry<LivingEntity, Double> e : aggressors) {
+            LivingEntity entity = e.getKey();
+            if (entity.getAttribute(Attributes.LUCK) != null) {
+                luck += entity.getAttributeValue(Attributes.LUCK);
+                luckCount++;
+            }
+            ItemStack held = entity.getMainHandItem().isEmpty() ? entity.getOffhandItem() : entity.getMainHandItem();
+            if (held.isEnchanted()) {
+                lootingSum += EnchantmentHelper.getItemEnchantmentLevel(looting, entity.getMainHandItem());
+                lootingCount++;
+            }
+        }
+        return NpcLoot.baseChance(luck, luckCount, lootingSum, lootingCount);
+    }
+
+    /** 1.12.2 {@code getEntityItem}: at eye height - 0.3, pickup delay 40, thrown outwards when many. */
+    private ItemEntity lootEntity(ServerLevel level, ItemStack stack, boolean throwFar) {
+        ItemEntity item = new ItemEntity(level, getX(), getY() - 0.3d + getEyeHeight(), getZ(), stack);
+        item.setPickUpDelay(40);
+        if (throwFar) {
+            float speed = random.nextFloat() * 0.5f;
+            float angle = random.nextFloat() * (float) Math.PI * 2.0f;
+            item.setDeltaMovement(-Math.sin(angle) * speed, 0.2d, Math.cos(angle) * speed);
+        }
+        return item;
+    }
+
+    private void dropOnGround(ServerLevel level, DamageSource source, List<ItemStack> stacks) {
+        List<ItemEntity> items = new ArrayList<>();
+        for (ItemStack stack : stacks) {
+            items.add(lootEntity(level, stack, stacks.size() > 7));
+        }
+        if (!items.isEmpty() && !CommonHooks.onLivingDrops(this, source, items, lastHurtByPlayerMemoryTime > 0)) {
+            items.forEach(level::addFreshEntity);
+        }
+    }
+
+    /**
+     * LootMode 1: split over the attackers (players, and others too unless a player took part, 1.12.2
+     * {@code onlyPlayers}). A player gets the items into the inventory, the rest at the NPC for them only;
+     * another attacker at its feet; nobody at all: at the NPC.
+     */
+    private void dropToAttackers(ServerLevel level, List<Map.Entry<LivingEntity, Double>> aggressors, List<ItemStack> stacks) {
+        if (stacks.isEmpty()) {
+            return;
+        }
+        List<Map.Entry<LivingEntity, Double>> takers = aggressors.stream()
+                .filter(e -> e.getKey() instanceof Player || !combat.onlyPlayers).toList();
+        if (takers.isEmpty()) {
+            stacks.forEach(stack -> level.addFreshEntity(lootEntity(level, stack, stacks.size() > 7)));
+            return;
+        }
+        Iterator<ItemStack> items = shuffled(stacks).iterator();
+        int[] shares = NpcLoot.split(takers.stream().map(Map.Entry::getValue).toList(), stacks.size());
+        for (int i = 0; i < takers.size(); i++) {
+            LivingEntity taker = takers.get(i).getKey();
+            for (int n = 0; n < shares[i] && items.hasNext(); n++) {
+                ItemStack stack = items.next();
+                if (taker instanceof Player player) {
+                    if (player.getInventory().add(stack)) {
+                        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS,
+                                0.2f, ((random.nextFloat() - random.nextFloat()) * 0.7f + 1.0f) * 2.0f);
+                    }
+                    if (!stack.isEmpty()) {
+                        ItemEntity rest = lootEntity(level, stack, false);
+                        rest.setPickUpDelay(2);
+                        rest.setTarget(player.getUUID());
+                        level.addFreshEntity(rest);
+                    }
+                } else {
+                    ItemEntity item = lootEntity(level, stack, false);
+                    item.setPos(taker.getX(), taker.getY() + taker.getEyeHeight() / 2.0d, taker.getZ());
+                    level.addFreshEntity(item);
+                }
+            }
+        }
+    }
+
+    /** LootMode 2: one shared container without player aggressors, else one per player by their share. */
+    private void fillCorpseLoot(List<Map.Entry<LivingEntity, Double>> aggressors, List<ItemStack> stacks) {
+        if (stacks.isEmpty()) {
+            return;
+        }
+        DeadLoot loot = new DeadLoot();
+        List<Map.Entry<LivingEntity, Double>> players = aggressors.stream().filter(e -> e.getKey() instanceof Player).toList();
+        if (players.isEmpty()) {
+            loot.shared = DeadLoot.container(stacks);
+        } else {
+            Iterator<ItemStack> items = shuffled(stacks).iterator();
+            int[] shares = NpcLoot.split(players.stream().map(Map.Entry::getValue).toList(), stacks.size());
+            for (int i = 0; i < players.size(); i++) {
+                List<ItemStack> mine = new ArrayList<>();
+                for (int n = 0; n < shares[i] && items.hasNext(); n++) {
+                    mine.add(items.next());
+                }
+                if (!mine.isEmpty()) {
+                    loot.perPlayer.put(players.get(i).getKey().getUUID(), DeadLoot.container(mine));
+                }
+            }
+        }
+        deadLoot = loot;
+    }
+
+    /**
+     * 1.12.2 {@code getExpRNG} (MaxExp exclusive) paid out as orbs: at the NPC when LootMode is off, else
+     * to each player aggressor by their share of the players' total (user ruling: 1.12.2 divided by the
+     * last player's value); no players, no XP.
+     */
+    private void payExperience(ServerLevel level, List<Map.Entry<LivingEntity, Double>> aggressors) {
+        int min = inventory.getMinExp();
+        int max = inventory.getMaxExp();
+        int xp = min + (max - min > 0 ? random.nextInt(max - min) : 0);
+        if (xp <= 0) {
+            return;
+        }
+        if (!inventory.isLootMode()) {
+            ExperienceOrb.award(level, position(), xp);
+            return;
+        }
+        double total = aggressors.stream().filter(e -> e.getKey() instanceof Player).mapToDouble(Map.Entry::getValue).sum();
+        if (total <= 0.0d) {
+            return;
+        }
+        for (Map.Entry<LivingEntity, Double> e : aggressors) {
+            if (e.getKey() instanceof Player player) {
+                int share = (int) (xp * e.getValue() / total);
+                if (share > 0) {
+                    ExperienceOrb.award(level, player.position(), share);
+                }
+            }
+        }
+    }
+
+    private List<ItemStack> shuffled(List<ItemStack> stacks) {
+        List<ItemStack> copy = new ArrayList<>(stacks);
+        Util.shuffle(copy, random);
+        return copy;
+    }
+
+    /**
+     * Right-clicking a killed NPC opens its corpse loot in a vanilla chest screen (spec; 1.12.2 had its own
+     * screen, stage 4). Otherwise vanilla, which ignores dead mobs.
+     */
+    @Override
+    public InteractionResult interact(Player player, InteractionHand hand) {
+        if (!isKilled()) {
+            return super.interact(player, hand);
+        }
+        if (hand != InteractionHand.MAIN_HAND || level().isClientSide() || deadLoot == null) {
+            return InteractionResult.PASS;
+        }
+        SimpleContainer container = deadLoot.containerFor(player);
+        if (container == null) {
+            return InteractionResult.PASS;
+        }
+        int rows = container.getContainerSize() / 9;
+        player.openMenu(new SimpleMenuProvider((id, playerInventory, p) ->
+                new ChestMenu(chestMenu(rows), id, playerInventory, container, rows) {
+                    @Override
+                    public boolean stillValid(Player viewer) {
+                        return isKilled() && !isRemoved() && viewer.distanceToSqr(EntityCustomNpc.this) <= 64.0d;
+                    }
+                }, Component.translatable("container.customnpcs.npc_loot")));
+        return InteractionResult.SUCCESS;
+    }
+
+    private static MenuType<ChestMenu> chestMenu(int rows) {
+        return switch (rows) {
+            case 1 -> MenuType.GENERIC_9x1;
+            case 2 -> MenuType.GENERIC_9x2;
+            case 3 -> MenuType.GENERIC_9x3;
+            case 4 -> MenuType.GENERIC_9x4;
+            case 5 -> MenuType.GENERIC_9x5;
+            default -> MenuType.GENERIC_9x6;
+        };
+    }
+
     /** The NPC pays its own XP (DataInventory MinExp/MaxExp); vanilla's mob XP is off. */
     @Override
     protected void dropExperience(ServerLevel level, @Nullable Entity killer) {
@@ -583,6 +820,7 @@ public class EntityCustomNpc extends PathfinderMob {
         dead = false;
         deathTime = 0;
         killedTime = 0L;
+        deadLoot = null;
         setHealth(getMaxHealth());
         entityData.set(DATA_KILLED, false);
         setSprinting(false);
@@ -1065,6 +1303,9 @@ public class EntityCustomNpc extends PathfinderMob {
         inventory.save(out);
         advanced.save(out);
         out.putLong("KilledTime", killedTime);
+        if (deadLoot != null) {
+            deadLoot.save(out.child("DeadLoot"));
+        }
         // The gear lives in Weapons/Armor. Without this, /data merge would re-read stale vanilla
         // equipment; with it, an "equipment" key on load always comes from the user.
         out.discard("equipment");
@@ -1079,6 +1320,7 @@ public class EntityCustomNpc extends PathfinderMob {
         inventory.load(in);
         advanced.load(in);
         killedTime = in.getLongOr("KilledTime", killedTime);
+        in.child("DeadLoot").ifPresent(loot -> deadLoot = DeadLoot.load(loot));
         // 1.21 /summon and /data merge give gear as "equipment"; take it into DataInventory so
         // applyInventory keeps it instead of reverting to Weapons/Armor.
         in.read("equipment", EntityEquipment.CODEC).ifPresent(equipment -> {

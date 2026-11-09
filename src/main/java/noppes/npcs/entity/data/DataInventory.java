@@ -116,18 +116,49 @@ public final class DataInventory {
         loadItems(in, "Armor", armor);
         loadItems(in, "Weapons", weapons);
         setLootMode(in.getBooleanOr("LootMode", lootMode));
-        in.childrenList("NpcInv").ifPresent(list -> {
-            drops.clear();
-            for (ValueInput entry : list) {
-                DropSet ds = new DropSet();
-                ds.load(entry);
-                drops.add(ds);
-            }
-            onChange.run();
-        });
+        var dropChance = in.childrenList("DropChance");
+        if (dropChance.isPresent()) {
+            loadLegacyDrops(in, dropChance.get());
+        } else {
+            in.childrenList("NpcInv").ifPresent(list -> {
+                drops.clear();
+                for (ValueInput entry : list) {
+                    DropSet ds = new DropSet();
+                    ds.load(entry);
+                    drops.add(ds);
+                }
+                onChange.run();
+            });
+        }
         setSaveDropsName(in.getStringOr("SaveDropsName", saveDropsName));
         setLimitation(in.getIntOr("Limitation", limitation));
         setDropType(in.getIntOr("DropType", dropType));
+    }
+
+    /**
+     * 1.12.2 {@code load} for old saves: {@code NpcInv} held plain items and {@code DropChance} their
+     * chances as {@code {Slot, Integer}}; each item with a chance above 0 becomes a drop of its own count.
+     */
+    private void loadLegacyDrops(ValueInput in, ValueInput.ValueInputList chances) {
+        Map<Integer, Integer> chanceBySlot = new TreeMap<>();
+        for (ValueInput entry : chances) {
+            chanceBySlot.put(entry.getIntOr("Slot", 0), entry.getIntOr("Integer", 0));
+        }
+        Map<Integer, ItemStack> items = new TreeMap<>();
+        loadItems(in, "NpcInv", items);
+        drops.clear();
+        for (Map.Entry<Integer, ItemStack> e : items.entrySet()) {
+            int chance = chanceBySlot.getOrDefault(e.getKey(), 0);
+            if (chance <= 0) {
+                continue;
+            }
+            DropSet ds = new DropSet();
+            ds.item = e.getValue();
+            ds.setChance(chance);
+            ds.setAmount(ds.item.getCount(), ds.item.getCount());
+            drops.add(ds);
+        }
+        onChange.run();
     }
 
     private static void saveItems(ValueOutput out, String key, Map<Integer, ItemStack> map) {
@@ -152,7 +183,9 @@ public final class DataInventory {
                 if (slot.isEmpty()) { continue; }
                 @SuppressWarnings("deprecation")
                 var stack = entry.read(ItemStack.MAP_CODEC);
-                stack.filter(s -> !s.isEmpty()).ifPresent(s -> map.put(slot.get() & 0xFF, s));
+                // 1.12.2 NBTTags.getIItemStackMap: an int Slot as is, a byte Slot unsigned
+                int index = LegacyTags.isByte(entry, "Slot") ? slot.get() & 0xFF : slot.get();
+                stack.filter(s -> !s.isEmpty()).ifPresent(s -> map.put(index, s));
             }
             onChange.run();
         });

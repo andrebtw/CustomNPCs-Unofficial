@@ -19,6 +19,16 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.registry.NpcDamageTypes;
+import java.util.List;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import noppes.npcs.entity.data.DropSet;
 import noppes.npcs.registry.NpcEntities;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -63,6 +73,15 @@ public final class NpcDeathGameTests {
         FUNCTIONS.register("hide_body_is_not_pickable", () -> NpcDeathGameTests::hideBodyIsNotPickable);
         FUNCTIONS.register("killed_hitbox_is_lying", () -> NpcDeathGameTests::killedHitboxIsLying);
         FUNCTIONS.register("killed_state_survives_reload", () -> NpcDeathGameTests::killedStateSurvivesReload);
+        FUNCTIONS.register("ground_drop_falls_at_npc", () -> NpcDeathGameTests::groundDropFallsAtNpc);
+        FUNCTIONS.register("killer_feet_drop_goes_to_player", () -> NpcDeathGameTests::killerFeetDropGoesToPlayer);
+        FUNCTIONS.register("corpse_loot_opens_for_killer", () -> NpcDeathGameTests::corpseLootOpensForKiller);
+        FUNCTIONS.register("corpse_loot_refused_for_other_player", () -> NpcDeathGameTests::corpseLootRefusedForOtherPlayer);
+        FUNCTIONS.register("kill_without_attacker_gives_shared_loot", () -> NpcDeathGameTests::killWithoutAttackerGivesSharedLoot);
+        FUNCTIONS.register("xp_drops_at_npc_without_loot_mode", () -> NpcDeathGameTests::xpDropsAtNpcWithoutLootMode);
+        FUNCTIONS.register("xp_goes_to_player_with_loot_mode", () -> NpcDeathGameTests::xpGoesToPlayerWithLootMode);
+        FUNCTIONS.register("respawn_clears_corpse_loot", () -> NpcDeathGameTests::respawnClearsCorpseLoot);
+        FUNCTIONS.register("corpse_loot_survives_reload", () -> NpcDeathGameTests::corpseLootSurvivesReload);
         NOON.register("spawn_cycle_day_respawns_by_day", () -> NpcDeathGameTests::spawnCycleDayRespawnsByDay);
         NOON.register("spawn_cycle_night_stays_killed_by_day", () -> NpcDeathGameTests::spawnCycleNightStaysKilledByDay);
         MIDNIGHT.register("spawn_cycle_night_respawns_by_night", () -> NpcDeathGameTests::spawnCycleNightRespawnsByNight);
@@ -512,4 +531,195 @@ public final class NpcDeathGameTests {
     private static void spawnCycleNightStaysKilledByDay(GameTestHelper h) { staysKilled(h, 2); }
     private static void spawnCycleNightRespawnsByNight(GameTestHelper h) { respawnsInTime(h, 2); }
     private static void spawnCycleDayStaysKilledByNight(GameTestHelper h) { staysKilled(h, 1); }
+
+    /** Adds a 100 % drop of {@code item} with the given LootMode. */
+    static void addDrop(EntityCustomNpc npc, net.minecraft.world.item.Item item, int lootMode) {
+        var drop = new DropSet();
+        drop.item = new ItemStack(item);
+        drop.setLootMode(lootMode);
+        npc.inventory.drops.add(drop);
+    }
+
+    static List<ItemEntity> itemsNear(GameTestHelper h, Entity entity, net.minecraft.world.item.Item item, double radius) {
+        return h.getLevel().getEntitiesOfClass(ItemEntity.class, entity.getBoundingBox().inflate(radius),
+                e -> e.getItem().is(item));
+    }
+
+    static int xpNear(GameTestHelper h, Entity entity, double radius) {
+        return h.getLevel().getEntitiesOfClass(ExperienceOrb.class, entity.getBoundingBox().inflate(radius)).stream()
+                .mapToInt(ExperienceOrb::getValue).sum();
+    }
+
+    static boolean holds(net.minecraft.world.Container container, net.minecraft.world.item.Item item) {
+        for (int i = 0; i < container.getContainerSize(); i++) {
+            if (container.getItem(i).is(item)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A mock ServerPlayer (creative, joins the player list) next to the NPC; remove it with {@link #removePlayer}. */
+    static ServerPlayer serverPlayer(GameTestHelper h, EntityCustomNpc npc) {
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        player.teleportTo(npc.getX() + 1.5d, npc.getY(), npc.getZ());
+        return player;
+    }
+
+    static void removePlayer(GameTestHelper h, ServerPlayer player) {
+        h.getLevel().getServer().getPlayerList().remove(player);
+    }
+
+    private static void groundDropFallsAtNpc(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        addDrop(npc, Items.DIAMOND, 0);
+        h.runAfterDelay(2, () -> {
+            kill(h, npc);
+            h.assertValueEqual(1, itemsNear(h, npc, Items.DIAMOND, 3).size(), "one diamond at the NPC");
+            h.succeed();
+        });
+    }
+
+    private static void killerFeetDropGoesToPlayer(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        addDrop(npc, Items.DIAMOND, 1);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(6, 0));
+        h.runAfterDelay(2, () -> {
+            npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(player), 1000f);
+            h.assertTrue(player.getInventory().contains(new ItemStack(Items.DIAMOND)), "diamond in the killer's inventory");
+            h.assertValueEqual(0, itemsNear(h, npc, Items.DIAMOND, 3).size(), "nothing left on the ground");
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    private static void corpseLootOpensForKiller(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        addDrop(npc, Items.DIAMOND, 2);
+        ServerPlayer[] player = new ServerPlayer[1];
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    player[0] = serverPlayer(h, npc);
+                    npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(player[0]), 1000f);
+                    h.assertValueEqual(0, itemsNear(h, npc, Items.DIAMOND, 3).size(), "corpse loot is not dropped");
+                })
+                .thenIdle(3) // the killed state starts on the NPC's next tick
+                .thenExecute(() -> {
+                    try {
+                        h.assertTrue(npc.interact(player[0], InteractionHand.MAIN_HAND).consumesAction(), "right-click opens the loot");
+                        h.assertTrue(player[0].containerMenu instanceof ChestMenu chest && holds(chest.getContainer(), Items.DIAMOND),
+                                "chest menu with the diamond: " + player[0].containerMenu);
+                    } finally {
+                        removePlayer(h, player[0]);
+                    }
+                })
+                .thenSucceed();
+    }
+
+    private static void corpseLootRefusedForOtherPlayer(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        addDrop(npc, Items.DIAMOND, 2);
+        var other = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(-2, 0));
+        h.runAfterDelay(2, () -> {
+            var killer = serverPlayer(h, npc);
+            try {
+                npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(killer), 1000f);
+                h.assertTrue(npc.deadLoot != null && npc.deadLoot.containerFor(killer) != null, "the killer has loot");
+                h.assertTrue(npc.deadLoot.containerFor(other) == null, "another player has none");
+                h.assertFalse(npc.interact(other, InteractionHand.MAIN_HAND).consumesAction(), "right-click does nothing");
+            } finally {
+                removePlayer(h, killer);
+                other.discard();
+            }
+            h.succeed();
+        });
+    }
+
+    private static void killWithoutAttackerGivesSharedLoot(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        npc.inventory.setMinExp(10);
+        npc.inventory.setMaxExp(11);
+        addDrop(npc, Items.DIAMOND, 2);
+        addDrop(npc, Items.EMERALD, 0);
+        var anyone = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(-2, 0));
+        h.runAfterDelay(2, () -> {
+            kill(h, npc);
+            h.assertTrue(npc.deadLoot != null && npc.deadLoot.shared != null && holds(npc.deadLoot.shared, Items.DIAMOND),
+                    "shared corpse loot");
+            h.assertTrue(npc.deadLoot.containerFor(anyone) == npc.deadLoot.shared, "anyone may open it");
+            h.assertValueEqual(1, itemsNear(h, npc, Items.EMERALD, 3).size(), "ground drop still falls");
+            h.assertValueEqual(0, xpNear(h, npc, 16), "LootMode true without players: no XP (1.12.2)");
+            anyone.discard();
+            h.succeed();
+        });
+    }
+
+    private static void xpDropsAtNpcWithoutLootMode(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        npc.inventory.setLootMode(false);
+        npc.inventory.setMinExp(10);
+        npc.inventory.setMaxExp(11);
+        h.runAfterDelay(2, () -> {
+            kill(h, npc);
+            h.assertValueEqual(10, xpNear(h, npc, 2), "10 XP at the NPC");
+            h.succeed();
+        });
+    }
+
+    private static void xpGoesToPlayerWithLootMode(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        npc.inventory.setMinExp(10);
+        npc.inventory.setMaxExp(11);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(8, 0));
+        h.runAfterDelay(2, () -> {
+            npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(player), 1000f);
+            h.assertValueEqual(10, xpNear(h, player, 1), "10 XP at the player");
+            h.assertValueEqual(0, xpNear(h, npc, 2), "none at the NPC");
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    private static void respawnClearsCorpseLoot(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(0);
+        addDrop(npc, Items.DIAMOND, 2);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    kill(h, npc);
+                    h.assertTrue(npc.deadLoot != null, "loot while killed");
+                })
+                .thenWaitUntil(() -> h.assertFalse(npc.isKilled() || npc.getHealth() <= 0f, "respawned"))
+                .thenExecute(() -> h.assertTrue(npc.deadLoot == null, "loot cleared on respawn"))
+                .thenSucceed();
+    }
+
+    private static void corpseLootSurvivesReload(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        addDrop(npc, Items.DIAMOND, 2);
+        addDrop(npc, Items.EMERALD, 0);
+        EntityCustomNpc[] copy = new EntityCustomNpc[1];
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> kill(h, npc))
+                .thenIdle(3)
+                .thenExecute(() -> copy[0] = reloadInPlace(h, npc, tag -> {}))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    h.assertTrue(copy[0].deadLoot != null && copy[0].deadLoot.shared != null
+                            && holds(copy[0].deadLoot.shared, Items.DIAMOND), "corpse loot kept (user ruling)");
+                    h.assertValueEqual(1, itemsNear(h, copy[0], Items.EMERALD, 3).size(), "drops not rolled again");
+                })
+                .thenSucceed();
+    }
 }

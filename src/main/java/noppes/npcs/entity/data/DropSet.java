@@ -3,7 +3,9 @@ package noppes.npcs.entity.data;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
+import noppes.npcs.entity.combat.NpcLoot;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
@@ -52,6 +54,22 @@ public final class DropSet {
         lo = Math.clamp(lo, 1, maxStack);
         hi = Math.clamp(hi, lo, maxStack);
         amount = new int[] {lo, hi};
+    }
+
+    /**
+     * 1.12.2 {@code createMCLoot}: a copy of the item with its amount and damage rolled (by NPC level when
+     * TiedToLevel). Enchant/attribute/tag settings stay data only (user ruling).
+     */
+    public ItemStack createLoot(RandomSource random, int npcLevel) {
+        ItemStack stack = item.copy();
+        if (stack.isEmpty()) {
+            return stack;
+        }
+        stack.setCount(NpcLoot.amount(amount, tiedToLevel, npcLevel, random.nextDouble()));
+        if (stack.isDamageableItem()) {
+            stack.setDamageValue(NpcLoot.itemDamage(damage, stack.getMaxDamage(), tiedToLevel, npcLevel, random.nextDouble()));
+        }
+        return stack;
     }
 
     public void save(ValueOutput out) {
