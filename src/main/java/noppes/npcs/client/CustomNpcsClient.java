@@ -9,6 +9,7 @@ import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.client.renderer.NpcRenderer;
+import noppes.npcs.client.renderer.ProjectileRenderer;
 import noppes.npcs.registry.NpcEntities;
 
 /**
@@ -30,5 +31,6 @@ public final class CustomNpcsClient {
     @SubscribeEvent
     static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerEntityRenderer(NpcEntities.CUSTOM_NPC.get(), NpcRenderer::new);
+        event.registerEntityRenderer(NpcEntities.PROJECTILE.get(), ProjectileRenderer::new);
     }
 }
