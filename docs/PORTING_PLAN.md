@@ -131,19 +131,40 @@ and NONE rolls a small chance for an invisible mob or player (user ruling; 1.12.
 and the sleeping animation part of "sleeping" (animations stage; only dead counts). The client-side
 DirectLOS debug render is stage 4.
 Not ported (later stages): scripted NPC events, attack lines, animations.
+**2b-3 ✅ (plan `docs/superpowers/plans/2026-11-09-stage-2b3-damage-death-respawn.md`):** damage type
+`customnpcs:npc` (NPC melee, message id `npc`, never difficulty-scaled as 1.12.2 `NpcDamageSource`, so NPCs
+hurt players in peaceful too); `Resistances` per damage message id with the 1.12.2 aliases, and the
+`knockback` resistance scaling knockback; `ChanceBlockDamage` (1.12.2 side/hand table, default 2 % of
+frontal hits): a blocked hit deals 0, returns false, plays the shield sound, pushes a melee attacker back
+and still provokes; `PotionImmune`, arthropod poison immunity, `IgnoreCobweb`; `MaxHurtResistantTime` drives
+the hurt window. `HealthRegen`/`CombatRegen` every 20 ticks; `BurnInSun`. The killed state (synced, the
+replacement for the `isKilled()` seam): the body lies with the vanilla death tilt and red tint (as 1.12.2),
+a lying hitbox, no goals, no damage, never targeted; `HideBodyWhenKilled` hides it and makes it
+unclickable. Respawn per `SpawnCycle` (0 always, 1 day, 2 night; 3/4 remove the body, 4 also despawns)
+once the wall-clock `RespawnTime` has passed (user ruling; saved as `KilledTime`, so an expired body
+respawns on load); `reset()` restores health, combat, target, fire/effects and the start position
+(same dimension only). Void damage resets a killed NPC. Drops: chance raised by the aggressors' luck and
+looting, amount/damage rolled (by level when `TiedToLevel`), then by `LootMode`: ground (through
+`LivingDropsEvent`; `doMobLoot` ignored, user ruling), into the attackers' inventories, or corpse loot
+opened by right-clicking the body in a take-only vanilla chest menu: shared when no player took part,
+else per player (UUID). User rulings: corpse loot is saved (`DeadLoot`), items are split in proportion to
+each aggressor's share, XP (`MinExp`..`MaxExp`, max exclusive) drops at the NPC or is shared among player
+aggressors by their summed damage (fixes a 1.12.2 bug), and the drop extras (`Availability`, enchant,
+attribute and tag settings) stay data only until the stage 4 drop editor gives them a 1.21 format.
+NPCs never use a held totem. Old `NpcInv`+`DropChance` saves load as drops and int item `Slot`s are kept
+(2b-1 minors). Not ported: scripted death events, killed lines, death animations, the `TotalTicksAlive`
+counter, `HomeDimensionId`, the corpse loot screen look (stage 4).
+Deferred minors from 2b-3: hits in the death tick still run faction defence/targeting; `canDamage`'s
+window test disagrees with the new hurt window for non-living sources; `die()` clears effects before
+`LivingDeathEvent`; XP shares floor per player; void damage revives SpawnCycle 3/4 bodies during their
+removal; `customnpcs:npc` is in no vanilla damage tags (`#panic_causes`); `LivingExperienceDropEvent` is
+not fired.
 Still owed by 2b:
-- **2b-3 damage, death, respawn:** resistances, `PotionImmune`, `IgnoreCobweb`, `ChanceBlockDamage`,
-  regen, `BurnInSun`, the killed state, drops per `DataInventory`/`LootMode` (corpse loot via the
-  vanilla chest menu), XP, `SpawnCycle`/`RespawnTime`, `reset()`.
 - **2b-4 ranged and projectiles:** `EntityProjectile` (`customnpcs:projectile`) driven by
   `DataRanged`, switching to melee at `DistanceToMelee`.
-- 2b-3 also owes: a `customnpcs:npc` damage type (resistances need it; melee uses vanilla
-  `mobAttack` until then), `ChanceBlockDamage` blocking in `hurtServer`, the void-damage reset of a
-  killed NPC, and `isKilled()` behind the seams above.
-- Deferred minors from 2b-1 (still open): old `NpcInv`+`DropChance` entries load as empty
-  `DropSet`s and are overwritten on save; `Faction.description` defaults to `""` instead of
+- Deferred minors from 2b-1 (still open): `Faction.description` defaults to `""` instead of
   `{"text":""}`; `FactionRegistry` `lastId` can load as 0; `DataAI.getMovingPath()` exposes the live
-  `int[]` arrays; int `Slot` tags are masked with `& 0xFF`.
+  `int[]` arrays.
 - Checked by hand in `runClient` (2026-11-09): the 2a wand check, the 2b-1 gear render check and the
   2b-2 combat check.
 
