@@ -167,6 +167,9 @@ Still owed by 2b:
   `int[]` arrays.
 - Checked by hand in `runClient` (2026-11-09): the 2a wand check, the 2b-1 gear render check and the
   2b-2 combat check.
+- Manual `runClient` checks still owed (the user runs them at the end of the port): 2b-3 (death tilt and
+  red tint, clean stand-up on respawn, hidden body, corpse loot chest is take-only and does not use the
+  held item, corpse loot survives a reload, ground/XP drops, sun burning, shield sound on a blocked hit).
 
 1. Copy bucket A (`constants`, `markovnames`).
 2. `EntityCustomNpc extends PathfinderMob`, entity type, attributes, spawn egg.
