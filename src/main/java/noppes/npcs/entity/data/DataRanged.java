@@ -1,6 +1,7 @@
 package noppes.npcs.entity.data;
 
 import java.util.Objects;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
@@ -77,6 +78,15 @@ public final class DataRanged {
     public String getGroundSound() { return groundSound; }
     public int getFireIndirect() { return fireIndirect; }
     public int getMeleeDistance() { return meleeDistance; }
+
+    /** 1.12.2 {@code getDelayRNG}: {@code minDelay} plus up to {@code maxDelay - minDelay - 1}. */
+    public int getDelayRNG(RandomSource rng) {
+        int delay = minDelay;
+        if (maxDelay - minDelay > 0) {
+            delay += rng.nextInt(maxDelay - minDelay);
+        }
+        return delay;
+    }
 
     public void setBurstCount(int value) {
         if (value != burstCount) { burstCount = value; onChange.run(); }

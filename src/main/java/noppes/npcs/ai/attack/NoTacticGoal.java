@@ -2,7 +2,10 @@ package noppes.npcs.ai.attack;
 
 import noppes.npcs.entity.EntityCustomNpc;
 
-/** Tactic NONE, from 1.12.2 {@code EntityAINoTactic}: always walks at the target and hits it. */
+/**
+ * Tactic NONE, from 1.12.2 {@code EntityAINoTactic}: in melee always walks at the target and hits it; when
+ * ranged it stops once in sight and range and shoots.
+ */
 public final class NoTacticGoal extends AbstractTacticGoal {
 
     public NoTacticGoal(EntityCustomNpc npc) {
@@ -16,7 +19,17 @@ public final class NoTacticGoal extends AbstractTacticGoal {
             return;
         }
         canSeeToAttack = npc.canSee(target);
-        tryMoveToTarget();
+        if (isRanged()) {
+            if (canSeeToAttack && distance <= range) {
+                if (inMove) {
+                    npc.getNavigation().stop();
+                }
+            } else {
+                tryMoveToTarget();
+            }
+        } else {
+            tryMoveToTarget();
+        }
         tryToCauseDamage();
     }
 }

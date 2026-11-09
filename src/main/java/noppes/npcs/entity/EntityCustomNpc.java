@@ -70,6 +70,10 @@ import noppes.npcs.faction.FactionChecks;
 import noppes.npcs.faction.FactionRegistry;
 import noppes.npcs.registry.NpcDamageTypes;
 import noppes.npcs.entity.combat.NpcBlocking;
+import noppes.npcs.util.NpcSounds;
+import noppes.npcs.entity.projectile.ProjectileMath;
+import noppes.npcs.entity.projectile.EntityProjectile;
+import noppes.npcs.entity.data.DataRanged;
 import noppes.npcs.entity.combat.NpcRespawn;
 import noppes.npcs.entity.combat.DeadLoot;
 import noppes.npcs.entity.combat.NpcLoot;
@@ -548,6 +552,48 @@ public class EntityCustomNpc extends PathfinderMob {
         return hit;
     }
 
+    /**
+     * 1.12.2 {@code attackEntityWithRangedAttack} (no scripted event, no soulstone callback): fires
+     * {@code ShotCount} shots of the projectile item, each with the fire sound. The item is never used up.
+     */
+    public void performRangedAttack(LivingEntity target, boolean indirect) {
+        if (ai.isAiDisabled()) {
+            return;
+        }
+        ItemStack item = inventory.getWeapon(DataInventory.PROJECTILE);
+        if (item.isEmpty()) {
+            markGoalsDirty(); // 1.12.2 updateAI
+            return;
+        }
+        DataRanged ranged = stats.ranged;
+        for (int i = 0; i < ranged.getShotCount(); i++) {
+            shoot(target, ranged.getAccuracy(), item, indirect);
+            NpcSounds.play(level(), getX(), getY(), getZ(), ranged.getFireSound(), getSoundSource(), 2.0f, 1.0f);
+        }
+    }
+
+    /** 1.12.2 {@code shoot(entity, ...)}: aims at the middle of the target's height. */
+    public EntityProjectile shoot(LivingEntity target, int accuracy, ItemStack item, boolean indirect) {
+        return shoot(target.getX(), target.getBoundingBox().minY + target.getBbHeight() / 2.0f, target.getZ(), accuracy, item, indirect);
+    }
+
+    /**
+     * 1.12.2 {@code shoot(x, y, z, ...)}: a shot from the eyes with the DataRanged settings, the flat or
+     * lobbed ({@code indirect}) launch angle for gravity shots, and the spread from {@code accuracy}.
+     */
+    public EntityProjectile shoot(double x, double y, double z, int accuracy, ItemStack item, boolean indirect) {
+        EntityProjectile projectile = new EntityProjectile(level(), this, item);
+        projectile.applyRanged(stats.ranged);
+        double dx = x - getX();
+        double dy = y - (getY() + getEyeHeight());
+        double dz = z - getZ();
+        double horizontal = projectile.hasGravity() ? Math.sqrt(dx * dx + dz * dz) : 0.0d;
+        float angle = ProjectileMath.angleForXYZ(projectile.getSpeed(), dy, horizontal, indirect);
+        projectile.shoot(dx, dy, dz, angle, ProjectileMath.inaccuracy(accuracy));
+        level().addFreshEntity(projectile);
+        return projectile;
+    }
+
     /** 1.12.2 {@code isKilled}: dead and lying (or hidden) until {@link #reset()}. Both sides. */
     public boolean isKilled() {
         return entityData.get(DATA_KILLED);
@@ -1016,6 +1062,9 @@ public class EntityCustomNpc extends PathfinderMob {
             // So does a target it may no longer hold (turned invisible, or AIDisabled switched on).
             if (deathTime > 0 || isUntargetablePlayer(getTarget()) || !mayTarget(getTarget())) {
                 super.setTarget(null);
+            }
+            if (!ai.isAiDisabled() && !isKilled() && tacticGoal != null) {
+                tacticGoal.updateRanged(); // 1.12.2 aiAttackTarget.update(), every tick
             }
             if (!ai.isAiDisabled() && !isKilled() && tickCount % 20 == 0) {
                 regenerate();

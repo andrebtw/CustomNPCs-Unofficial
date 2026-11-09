@@ -3,6 +3,9 @@ package noppes.npcs.gametest;
 import static noppes.npcs.gametest.NpcCombatGameTests.CENTER;
 import static noppes.npcs.gametest.NpcCombatGameTests.npc;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -13,6 +16,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.TagValueInput;
@@ -21,6 +25,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.entity.EntityCustomNpc;
+import noppes.npcs.entity.data.DataInventory;
 import noppes.npcs.entity.projectile.EntityProjectile;
 import noppes.npcs.registry.NpcDamageTypes;
 import noppes.npcs.registry.NpcEntities;
@@ -45,6 +50,14 @@ public final class NpcRangedGameTests {
         FUNCTIONS.register("snowball_breaks_on_block", () -> NpcRangedGameTests::snowballBreaksOnBlock);
         FUNCTIONS.register("area_shot_applies_effect_around", () -> NpcRangedGameTests::areaShotAppliesEffectAround);
         FUNCTIONS.register("zero_damage_shot_still_hits", () -> NpcRangedGameTests::zeroDamageShotStillHits);
+        FUNCTIONS.register("ranged_npc_shoots_target", () -> NpcRangedGameTests::rangedNpcShootsTarget);
+        FUNCTIONS.register("shot_count_fires_several", () -> NpcRangedGameTests::shotCountFiresSeveral);
+        FUNCTIONS.register("no_projectile_item_means_melee", () -> NpcRangedGameTests::noProjectileItemMeansMelee);
+        FUNCTIONS.register("no_shot_without_sight", () -> NpcRangedGameTests::noShotWithoutSight);
+        FUNCTIONS.register("fire_indirect_2_shoots_without_sight", () -> NpcRangedGameTests::fireIndirect2ShootsWithoutSight);
+        FUNCTIONS.register("ai_disabled_never_shoots", () -> NpcRangedGameTests::aiDisabledNeverShoots);
+        FUNCTIONS.register("killed_npc_never_shoots", () -> NpcRangedGameTests::killedNpcNeverShoots);
+        FUNCTIONS.register("out_of_range_walks_closer", () -> NpcRangedGameTests::outOfRangeWalksCloser);
     }
 
     private NpcRangedGameTests() {}
@@ -285,6 +298,143 @@ public final class NpcRangedGameTests {
         shootAt(h, npc, new ItemStack(Items.FLINT), pig);
         h.startSequence()
                 .thenWaitUntil(() -> h.assertTrue(pig.hasEffect(MobEffects.POISON), "a 0-damage shot still hits (0.001)"))
+                .thenSucceed();
+    }
+
+    /** An aggressive-faction NPC with {@code item} in its projectile slot (set at spawn). */
+    static EntityCustomNpc archer(GameTestHelper h, double dx, double dz, ItemStack item) {
+        var npc = NpcCombatGameTests.aggressive(h, dx, dz);
+        npc.inventory.setWeapon(DataInventory.PROJECTILE, item);
+        return npc;
+    }
+
+    /** Every projectile in the level thrown by {@code npc}. */
+    static List<EntityProjectile> shotsBy(GameTestHelper h, EntityCustomNpc npc) {
+        return h.getLevel().getEntitiesOfClass(EntityProjectile.class, npc.getBoundingBox().inflate(48), p -> p.getOwner() == npc);
+    }
+
+    private static void wall(GameTestHelper h, int east) {
+        for (int y = 0; y < 5; y++) {
+            for (int z = -16; z <= 16; z++) { // the arena's full width: no way round
+                h.setBlock(CENTER.east(east).above(y).south(z), Blocks.STONE);
+            }
+        }
+    }
+
+    private static void rangedNpcShootsTarget(GameTestHelper h) {
+        var npc = archer(h, -4, 0, new ItemStack(Items.ARROW));
+        npc.stats.ranged.setPDamage(3);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(4, 0));
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertFalse(player.hits.isEmpty(), "player shot"))
+                .thenExecute(() -> {
+                    var src = player.getLastDamageSource();
+                    h.assertTrue(src != null && src.is(NpcDamageTypes.NPC_PROJECTILE), "hit by a projectile");
+                    h.assertTrue(src.getEntity() == npc, "fired by the NPC");
+                    h.assertTrue(npc.distanceTo(player) > 5.0f, "shot from range, distance " + npc.distanceTo(player));
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    private static void shotCountFiresSeveral(GameTestHelper h) {
+        var npc = archer(h, -4, 0, new ItemStack(Items.ARROW));
+        npc.stats.ranged.setShotCount(3);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(4, 0));
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertFalse(shotsBy(h, npc).isEmpty(), "a volley"))
+                .thenExecute(() -> {
+                    h.assertValueEqual(3, shotsBy(h, npc).size(), "ShotCount projectiles at once");
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    private static void noProjectileItemMeansMelee(GameTestHelper h) {
+        var npc = NpcCombatGameTests.aggressive(h, -4, 0);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(4, 0));
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertFalse(player.hits.isEmpty(), "player hit"))
+                .thenExecute(() -> {
+                    h.assertTrue(player.getLastDamageSource().is(NpcDamageTypes.NPC), "melee hit");
+                    h.assertTrue(shotsBy(h, npc).isEmpty(), "never shot");
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    private static void noShotWithoutSight(GameTestHelper h) {
+        var npc = archer(h, -4, 0, new ItemStack(Items.ARROW));
+        wall(h, 0);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(4, 0));
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> npc.setTarget(player))
+                .thenIdle(80)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getTarget() == player, "kept the target, so the test is about sight");
+                    h.assertTrue(shotsBy(h, npc).isEmpty(), "no shot through the wall");
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    private static void fireIndirect2ShootsWithoutSight(GameTestHelper h) {
+        var npc = archer(h, -4, 0, new ItemStack(Items.ARROW));
+        npc.stats.ranged.setFireIndirect(2);
+        wall(h, 0);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(4, 0));
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> npc.setTarget(player))
+                .thenWaitUntil(() -> h.assertFalse(shotsBy(h, npc).isEmpty(), "FireIndirect 2 shoots without sight"))
+                .thenExecute(player::discard)
+                .thenSucceed();
+    }
+
+    private static void aiDisabledNeverShoots(GameTestHelper h) {
+        var npc = archer(h, -4, 0, new ItemStack(Items.ARROW));
+        npc.ai.setAiDisabled(true);
+        var pig = pig(h, 4, 0);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> npc.performRangedAttack(pig, false))
+                .thenIdle(2)
+                .thenExecute(() -> h.assertTrue(shotsBy(h, npc).isEmpty(), "AIDisabled NPCs never shoot"))
+                .thenSucceed();
+    }
+
+    private static void killedNpcNeverShoots(GameTestHelper h) {
+        var npc = archer(h, -4, 0, new ItemStack(Items.ARROW));
+        npc.stats.ranged.setMinDelay(5);
+        npc.stats.ranged.setMaxDelay(6);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(4, 0));
+        Set<Integer> before = new HashSet<>();
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertFalse(shotsBy(h, npc).isEmpty(), "shooting"))
+                .thenExecute(() -> NpcDeathGameTests.kill(h, npc))
+                .thenWaitUntil(() -> h.assertTrue(npc.isKilled(), "killed"))
+                .thenExecute(() -> shotsBy(h, npc).forEach(p -> before.add(p.getId())))
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    for (EntityProjectile p : shotsBy(h, npc)) {
+                        h.assertTrue(before.contains(p.getId()), "no new shot after death");
+                    }
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    private static void outOfRangeWalksCloser(GameTestHelper h) {
+        var npc = archer(h, -6, 0, new ItemStack(Items.ARROW));
+        npc.stats.ranged.setRange(5);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(6, 0));
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertFalse(shotsBy(h, npc).isEmpty(), "shot once close enough"))
+                .thenExecute(() -> {
+                    h.assertTrue(npc.distanceTo(player) < 6.5f, "walked into MaxFiringRange first, distance " + npc.distanceTo(player));
+                    player.discard();
+                })
                 .thenSucceed();
     }
 }

@@ -7,10 +7,15 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
 import noppes.npcs.entity.EntityCustomNpc;
+import noppes.npcs.entity.data.DataInventory;
+import noppes.npcs.entity.data.DataRanged;
+import noppes.npcs.entity.projectile.ProjectileMath;
 
 /**
- * Base of the attack tactics, from 1.12.2 {@code EntityAICustom}. Melee only: ranged attacks come in
- * stage 2b-4 ({@link #isRanged()} is the seam). Animations and scripted events are not ported.
+ * Base of the attack tactics, from 1.12.2 {@code EntityAICustom}: melee, and ranged attacks while the NPC
+ * has a projectile item and the target is beyond {@code DistanceToMelee}. The shots themselves are fired
+ * by {@link #updateRanged()}, which the NPC calls every tick (1.12.2 {@code update()} from
+ * {@code onLivingUpdate}). Animations and scripted events are not ported.
  */
 public abstract class AbstractTacticGoal extends Goal {
 
@@ -22,6 +27,10 @@ public abstract class AbstractTacticGoal extends Goal {
     protected LivingEntity target;
 
     public boolean hasAttack;
+    /** 1.12.2 {@code startRangedAttack}: the tactic wants {@link #updateRanged()} to shoot. */
+    public boolean startRangedAttack;
+    protected boolean ranged;
+    protected final RangedBurst burst = new RangedBurst();
     public boolean canSeeToAttack;
     public boolean inMove;
     public boolean isFriend;
@@ -61,6 +70,7 @@ public abstract class AbstractTacticGoal extends Goal {
     @Override
     public void stop() {
         canSeeToAttack = false;
+        startRangedAttack = false;
     }
 
     /** 1.12.2 {@code setTarget()}: follows the NPC's target, or its commander's. */
@@ -75,6 +85,7 @@ public abstract class AbstractTacticGoal extends Goal {
             target = npc.getTarget();
         }
         if (target == null || !target.isAlive()) {
+            startRangedAttack = false;
             return false;
         }
         isFriend = npc.isFriend(target);
@@ -90,11 +101,25 @@ public abstract class AbstractTacticGoal extends Goal {
         inMove = !npc.getNavigation().isDone();
         tacticalRange = npc.ai.getTacticalRadius();
         distance = Math.sqrt(npc.distanceToSqr(target.getX(), target.getBoundingBox().minY, target.getZ()));
-        meleeTick--;
-        range = npc.stats.melee.getRange();
-        double minRange = (npc.getBbWidth() + target.getBbWidth()) / 2.0d;
-        if (minRange > range) {
-            range = minRange;
+        DataRanged r = npc.stats.ranged;
+        ranged = !npc.inventory.getWeapon(DataInventory.PROJECTILE).isEmpty()
+                && (r.getMeleeDistance() <= 0 || distance > r.getMeleeDistance());
+        if (ranged) {
+            burst.countDown();
+            range = r.getRange();
+            if (r.isPhysics()) { // ruling 4: 1.12.2 also capped shots without gravity
+                double reach = ProjectileMath.maxBallisticRange(r.getPSpeed() / 10.0d, npc.getEyeHeight());
+                if (reach > 0.0d && reach < range) {
+                    range = reach;
+                }
+            }
+        } else {
+            meleeTick--;
+            range = npc.stats.melee.getRange();
+            double minRange = (npc.getBbWidth() + target.getBbWidth()) / 2.0d;
+            if (minRange > range) {
+                range = minRange;
+            }
         }
     }
 
@@ -114,8 +139,22 @@ public abstract class AbstractTacticGoal extends Goal {
         npc.getNavigation().moveTo(target, speed);
     }
 
-    /** Hits when in range, in sight and the delay is over (1.12.2 melee branch). */
+    /**
+     * 1.12.2: when ranged, starts or stops the shooting ({@code FireIndirect} 2 shoots without sight);
+     * otherwise hits when in range, in sight and the delay is over.
+     */
     protected void tryToCauseDamage() {
+        if (isRanged()) {
+            if (!burst.ready() || distance > range || (!canSeeToAttack && npc.stats.ranged.getFireIndirect() != 2)) {
+                if (burst.rangedTick == 0 && !canSeeToAttack) {
+                    burst.wait(5);
+                }
+                startRangedAttack = false;
+                return;
+            }
+            startRangedAttack = true;
+            return;
+        }
         if (meleeTick > 0 || distance > range || !canSeeToAttack) {
             if (meleeTick == 0 && !canSeeToAttack) {
                 meleeTick = 5;
@@ -129,9 +168,34 @@ public abstract class AbstractTacticGoal extends Goal {
         hasAttack = true;
     }
 
-    /** Seam for stage 2b-4: true when the NPC should shoot instead of hitting. */
+    /** True when the NPC shoots instead of hitting (worked out each tick in {@link #tick()}). */
     public boolean isRanged() {
-        return false;
+        return ranged;
+    }
+
+    /**
+     * 1.12.2 {@code update()}, every tick while the AI runs: steps the burst while the attack is started
+     * and fires when it says so ({@code FireIndirect} 1 lobs at less than half range, 2 when out of sight).
+     */
+    public void updateRanged() {
+        if (!startRangedAttack || target == null || !target.isAlive() || !npc.isAlive()) {
+            startRangedAttack = false;
+            return;
+        }
+        DataRanged r = npc.stats.ranged;
+        if (burst.next(r.getBurstCount(), r.getFireRate(), () -> r.getDelayRNG(npc.getRandom()), TICK_RATE)) {
+            boolean indirect = switch (r.getFireIndirect()) {
+                case 1 -> distance < range / 2.0d;
+                case 2 -> !npc.canSee(target);
+                default -> false;
+            };
+            npc.performRangedAttack(target, indirect);
+            attacked();
+            npc.swing(InteractionHand.MAIN_HAND);
+        }
+        if (burst.cycleDone) {
+            hasAttack = true;
+        }
     }
 
     /** False while the tactic does not want the target goals to pick a new target. */

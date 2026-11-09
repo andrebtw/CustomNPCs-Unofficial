@@ -258,6 +258,24 @@ class CombatDataTest {
     }
 
     @Test
+    void rangedDelayRng() {
+        var r = new DataRanged(() -> {});
+        r.setMinDelay(20);
+        r.setMaxDelay(40);
+        java.util.Set<Integer> seen = new java.util.TreeSet<>();
+        for (long seed = 0; seed < 400; seed++) {
+            int d = r.getDelayRNG(net.minecraft.util.RandomSource.create(seed));
+            assertTrue(d >= 20 && d < 40, "delay " + d);
+            seen.add(d);
+        }
+        assertEquals(20, seen.size(), "every value in [20, 40) (1.12.2 min + nextInt(max - min))");
+        r.setMaxDelay(20);
+        assertEquals(20, r.getDelayRNG(net.minecraft.util.RandomSource.create(1)));
+        r.setMaxDelay(10);
+        assertEquals(20, r.getDelayRNG(net.minecraft.util.RandomSource.create(1)), "max below min gives min");
+    }
+
+    @Test
     void resistanceApplyFollows1122Aliases() {
         var r = new Resistances(() -> {});
         r.set("arrow", 2.0f);
