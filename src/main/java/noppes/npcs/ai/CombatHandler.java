@@ -191,7 +191,9 @@ public final class CombatHandler {
         int maxHurtTime = npc.ai.getMaxHurtResistantTime();
         long now = npc.level().getGameTime();
         if (!(entity instanceof LivingEntity living)) {
-            if (maxHurtTime != 0 && npc.invulnerableTime > maxHurtTime / 2.0f) {
+            // The hurt window after a hit is max/2 + 10 (EntityCustomNpc), so more than 10 left means
+            // fewer than max/2 ticks have passed since it.
+            if (maxHurtTime != 0 && npc.invulnerableTime > 10) {
                 return amount > npc.getLastHurtAmount();
             }
             return true;

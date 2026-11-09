@@ -13,6 +13,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.ai.goal.PanicGoal;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.ItemStack;
@@ -58,6 +59,8 @@ public final class NpcRangedGameTests {
         FUNCTIONS.register("ai_disabled_never_shoots", () -> NpcRangedGameTests::aiDisabledNeverShoots);
         FUNCTIONS.register("killed_npc_never_shoots", () -> NpcRangedGameTests::killedNpcNeverShoots);
         FUNCTIONS.register("out_of_range_walks_closer", () -> NpcRangedGameTests::outOfRangeWalksCloser);
+        FUNCTIONS.register("npc_hit_makes_pig_panic", () -> NpcRangedGameTests::npcHitMakesPigPanic);
+        FUNCTIONS.register("non_living_hits_respect_max_hurt_time", () -> NpcRangedGameTests::nonLivingHitsRespectMaxHurtTime);
     }
 
     private NpcRangedGameTests() {}
@@ -434,6 +437,41 @@ public final class NpcRangedGameTests {
                 .thenExecute(() -> {
                     h.assertTrue(npc.distanceTo(player) < 6.5f, "walked into MaxFiringRange first, distance " + npc.distanceTo(player));
                     player.discard();
+                })
+                .thenSucceed();
+    }
+
+    /** 2b-3 deferred minor: customnpcs:npc is in #minecraft:panic_causes, so a hit animal panics. */
+    private static void npcHitMakesPigPanic(GameTestHelper h) {
+        var npc = npc(h, -1, 0);
+        Pig pig = h.spawn(EntityType.PIG, NpcCombatGameTests.offset(1, 0));
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> npc.doHurtTarget(h.getLevel(), pig))
+                .thenWaitUntil(() -> h.assertTrue(pig.goalSelector.getAvailableGoals().stream()
+                        .anyMatch(g -> g.getGoal() instanceof PanicGoal && g.isRunning()), "pig panics"))
+                .thenSucceed();
+    }
+
+    /**
+     * 2b-3 deferred minor: a non-living source is refused only for MaxHurtResistantTime / 2 ticks. 2b-3 writes
+     * invulnerableTime = max/2 + 10; canDamage tested it against max/2, so with max 4 such hits were refused
+     * for 10 ticks instead of 2.
+     */
+    private static void nonLivingHitsRespectMaxHurtTime(GameTestHelper h) {
+        var npc = npc(h);
+        npc.ai.setMaxHurtResistantTime(4);
+        npc.stats.setHealthRegen(0);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> h.assertTrue(npc.hurtServer(h.getLevel(), npc.damageSources().generic(), 2f), "first hit"))
+                .thenIdle(1)
+                .thenExecute(() -> h.assertFalse(npc.hurtServer(h.getLevel(), npc.damageSources().generic(), 2f),
+                        "refused inside the 2-tick window"))
+                .thenIdle(4)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.hurtServer(h.getLevel(), npc.damageSources().generic(), 2f), "accepted 5 ticks after the first");
+                    h.assertValueEqual(npc.getMaxHealth() - 4, npc.getHealth(), "two hits went through");
                 })
                 .thenSucceed();
     }

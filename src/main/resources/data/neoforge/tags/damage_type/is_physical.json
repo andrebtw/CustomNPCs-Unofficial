@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
+    "customnpcs:npc",
     "customnpcs:npc_projectile"
   ]
 }
