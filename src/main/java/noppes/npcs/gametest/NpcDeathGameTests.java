@@ -82,6 +82,8 @@ public final class NpcDeathGameTests {
         FUNCTIONS.register("xp_goes_to_player_with_loot_mode", () -> NpcDeathGameTests::xpGoesToPlayerWithLootMode);
         FUNCTIONS.register("respawn_clears_corpse_loot", () -> NpcDeathGameTests::respawnClearsCorpseLoot);
         FUNCTIONS.register("corpse_loot_survives_reload", () -> NpcDeathGameTests::corpseLootSurvivesReload);
+        FUNCTIONS.register("exit_kill_loot_xp_respawn", () -> NpcDeathGameTests::exitKillLootXpRespawn);
+        FUNCTIONS.register("exit_default_npc_schedules_respawn", () -> NpcDeathGameTests::exitDefaultNpcSchedulesRespawn);
         NOON.register("spawn_cycle_day_respawns_by_day", () -> NpcDeathGameTests::spawnCycleDayRespawnsByDay);
         NOON.register("spawn_cycle_night_stays_killed_by_day", () -> NpcDeathGameTests::spawnCycleNightStaysKilledByDay);
         MIDNIGHT.register("spawn_cycle_night_respawns_by_night", () -> NpcDeathGameTests::spawnCycleNightRespawnsByNight);
@@ -719,6 +721,48 @@ public final class NpcDeathGameTests {
                     h.assertTrue(copy[0].deadLoot != null && copy[0].deadLoot.shared != null
                             && holds(copy[0].deadLoot.shared, Items.DIAMOND), "corpse loot kept (user ruling)");
                     h.assertValueEqual(1, itemsNear(h, copy[0], Items.EMERALD, 3).size(), "drops not rolled again");
+                })
+                .thenSucceed();
+    }
+
+    /** 2b-3 exit: an aggressive NPC killed by a player drops its loot and XP, lies dead, then respawns. */
+    private static void exitKillLootXpRespawn(GameTestHelper h) {
+        var npc = NpcCombatGameTests.aggressive(h, 0, 0);
+        npc.stats.setRespawnTime(0); // the GameTest clock runs ahead of the wall clock (see the ledger)
+        npc.inventory.setLootMode(false);
+        npc.inventory.setMinExp(5);
+        npc.inventory.setMaxExp(6);
+        addDrop(npc, Items.DIAMOND, 0);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(4, 0));
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(player), 1000f), "killed by the player");
+                    h.assertValueEqual(1, itemsNear(h, npc, Items.DIAMOND, 3).size(), "loot on the ground");
+                    h.assertValueEqual(5, xpNear(h, npc, 2), "XP at the NPC");
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isKilled() && !npc.isRemoved(), "lies dead"))
+                .thenWaitUntil(() -> h.assertFalse(npc.isKilled(), "respawns"))
+                .thenExecute(() -> {
+                    h.assertValueEqual(20f, npc.getHealth(), "full health");
+                    h.assertTrue(npc.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(npc.ai.getStartPos())) < 1.0d,
+                            "at its start position");
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    /** A default NPC keeps its body and schedules the 1.12.2 default 20 s respawn. */
+    private static void exitDefaultNpcSchedulesRespawn(GameTestHelper h) {
+        var npc = npc(h, 0, 0);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> kill(h, npc))
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.isKilled() && !npc.isRemoved(), "killed body stays");
+                    long left = npc.getKilledTime() - System.currentTimeMillis();
+                    h.assertTrue(left > 19000L && left <= 20000L, "respawns in 20 s: " + left);
                 })
                 .thenSucceed();
     }
