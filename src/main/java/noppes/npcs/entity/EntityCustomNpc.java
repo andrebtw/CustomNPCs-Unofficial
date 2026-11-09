@@ -73,6 +73,7 @@ import noppes.npcs.entity.combat.NpcBlocking;
 import noppes.npcs.entity.combat.NpcRespawn;
 import noppes.npcs.entity.combat.DeadLoot;
 import noppes.npcs.entity.combat.NpcLoot;
+import noppes.npcs.entity.combat.NpcLootMenu;
 import noppes.npcs.entity.data.DropSet;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -87,12 +88,11 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.inventory.ChestMenu;
-import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.neoforged.neoforge.common.CommonHooks;
+import net.neoforged.neoforge.event.entity.living.LivingUseTotemEvent;
 import noppes.npcs.util.NpcNames;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.core.particles.ParticleTypes;
@@ -651,7 +651,7 @@ public class EntityCustomNpc extends PathfinderMob {
             return;
         }
         List<Map.Entry<LivingEntity, Double>> takers = aggressors.stream()
-                .filter(e -> e.getKey() instanceof Player || !combat.onlyPlayers).toList();
+                .filter(e -> isPresent(e.getKey()) && (e.getKey() instanceof Player || !combat.onlyPlayers)).toList();
         if (takers.isEmpty()) {
             stacks.forEach(stack -> level.addFreshEntity(lootEntity(level, stack, stacks.size() > 7)));
             return;
@@ -680,6 +680,14 @@ public class EntityCustomNpc extends PathfinderMob {
                 }
             }
         }
+    }
+
+    /**
+     * Whether an aggressor can still receive loot or XP: the combat handler keeps references after a
+     * player logs out or dies (a respawned player is a new entity), and items given to those vanish.
+     */
+    private static boolean isPresent(LivingEntity entity) {
+        return !entity.isRemoved() && entity.isAlive();
     }
 
     /** LootMode 2: one shared container without player aggressors, else one per player by their share. */
@@ -723,12 +731,13 @@ public class EntityCustomNpc extends PathfinderMob {
             ExperienceOrb.award(level, position(), xp);
             return;
         }
-        double total = aggressors.stream().filter(e -> e.getKey() instanceof Player).mapToDouble(Map.Entry::getValue).sum();
+        double total = aggressors.stream().filter(e -> e.getKey() instanceof Player && isPresent(e.getKey()))
+                .mapToDouble(Map.Entry::getValue).sum();
         if (total <= 0.0d) {
             return;
         }
         for (Map.Entry<LivingEntity, Double> e : aggressors) {
-            if (e.getKey() instanceof Player player) {
+            if (e.getKey() instanceof Player player && isPresent(player)) {
                 int share = (int) (xp * e.getValue() / total);
                 if (share > 0) {
                     ExperienceOrb.award(level, player.position(), share);
@@ -752,33 +761,29 @@ public class EntityCustomNpc extends PathfinderMob {
         if (!isKilled()) {
             return super.interact(player, hand);
         }
-        if (hand != InteractionHand.MAIN_HAND || level().isClientSide() || deadLoot == null) {
+        if (hand != InteractionHand.MAIN_HAND) {
             return InteractionResult.PASS;
         }
-        SimpleContainer container = deadLoot.containerFor(player);
+        if (level().isClientSide()) {
+            // The client cannot know whether there is loot; claiming the click keeps the held item from
+            // being used too (vanilla tries useItem after a PASS).
+            return entityData.get(DATA_HIDE_BODY) ? InteractionResult.PASS : InteractionResult.SUCCESS;
+        }
+        SimpleContainer container = deadLoot == null ? null : deadLoot.containerFor(player);
         if (container == null) {
             return InteractionResult.PASS;
         }
-        int rows = container.getContainerSize() / 9;
-        player.openMenu(new SimpleMenuProvider((id, playerInventory, p) ->
-                new ChestMenu(chestMenu(rows), id, playerInventory, container, rows) {
-                    @Override
-                    public boolean stillValid(Player viewer) {
-                        return isKilled() && !isRemoved() && viewer.distanceToSqr(EntityCustomNpc.this) <= 64.0d;
-                    }
-                }, Component.translatable("container.customnpcs.npc_loot")));
+        player.openMenu(new SimpleMenuProvider((id, playerInventory, p) -> new NpcLootMenu(id, playerInventory, container,
+                viewer -> isKilled() && !isRemoved() && viewer.distanceToSqr(this) <= 64.0d),
+                Component.translatable("container.customnpcs.npc_loot")));
         return InteractionResult.SUCCESS;
     }
 
-    private static MenuType<ChestMenu> chestMenu(int rows) {
-        return switch (rows) {
-            case 1 -> MenuType.GENERIC_9x1;
-            case 2 -> MenuType.GENERIC_9x2;
-            case 3 -> MenuType.GENERIC_9x3;
-            case 4 -> MenuType.GENERIC_9x4;
-            case 5 -> MenuType.GENERIC_9x5;
-            default -> MenuType.GENERIC_9x6;
-        };
+    /** NPCs never use a held Totem of Undying (1.12.2 had none; vanilla would eat the configured weapon). */
+    public static void onUseTotem(LivingUseTotemEvent event) {
+        if (event.getEntity() instanceof EntityCustomNpc) {
+            event.setCanceled(true);
+        }
     }
 
     /** The NPC pays its own XP (DataInventory MinExp/MaxExp); vanilla's mob XP is off. */
@@ -868,6 +873,9 @@ public class EntityCustomNpc extends PathfinderMob {
         if (DATA_KILLED.equals(key)) {
             if (level().isClientSide()) {
                 deathTime = 0; // 1.12.2 client wasKilled reset: a respawned NPC stops rendering dead
+                if (!isKilled()) {
+                    dead = false; // entity event 3 ran die() on the client; the next death must run it again
+                }
             }
             refreshDimensions();
         }
@@ -986,6 +994,12 @@ public class EntityCustomNpc extends PathfinderMob {
 
     @Override
     public void aiStep() {
+        if (level().isClientSide() && getHealth() > 0.0f && (deathTime > 0 || dead)) {
+            // A body that reset before the killed flag was ever synced (e.g. an expired body reloading)
+            // gives the client no flag change: stop rendering it dead once its health is back.
+            deathTime = 0;
+            dead = false;
+        }
         if (!level().isClientSide()) {
             // 1.12.2 onLivingUpdate: health 0 enters the killed state; health back above 0 resets
             if (getHealth() <= 0.0f && !isKilled()) {

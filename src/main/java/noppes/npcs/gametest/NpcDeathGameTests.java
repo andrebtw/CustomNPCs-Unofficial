@@ -84,6 +84,9 @@ public final class NpcDeathGameTests {
         FUNCTIONS.register("corpse_loot_survives_reload", () -> NpcDeathGameTests::corpseLootSurvivesReload);
         FUNCTIONS.register("exit_kill_loot_xp_respawn", () -> NpcDeathGameTests::exitKillLootXpRespawn);
         FUNCTIONS.register("exit_default_npc_schedules_respawn", () -> NpcDeathGameTests::exitDefaultNpcSchedulesRespawn);
+        FUNCTIONS.register("killer_feet_drop_for_gone_player_falls_at_npc", () -> NpcDeathGameTests::killerFeetDropForGonePlayerFallsAtNpc);
+        FUNCTIONS.register("held_totem_is_never_used", () -> NpcDeathGameTests::heldTotemIsNeverUsed);
+        FUNCTIONS.register("corpse_loot_is_take_only", () -> NpcDeathGameTests::corpseLootIsTakeOnly);
         NOON.register("spawn_cycle_day_respawns_by_day", () -> NpcDeathGameTests::spawnCycleDayRespawnsByDay);
         NOON.register("spawn_cycle_night_stays_killed_by_day", () -> NpcDeathGameTests::spawnCycleNightStaysKilledByDay);
         MIDNIGHT.register("spawn_cycle_night_respawns_by_night", () -> NpcDeathGameTests::spawnCycleNightRespawnsByNight);
@@ -763,6 +766,67 @@ public final class NpcDeathGameTests {
                     h.assertTrue(npc.isKilled() && !npc.isRemoved(), "killed body stays");
                     long left = npc.getKilledTime() - System.currentTimeMillis();
                     h.assertTrue(left > 19000L && left <= 20000L, "respawns in 20 s: " + left);
+                })
+                .thenSucceed();
+    }
+
+    /** Review fix: a player who hit the NPC and is gone by its death must not swallow the LootMode 1 items. */
+    private static void killerFeetDropForGonePlayerFallsAtNpc(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        addDrop(npc, Items.DIAMOND, 1);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(3, 0));
+        h.runAfterDelay(2, () -> {
+            npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(player), 2f);
+            h.assertTrue(npc.combat.aggressors.containsKey(player), "the player is an aggressor");
+            player.discard(); // logged out (or died and respawned as a new entity)
+            kill(h, npc);
+            h.assertFalse(player.getInventory().contains(new ItemStack(Items.DIAMOND)), "not into the gone player's inventory");
+            h.assertValueEqual(1, itemsNear(h, npc, Items.DIAMOND, 3).size(), "falls at the NPC instead");
+            h.succeed();
+        });
+    }
+
+    /** Review fix: vanilla's totem check would eat the NPC's configured weapon and cancel its death. */
+    private static void heldTotemIsNeverUsed(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        npc.inventory.setWeapon(noppes.npcs.entity.data.DataInventory.MAIN_HAND, new ItemStack(Items.TOTEM_OF_UNDYING));
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> kill(h, npc))
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.isKilled(), "dies despite the totem");
+                    h.assertTrue(npc.inventory.getWeapon(noppes.npcs.entity.data.DataInventory.MAIN_HAND).is(Items.TOTEM_OF_UNDYING),
+                            "the configured totem is kept");
+                })
+                .thenSucceed();
+    }
+
+    /** Review fix: items put into the corpse chest would be deleted on respawn, so it is take-only. */
+    private static void corpseLootIsTakeOnly(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        addDrop(npc, Items.DIAMOND, 2);
+        ServerPlayer[] player = new ServerPlayer[1];
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    player[0] = serverPlayer(h, npc);
+                    npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(player[0]), 1000f);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    try {
+                        npc.interact(player[0], InteractionHand.MAIN_HAND);
+                        var menu = player[0].containerMenu;
+                        h.assertTrue(menu instanceof ChestMenu, "loot open");
+                        h.assertFalse(menu.getSlot(1).mayPlace(new ItemStack(Items.STONE)), "cannot put items in");
+                        h.assertTrue(menu.getSlot(0).mayPickup(player[0]), "can take the loot");
+                    } finally {
+                        removePlayer(h, player[0]);
+                    }
                 })
                 .thenSucceed();
     }
