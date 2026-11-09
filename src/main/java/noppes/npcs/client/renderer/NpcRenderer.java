@@ -2,6 +2,7 @@ package noppes.npcs.client.renderer;
 
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.resources.Identifier;
@@ -32,6 +33,15 @@ public class NpcRenderer extends HumanoidMobRenderer<EntityCustomNpc, NpcRenderS
     @Override
     public Identifier getTextureLocation(NpcRenderState state) {
         return state.texture;
+    }
+
+    /** 1.12.2 RenderNPCInterface: a killed NPC with HideBodyWhenKilled vanishes after its death tilt. */
+    @Override
+    public boolean shouldRender(EntityCustomNpc npc, Frustum camera, double camX, double camY, double camZ) {
+        if (npc.isKilled() && npc.getEntityData().get(EntityCustomNpc.DATA_HIDE_BODY) && npc.deathTime > 20) {
+            return false;
+        }
+        return super.shouldRender(npc, camera, camX, camY, camZ);
     }
 
     /** 1.12.2: showName 1 ("never") also hides the name when the crosshair is on the NPC. */

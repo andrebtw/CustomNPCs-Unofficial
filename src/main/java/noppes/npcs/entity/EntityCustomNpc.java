@@ -12,6 +12,9 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.entity.EntityEquipment;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -67,6 +70,7 @@ import noppes.npcs.faction.FactionChecks;
 import noppes.npcs.faction.FactionRegistry;
 import noppes.npcs.registry.NpcDamageTypes;
 import noppes.npcs.entity.combat.NpcBlocking;
+import noppes.npcs.entity.combat.NpcRespawn;
 import noppes.npcs.util.NpcNames;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.core.particles.ParticleTypes;
@@ -92,6 +96,14 @@ public class EntityCustomNpc extends PathfinderMob {
     /** 1.12.2 {@code Attacking}: in combat (set by {@link CombatHandler}). */
     public static final EntityDataAccessor<Boolean> DATA_ATTACKING =
             SynchedEntityData.defineId(EntityCustomNpc.class, EntityDataSerializers.BOOLEAN);
+    /** 1.12.2 {@code IsDead}: the killed state (lying body waiting to respawn). */
+    public static final EntityDataAccessor<Boolean> DATA_KILLED =
+            SynchedEntityData.defineId(EntityCustomNpc.class, EntityDataSerializers.BOOLEAN);
+    /** {@code HideBodyWhenKilled}, for the renderer and {@link #isPickable()}. */
+    public static final EntityDataAccessor<Boolean> DATA_HIDE_BODY =
+            SynchedEntityData.defineId(EntityCustomNpc.class, EntityDataSerializers.BOOLEAN);
+    /** Upper bound for {@link #deathTime} while killed (vanilla saves it as a short). */
+    private static final int MAX_DEATH_TIME = 100;
 
     /** Vanilla slots the NPC's gear is shown in; vanilla never drops them (DropChances 0). */
     private static final EquipmentSlot[] GEAR_SLOTS = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
@@ -113,6 +125,8 @@ public class EntityCustomNpc extends PathfinderMob {
 
     /** Set when AI-relevant data changes; the goals are rebuilt on the next server tick (1.12.2 updateAI). */
     private boolean goalsDirty = true;
+    /** 1.12.2 {@code killedTime}: wall-clock millis after which a killed NPC may respawn; 0 when unset. */
+    private long killedTime = 0L;
     /** True while {@link #hurtServer} handles a hit of 0 damage or less. */
     private boolean zeroDamageHit = false;
 
@@ -147,6 +161,8 @@ public class EntityCustomNpc extends PathfinderMob {
         builder.define(DATA_TITLE, "");
         builder.define(DATA_FACTION, 0);
         builder.define(DATA_ATTACKING, false);
+        builder.define(DATA_KILLED, false);
+        builder.define(DATA_HIDE_BODY, false);
     }
 
     /** Goals are built by {@link #rebuildGoals()} on the first server tick, once the data is loaded. */
@@ -167,12 +183,12 @@ public class EntityCustomNpc extends PathfinderMob {
         clearGoals(targetSelector);
         tacticGoal = null;
         aiOwnerNpc = null;
+        if (isKilled()) { // 1.12.2 updateTasks: a killed NPC gets no goals at all
+            return;
+        }
         goalSelector.addGoal(0, new FloatGoal(this));
         goalSelector.addGoal(8, new LookAtPlayerGoal(this, Player.class, 8f));
         goalSelector.addGoal(9, new RandomLookAroundGoal(this));
-        if (isKilled()) {
-            return;
-        }
         // Owner goals (1.12.2 EntityAIOwnerHurtByTarget/OwnerHurtTarget) come with roles.
         targetSelector.addGoal(0, new NpcClearTargetGoal(this));
         targetSelector.addGoal(1, new HurtByTargetGoal(this));
@@ -255,6 +271,7 @@ public class EntityCustomNpc extends PathfinderMob {
         }
         getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(stats.getAggroRange());
         getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(stats.melee.getStrength());
+        entityData.set(DATA_HIDE_BODY, stats.isHideKilledBody());
         markGoalsDirty();
     }
 
@@ -506,9 +523,116 @@ public class EntityCustomNpc extends PathfinderMob {
         return hit;
     }
 
-    /** Seam for the 1.12.2 killed state (stage 2b-3). */
+    /** 1.12.2 {@code isKilled}: dead and lying (or hidden) until {@link #reset()}. Both sides. */
     public boolean isKilled() {
-        return false;
+        return entityData.get(DATA_KILLED);
+    }
+
+    public long getKilledTime() {
+        return killedTime;
+    }
+
+    /** 1.12.2 {@code onDeath} prelude; the drops follow in {@link #dropAllDeathLoot}. */
+    @Override
+    public void die(DamageSource source) {
+        if (!level().isClientSide() && !dead && !isRemoved()) {
+            setSprinting(false);
+            getNavigation().stop();
+            clearFire();
+            removeAllEffects();
+        }
+        super.die(source);
+    }
+
+    /** The NPC pays its own XP (DataInventory MinExp/MaxExp); vanilla's mob XP is off. */
+    @Override
+    protected void dropExperience(ServerLevel level, @Nullable Entity killer) {
+    }
+
+    /**
+     * 1.12.2 {@code onDeathUpdate}/{@code setDead}: SpawnCycle 3 (never) and 4 (natural) let vanilla remove
+     * the body after the death animation. The other cycles keep it: the respawn time is fixed on the
+     * first tick (wall clock, 1.12.2), then {@link #reset()} once {@link NpcRespawn} allows it.
+     */
+    @Override
+    protected void tickDeath() {
+        if (level().isClientSide()) {
+            deathTime = Math.min(deathTime + 1, MAX_DEATH_TIME);
+            return;
+        }
+        int cycle = stats.getSpawnCycle();
+        if (cycle == 3 || cycle == 4) {
+            super.tickDeath();
+            return;
+        }
+        deathTime = Math.min(deathTime + 1, MAX_DEATH_TIME);
+        if (killedTime <= 0L) {
+            killedTime = stats.getRespawnTime() * 1000L + System.currentTimeMillis();
+        }
+        if (NpcRespawn.shouldRespawn(cycle, killedTime, System.currentTimeMillis(), level().isBrightOutside())) {
+            reset();
+        }
+    }
+
+    /**
+     * 1.12.2 {@code reset()} for the parts that exist: alive at full health, killed state, combat,
+     * target, fire, effects and path cleared, back at the start position when ReturnToStart (same
+     * dimension only; HomeDimensionId is a later stage), goals rebuilt.
+     */
+    public void reset() {
+        dead = false;
+        deathTime = 0;
+        killedTime = 0L;
+        setHealth(getMaxHealth());
+        entityData.set(DATA_KILLED, false);
+        setSprinting(false);
+        aiOwnerNpc = null;
+        combat.reset();
+        dropTarget();
+        setLastHurtByMob(null);
+        clearFire();
+        removeAllEffects();
+        invulnerableTime = 0; // the killing blow's hurt window must not refuse the next fight's first hit
+        lastHurt = 0.0f;
+        hurtTime = 0;
+        getNavigation().stop();
+        setDeltaMovement(Vec3.ZERO);
+        fallDistance = 0.0d;
+        ai.setMovingPos(0);
+        setPose(Pose.STANDING);
+        BlockPos start = ai.getStartPos();
+        if (ai.isReturnToStart() && start != null && getOwner() == null && !isPassenger()) {
+            teleportTo(start.getX() + 0.5d, start.getY(), start.getZ() + 0.5d);
+        }
+        refreshDimensions();
+        markGoalsDirty();
+    }
+
+    /** 1.12.2 {@code updateHitbox}: a killed NPC lies down (width / 0.75, height / 4.75). */
+    @Override
+    protected EntityDimensions getDefaultDimensions(Pose pose) {
+        EntityDimensions dimensions = super.getDefaultDimensions(pose);
+        if (stats != null && isKilled()) { // stats is null while the Entity constructor runs
+            return dimensions.scale(1.0f / 0.75f, 1.0f / 4.75f);
+        }
+        return dimensions;
+    }
+
+    /** A hidden body cannot be clicked (1.12.2 skipped it in its look ray); a shown one can, for its loot. */
+    @Override
+    public boolean isPickable() {
+        return super.isPickable() && !(isKilled() && entityData.get(DATA_HIDE_BODY));
+    }
+
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
+        if (DATA_KILLED.equals(key)) {
+            if (level().isClientSide()) {
+                deathTime = 0; // 1.12.2 client wasKilled reset: a respawned NPC stops rendering dead
+            }
+            refreshDimensions();
+        }
     }
 
     /** The amount of the last hit taken (vanilla {@code lastHurt}), for {@link CombatHandler#canDamage}. */
@@ -625,6 +749,14 @@ public class EntityCustomNpc extends PathfinderMob {
     @Override
     public void aiStep() {
         if (!level().isClientSide()) {
+            // 1.12.2 onLivingUpdate: health 0 enters the killed state; health back above 0 resets
+            if (getHealth() <= 0.0f && !isKilled()) {
+                removeAllEffects();
+                entityData.set(DATA_KILLED, true);
+                markGoalsDirty();
+            } else if (getHealth() > 0.0f && isKilled()) {
+                reset();
+            }
             if (goalsDirty) {
                 rebuildGoals();
             }
@@ -656,6 +788,9 @@ public class EntityCustomNpc extends PathfinderMob {
         }
         if (source.is(DamageTypes.IN_WALL)) {
             return false;
+        }
+        if (source.is(DamageTypes.FELL_OUT_OF_WORLD) && isKilled()) {
+            reset(); // 1.12.2: void damage brings a killed NPC back, then the hit goes on
         }
         amount = stats.resistances.apply(source.getMsgId(), source.is(DamageTypeTags.IS_PROJECTILE), amount);
         if (!combat.canDamage(source, amount)) {
@@ -910,14 +1045,15 @@ public class EntityCustomNpc extends PathfinderMob {
         };
     }
 
+    /** 1.12.2 {@code canDespawn}: only SpawnCycle 4 (natural) NPCs despawn. */
     @Override
     public boolean removeWhenFarAway(double distanceToClosestPlayer) {
-        return false;
+        return stats.getSpawnCycle() == 4;
     }
 
     @Override
     public boolean requiresCustomPersistence() {
-        return true;
+        return stats.getSpawnCycle() != 4;
     }
 
     @Override
@@ -928,6 +1064,7 @@ public class EntityCustomNpc extends PathfinderMob {
         ai.save(out);
         inventory.save(out);
         advanced.save(out);
+        out.putLong("KilledTime", killedTime);
         // The gear lives in Weapons/Armor. Without this, /data merge would re-read stale vanilla
         // equipment; with it, an "equipment" key on load always comes from the user.
         out.discard("equipment");
@@ -941,6 +1078,7 @@ public class EntityCustomNpc extends PathfinderMob {
         ai.load(in);
         inventory.load(in);
         advanced.load(in);
+        killedTime = in.getLongOr("KilledTime", killedTime);
         // 1.21 /summon and /data merge give gear as "equipment"; take it into DataInventory so
         // applyInventory keeps it instead of reverting to Weapons/Armor.
         in.read("equipment", EntityEquipment.CODEC).ifPresent(equipment -> {

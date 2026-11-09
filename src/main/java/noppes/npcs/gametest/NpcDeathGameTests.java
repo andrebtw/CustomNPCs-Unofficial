@@ -5,6 +5,7 @@ import static noppes.npcs.gametest.NpcCombatGameTests.npc;
 
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -18,6 +19,11 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.registry.NpcDamageTypes;
+import noppes.npcs.registry.NpcEntities;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 
 /**
  * Damage, death and respawn GameTests (stage 2b-3), in the combat arena. {@link #NOON} and
@@ -46,6 +52,21 @@ public final class NpcDeathGameTests {
         FUNCTIONS.register("health_regen_heals_out_of_combat", () -> NpcDeathGameTests::healthRegenHealsOutOfCombat);
         FUNCTIONS.register("combat_regen_heals_in_combat", () -> NpcDeathGameTests::combatRegenHealsInCombat);
         FUNCTIONS.register("no_regen_when_ai_disabled", () -> NpcDeathGameTests::noRegenWhenAiDisabled);
+        FUNCTIONS.register("killed_npc_stays_as_body", () -> NpcDeathGameTests::killedNpcStaysAsBody);
+        FUNCTIONS.register("killed_npc_refuses_damage_and_is_not_targeted", () -> NpcDeathGameTests::killedNpcRefusesDamageAndIsNotTargeted);
+        FUNCTIONS.register("respawn_after_respawn_time", () -> NpcDeathGameTests::respawnAfterRespawnTime);
+        FUNCTIONS.register("respawn_waits_for_respawn_time", () -> NpcDeathGameTests::respawnWaitsForRespawnTime);
+        FUNCTIONS.register("respawned_npc_can_die_again", () -> NpcDeathGameTests::respawnedNpcCanDieAgain);
+        FUNCTIONS.register("spawn_cycle_never_removes_body", () -> NpcDeathGameTests::spawnCycleNeverRemovesBody);
+        FUNCTIONS.register("spawn_cycle_natural_removes_body_and_despawns", () -> NpcDeathGameTests::spawnCycleNaturalRemovesBodyAndDespawns);
+        FUNCTIONS.register("void_damage_resets_killed_npc", () -> NpcDeathGameTests::voidDamageResetsKilledNpc);
+        FUNCTIONS.register("hide_body_is_not_pickable", () -> NpcDeathGameTests::hideBodyIsNotPickable);
+        FUNCTIONS.register("killed_hitbox_is_lying", () -> NpcDeathGameTests::killedHitboxIsLying);
+        FUNCTIONS.register("killed_state_survives_reload", () -> NpcDeathGameTests::killedStateSurvivesReload);
+        NOON.register("spawn_cycle_day_respawns_by_day", () -> NpcDeathGameTests::spawnCycleDayRespawnsByDay);
+        NOON.register("spawn_cycle_night_stays_killed_by_day", () -> NpcDeathGameTests::spawnCycleNightStaysKilledByDay);
+        MIDNIGHT.register("spawn_cycle_night_respawns_by_night", () -> NpcDeathGameTests::spawnCycleNightRespawnsByNight);
+        MIDNIGHT.register("spawn_cycle_day_stays_killed_by_night", () -> NpcDeathGameTests::spawnCycleDayStaysKilledByNight);
         NOON.register("burn_in_sun_ignites_at_noon", () -> NpcDeathGameTests::burnInSunIgnitesAtNoon);
         NOON.register("no_burn_without_flag", () -> NpcDeathGameTests::noBurnWithoutFlag);
         NOON.register("no_burn_under_roof", () -> NpcDeathGameTests::noBurnUnderRoof);
@@ -261,4 +282,234 @@ public final class NpcDeathGameTests {
         h.onEachTick(() -> h.assertFalse(npc.isOnFire(), "never burns under a roof"));
         h.runAfterDelay(300, h::succeed);
     }
+
+    /** Kills the NPC with generic damage (no attacker). */
+    static void kill(GameTestHelper h, EntityCustomNpc npc) {
+        npc.hurtServer(h.getLevel(), npc.damageSources().generic(), 1000f);
+    }
+
+    /**
+     * Saves the NPC the way chunk saving does, lets {@code edit} change the saved tag, removes the NPC
+     * and adds the loaded copy to the level.
+     */
+    static EntityCustomNpc reloadInPlace(GameTestHelper h, EntityCustomNpc npc, Consumer<CompoundTag> edit) {
+        TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, h.getLevel().registryAccess());
+        npc.saveWithoutId(out);
+        CompoundTag tag = out.buildResult();
+        edit.accept(tag);
+        var in = TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(), tag);
+        var copy = (EntityCustomNpc) EntityType.create(NpcEntities.CUSTOM_NPC.get(), in, h.getLevel(), EntitySpawnReason.LOAD)
+                .orElseThrow();
+        npc.discard();
+        h.getLevel().addFreshEntity(copy);
+        return copy;
+    }
+
+    private static void killedNpcStaysAsBody(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(2, 0));
+        h.runAfterDelay(2, () -> npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(player), 1000f));
+        h.runAfterDelay(42, () -> {
+            h.assertFalse(npc.isRemoved(), "the body stays");
+            h.assertTrue(npc.isKilled(), "killed");
+            h.assertFalse(npc.isAlive(), "not alive");
+            h.assertTrue(npc.getTarget() == null, "no target");
+            h.assertValueEqual(0L, npc.goalSelector.getAvailableGoals().stream().count(), "no goals");
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    private static void killedNpcRefusesDamageAndIsNotTargeted(GameTestHelper h) {
+        var hunter = NpcCombatGameTests.aggressive(h, -4, 0);
+        hunter.advanced.setAttackOtherFactions(true);
+        hunter.ai.setMoveSpeed(0);
+        var prey = npc(h, 4, 0);
+        prey.stats.setRespawnTime(100);
+        prey.stats.setHealthRegen(0);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(hunter.getTarget() == prey, "hunts the live prey"))
+                .thenExecute(() -> kill(h, prey))
+                .thenWaitUntil(() -> h.assertTrue(hunter.getTarget() == null, "lets go of the body"))
+                .thenExecute(() -> h.assertFalse(prey.hurtServer(h.getLevel(), prey.damageSources().generic(), 4f), "body takes no damage"))
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    h.assertTrue(hunter.getTarget() == null, "never targets the body again");
+                    h.assertValueEqual(0f, prey.getHealth(), "health stays 0");
+                    h.assertTrue(prey.isKilled(), "still killed");
+                })
+                .thenSucceed();
+    }
+
+    private static void respawnAfterRespawnTime(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(0);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    npc.teleportTo(npc.getX() + 3, npc.getY(), npc.getZ());
+                    kill(h, npc);
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isKilled(), "killed"))
+                .thenWaitUntil(() -> h.assertFalse(npc.isKilled(), "respawned"))
+                .thenExecute(() -> {
+                    h.assertValueEqual(20f, npc.getHealth(), "full health");
+                    h.assertValueEqual(0, npc.deathTime, "deathTime reset");
+                    h.assertTrue(npc.isAlive(), "alive");
+                    h.assertTrue(npc.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(npc.ai.getStartPos())) < 1.0d,
+                            "back at the start position");
+                })
+                .thenSucceed();
+    }
+
+    private static void respawnWaitsForRespawnTime(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(5);
+        h.runAfterDelay(2, () -> kill(h, npc));
+        h.runAfterDelay(22, () -> {
+            h.assertTrue(npc.isKilled(), "still killed before RespawnTime");
+            h.succeed();
+        });
+    }
+
+    private static void respawnedNpcCanDieAgain(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(0);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> kill(h, npc))
+                .thenWaitUntil(() -> h.assertTrue(npc.isKilled(), "killed once"))
+                .thenWaitUntil(() -> h.assertFalse(npc.isKilled(), "respawned once"))
+                .thenExecute(() -> {
+                    h.assertFalse(npc.isAttacking(), "not attacking after reset");
+                    h.assertTrue(npc.combat.aggressors.isEmpty(), "aggressors cleared");
+                    kill(h, npc);
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isKilled(), "killed twice"))
+                .thenWaitUntil(() -> h.assertFalse(npc.isKilled(), "respawned twice"))
+                .thenSucceed();
+    }
+
+    private static void spawnCycleNeverRemovesBody(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setSpawnCycle(3);
+        h.runAfterDelay(2, () -> kill(h, npc));
+        h.runAfterDelay(35, () -> {
+            h.assertTrue(npc.isRemoved(), "removed after the death animation");
+            h.succeed();
+        });
+    }
+
+    private static void spawnCycleNaturalRemovesBodyAndDespawns(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        var keeper = target(h, 4, 0);
+        npc.stats.setSpawnCycle(4);
+        h.assertTrue(npc.removeWhenFarAway(100.0d), "natural NPCs despawn far away");
+        h.assertFalse(npc.requiresCustomPersistence(), "natural NPCs are not persistent");
+        h.assertFalse(keeper.removeWhenFarAway(100.0d), "other cycles never despawn");
+        h.runAfterDelay(2, () -> kill(h, npc));
+        h.runAfterDelay(35, () -> {
+            h.assertTrue(npc.isRemoved(), "removed after the death animation");
+            h.succeed();
+        });
+    }
+
+    private static void voidDamageResetsKilledNpc(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> kill(h, npc))
+                .thenWaitUntil(() -> h.assertTrue(npc.isKilled(), "killed"))
+                .thenExecute(() -> {
+                    npc.hurtServer(h.getLevel(), npc.damageSources().fellOutOfWorld(), 4f);
+                    h.assertFalse(npc.isKilled(), "void damage resets a killed NPC (1.12.2)");
+                    h.assertTrue(npc.getHealth() > 0f, "alive again");
+                })
+                .thenSucceed();
+    }
+
+    private static void hideBodyIsNotPickable(GameTestHelper h) {
+        var hidden = target(h, -2, 0);
+        hidden.stats.setHideKilledBody(true);
+        hidden.stats.setRespawnTime(100);
+        var shown = target(h, 2, 0);
+        shown.stats.setRespawnTime(100);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    kill(h, hidden);
+                    kill(h, shown);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    h.assertTrue(hidden.isKilled() && shown.isKilled(), "both killed");
+                    h.assertFalse(hidden.isPickable(), "a hidden body cannot be clicked");
+                    h.assertTrue(shown.isPickable(), "a shown body can be clicked (corpse loot)");
+                })
+                .thenSucceed();
+    }
+
+    private static void killedHitboxIsLying(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        h.runAfterDelay(2, () -> kill(h, npc));
+        h.runAfterDelay(8, () -> {
+            h.assertTrue(npc.getBbHeight() < 0.5f, "lying hitbox: " + npc.getBbHeight());
+            h.succeed();
+        });
+    }
+
+    /**
+     * The GameTest server ticks faster than the wall clock, so the respawn time cannot run out inside a
+     * test: the second reload moves the saved KilledTime into the past instead.
+     */
+    private static void killedStateSurvivesReload(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setRespawnTime(100);
+        EntityCustomNpc[] copy = new EntityCustomNpc[1];
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> kill(h, npc))
+                .thenIdle(3)
+                .thenExecute(() -> copy[0] = reloadInPlace(h, npc, tag -> {}))
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    h.assertTrue(copy[0].isKilled(), "still killed after reload");
+                    h.assertTrue(copy[0].getKilledTime() == npc.getKilledTime() && npc.getKilledTime() > 0L,
+                            "KilledTime kept: " + npc.getKilledTime() + " vs " + copy[0].getKilledTime());
+                    copy[0] = reloadInPlace(h, copy[0], tag -> tag.putLong("KilledTime", System.currentTimeMillis() - 1L));
+                })
+                .thenWaitUntil(() -> h.assertFalse(copy[0].isKilled(), "respawns once the saved time has passed"))
+                .thenSucceed();
+    }
+
+    private static void respawnsInTime(GameTestHelper h, int cycle) {
+        var npc = target(h, 0, 0);
+        npc.stats.setSpawnCycle(cycle);
+        npc.stats.setRespawnTime(0);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> kill(h, npc))
+                .thenWaitUntil(() -> h.assertTrue(npc.isKilled(), "killed"))
+                .thenWaitUntil(() -> h.assertFalse(npc.isKilled(), "respawned"))
+                .thenSucceed();
+    }
+
+    private static void staysKilled(GameTestHelper h, int cycle) {
+        var npc = target(h, 0, 0);
+        npc.stats.setSpawnCycle(cycle);
+        npc.stats.setRespawnTime(0);
+        h.runAfterDelay(2, () -> kill(h, npc));
+        h.runAfterDelay(62, () -> {
+            h.assertTrue(npc.isKilled() && !npc.isRemoved(), "stays killed outside its time of day");
+            h.succeed();
+        });
+    }
+
+    private static void spawnCycleDayRespawnsByDay(GameTestHelper h) { respawnsInTime(h, 1); }
+    private static void spawnCycleNightStaysKilledByDay(GameTestHelper h) { staysKilled(h, 2); }
+    private static void spawnCycleNightRespawnsByNight(GameTestHelper h) { respawnsInTime(h, 2); }
+    private static void spawnCycleDayStaysKilledByNight(GameTestHelper h) { staysKilled(h, 1); }
 }
