@@ -7,7 +7,10 @@ import java.util.function.Consumer;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -19,6 +22,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.entity.projectile.EntityProjectile;
+import noppes.npcs.registry.NpcDamageTypes;
 import noppes.npcs.registry.NpcEntities;
 
 /** Stage 2b-4: projectiles and ranged NPCs, in the combat arena. */
@@ -33,6 +37,14 @@ public final class NpcRangedGameTests {
         FUNCTIONS.register("projectile_round_trips", () -> NpcRangedGameTests::projectileRoundTrips);
         FUNCTIONS.register("empty_item_projectile_is_discarded_on_load", () -> NpcRangedGameTests::emptyItemProjectileIsDiscardedOnLoad);
         FUNCTIONS.register("stuck_projectile_despawns_after_lifespan", () -> NpcRangedGameTests::stuckProjectileDespawnsAfterLifespan);
+        FUNCTIONS.register("shot_damages_target_by_p_damage", () -> NpcRangedGameTests::shotDamagesTargetByPDamage);
+        FUNCTIONS.register("shot_passes_through_friends", () -> NpcRangedGameTests::shotPassesThroughFriends);
+        FUNCTIONS.register("shot_knockback_pushes_target", () -> NpcRangedGameTests::shotKnockbackPushesTarget);
+        FUNCTIONS.register("shot_effect_applies_potion", () -> NpcRangedGameTests::shotEffectAppliesPotion);
+        FUNCTIONS.register("shot_effect_fire_ignites", () -> NpcRangedGameTests::shotEffectFireIgnites);
+        FUNCTIONS.register("snowball_breaks_on_block", () -> NpcRangedGameTests::snowballBreaksOnBlock);
+        FUNCTIONS.register("area_shot_applies_effect_around", () -> NpcRangedGameTests::areaShotAppliesEffectAround);
+        FUNCTIONS.register("zero_damage_shot_still_hits", () -> NpcRangedGameTests::zeroDamageShotStillHits);
     }
 
     private NpcRangedGameTests() {}
@@ -44,6 +56,30 @@ public final class NpcRangedGameTests {
         p.shoot(dir.x, dir.y, dir.z, 0.0f, 0.0f);
         h.getLevel().addFreshEntity(p);
         return p;
+    }
+
+    /** A straight (no gravity) shot from {@code npc} at the middle of {@code target}. */
+    static EntityProjectile shootAt(GameTestHelper h, EntityCustomNpc npc, ItemStack item, Entity target) {
+        EntityProjectile p = new EntityProjectile(h.getLevel(), npc, item);
+        p.applyRanged(npc.stats.ranged);
+        Vec3 aim = target.position().add(0, target.getBbHeight() / 2, 0).subtract(p.position());
+        p.shoot(aim.x, aim.y, aim.z, 0.0f, 0.0f);
+        h.getLevel().addFreshEntity(p);
+        return p;
+    }
+
+    /** A pig without AI at {@code offset(dx, dz)}, so it stays where the shot is aimed. */
+    static Pig pig(GameTestHelper h, double dx, double dz) {
+        Pig pig = h.spawn(EntityType.PIG, NpcCombatGameTests.offset(dx, dz));
+        pig.setNoAi(true);
+        return pig;
+    }
+
+    /** An NPC whose shots fly straight (pPhysics off), so a test can aim at a target. */
+    static EntityCustomNpc straightShooter(GameTestHelper h, double dx, double dz) {
+        var npc = npc(h, dx, dz);
+        npc.stats.ranged.setPhysics(false);
+        return npc;
     }
 
     /** Saves {@code p} the way chunk saving does and loads a fresh copy (not added to the level). */
@@ -136,6 +172,119 @@ public final class NpcRangedGameTests {
                     p.setTicksInGround(EntityProjectile.LIFESPAN - 2);
                 })
                 .thenWaitUntil(() -> h.assertTrue(p.isRemoved(), "removed at the lifespan"))
+                .thenSucceed();
+    }
+
+    private static void shotDamagesTargetByPDamage(GameTestHelper h) {
+        var npc = straightShooter(h, -3, 0);
+        npc.stats.ranged.setPDamage(5);
+        var pig = pig(h, 3, 0);
+        shootAt(h, npc, new ItemStack(Items.FLINT), pig);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(pig.getHealth() < pig.getMaxHealth(), "pig hit"))
+                .thenExecute(() -> {
+                    h.assertValueEqual(pig.getMaxHealth() - 5, pig.getHealth(), "pDamage dealt");
+                    var src = pig.getLastDamageSource();
+                    h.assertTrue(src != null && src.is(NpcDamageTypes.NPC_PROJECTILE), "npc_projectile damage (ruling 2)");
+                    h.assertTrue(src.getEntity() == npc, "the NPC is the attacker");
+                })
+                .thenSucceed();
+    }
+
+    private static void shotPassesThroughFriends(GameTestHelper h) {
+        var npc = straightShooter(h, -4, 0);
+        npc.stats.ranged.setPDamage(2);
+        var friend = npc(h, 0, 0); // same (default) faction
+        var pig = pig(h, 4, 0);
+        shootAt(h, npc, new ItemStack(Items.FLINT), pig);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(pig.getHealth() < pig.getMaxHealth(), "pig behind the friend hit"))
+                .thenExecute(() -> h.assertValueEqual(friend.getMaxHealth(), friend.getHealth(), "friend untouched"))
+                .thenSucceed();
+    }
+
+    private static void shotKnockbackPushesTarget(GameTestHelper h) {
+        var plain = straightShooter(h, -4, -4);
+        plain.stats.ranged.setPDamage(1);
+        var punch = straightShooter(h, -4, 4);
+        punch.stats.ranged.setPDamage(1);
+        punch.stats.ranged.setPImpact(2);
+        var pigA = pig(h, 0, -4);
+        var pigB = pig(h, 0, 4);
+        shootAt(h, plain, new ItemStack(Items.FLINT), pigA);
+        shootAt(h, punch, new ItemStack(Items.FLINT), pigB);
+        // Pigs without AI do not move, so their velocity keeps the push.
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(pigA.getHealth() < pigA.getMaxHealth() && pigB.getHealth() < pigB.getMaxHealth(), "both hit"))
+                .thenExecute(() -> {
+                    double a = pigA.getDeltaMovement().x;
+                    double b = pigB.getDeltaMovement().x;
+                    h.assertTrue(b > a + 0.5, "pImpact 2 pushes harder (ruling 3): " + b + " vs " + a);
+                })
+                .thenSucceed();
+    }
+
+    private static void shotEffectAppliesPotion(GameTestHelper h) {
+        var npc = straightShooter(h, -3, 0);
+        npc.stats.ranged.setPEffect(2);
+        var pig = pig(h, 3, 0);
+        shootAt(h, npc, new ItemStack(Items.FLINT), pig);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(pig.hasEffect(MobEffects.POISON), "poisoned"))
+                .thenSucceed();
+    }
+
+    private static void shotEffectFireIgnites(GameTestHelper h) {
+        var npc = straightShooter(h, -3, 0);
+        npc.stats.ranged.setPEffect(1);
+        var pig = pig(h, 3, 0);
+        shootAt(h, npc, new ItemStack(Items.FLINT), pig);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(pig.getHealth() < pig.getMaxHealth(), "pig hit"))
+                .thenExecute(() -> h.assertTrue(pig.isOnFire(), "set on fire"))
+                .thenSucceed();
+    }
+
+    private static void snowballBreaksOnBlock(GameTestHelper h) {
+        var npc = straightShooter(h, -2, 0);
+        for (int y = 0; y < 4; y++) {
+            h.setBlock(CENTER.east(2).above(y), Blocks.STONE);
+        }
+        var p = shoot(h, npc, new ItemStack(Items.SNOWBALL), new Vec3(1, 0, 0));
+        h.startSequence()
+                .thenWaitUntil(() -> {
+                    h.assertFalse(p.isInGround(), "a snowball never sticks");
+                    h.assertTrue(p.isRemoved(), "broke on the wall");
+                })
+                .thenSucceed();
+    }
+
+    private static void areaShotAppliesEffectAround(GameTestHelper h) {
+        var npc = straightShooter(h, -2, 0);
+        npc.stats.ranged.setPArea(1);
+        npc.stats.ranged.setPEffect(2);
+        for (int y = 0; y < 4; y++) {
+            for (int z = -2; z <= 2; z++) {
+                h.setBlock(CENTER.east(4).above(y).south(z), Blocks.OBSIDIAN);
+            }
+        }
+        var a = pig(h, 3, -1.5);
+        var b = pig(h, 3, 1.5);
+        shoot(h, npc, new ItemStack(Items.FLINT), new Vec3(1, 0, 0));
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(a.hasEffect(MobEffects.POISON) && b.hasEffect(MobEffects.POISON),
+                        "both pigs near the impact poisoned"))
+                .thenSucceed();
+    }
+
+    private static void zeroDamageShotStillHits(GameTestHelper h) {
+        var npc = straightShooter(h, -3, 0);
+        npc.stats.ranged.setPDamage(0);
+        npc.stats.ranged.setPEffect(2);
+        var pig = pig(h, 3, 0);
+        shootAt(h, npc, new ItemStack(Items.FLINT), pig);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(pig.hasEffect(MobEffects.POISON), "a 0-damage shot still hits (0.001)"))
                 .thenSucceed();
     }
 }

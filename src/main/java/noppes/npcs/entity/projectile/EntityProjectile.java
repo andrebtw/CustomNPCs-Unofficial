@@ -4,6 +4,23 @@ import com.mojang.serialization.Codec;
 import java.util.List;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.particles.ItemParticleOption;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.LevelEvent;
+import noppes.npcs.entity.EntityCustomNpc;
+import noppes.npcs.faction.Faction;
+import noppes.npcs.faction.FactionChecks;
+import noppes.npcs.registry.NpcDamageTypes;
+import noppes.npcs.util.NpcMobEffects;
+import noppes.npcs.util.NpcSounds;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -269,27 +286,154 @@ public class EntityProjectile extends Projectile {
         return false;
     }
 
-    /** Hit filter: pickable, not the thrower in its first 25 ticks of flight (1.12.2). */
+    /**
+     * Hit filter: pickable, not the thrower in its first 25 ticks of flight, and not the thrower's friends
+     * (1.12.2 dropped such a hit after picking it, which also skipped a target or wall behind it that tick).
+     */
     @Override
     protected boolean canHitEntity(Entity target) {
         if (!target.canBeHitByProjectile()) {
             return false;
         }
-        return !ownedBy(target) || ticksInAir >= 25;
+        if (ownedBy(target) && ticksInAir < 25) {
+            return false;
+        }
+        return !isFriendOfThrower(target);
     }
 
-    /** 1.12.2 {@code onImpact}. Server only. */
+    /**
+     * 1.12.2 {@code isOnSameTeam} of the throwing NPC (players its faction is friendly to, its owner, NPCs of
+     * its faction), plus players that cannot be hurt (1.12.2 {@code disableDamage}).
+     */
+    public boolean isFriendOfThrower(Entity hit) {
+        if (hit instanceof Player player && player.getAbilities().invulnerable) {
+            return true;
+        }
+        if (!(getOwner() instanceof EntityCustomNpc npc)) {
+            return false;
+        }
+        Faction faction = npc.getFaction();
+        if (hit instanceof Player player) {
+            return faction != null && FactionChecks.isFriendlyToPlayer(faction, player);
+        }
+        if (hit == npc.getOwner()) {
+            return true;
+        }
+        if (hit instanceof EntityCustomNpc other) {
+            Faction theirs = other.getFaction();
+            return faction != null && theirs != null && faction.id == theirs.id;
+        }
+        return false;
+    }
+
+    /** 1.12.2 {@code onImpact} without the scripted event. Server only. */
     protected void onImpact(HitResult hit) {
-        if (hit instanceof BlockHitResult blockHit) {
-            BlockState state = level().getBlockState(blockHit.getBlockPos());
-            state.onProjectileHit(level(), state, blockHit, this);
+        ServerLevel level = (ServerLevel) level();
+        playImpactSound(hit.getType() == HitResult.Type.ENTITY);
+        if (hit instanceof EntityHitResult entityHit) {
+            hitEntity(level, entityHit.getEntity());
+        } else if (hit instanceof BlockHitResult blockHit) {
+            BlockState state = level.getBlockState(blockHit.getBlockPos());
+            state.onProjectileHit(level, state, blockHit, this);
             if (sticksOrArrow()) {
                 stick(blockHit, state);
-                return;
+            } else {
+                breakParticles(level, blockPosition());
             }
+        }
+        if (isRemoved()) {
+            return;
+        }
+        if (explosiveRadius > 0) {
+            Entity owner = getOwner();
+            level.explode(owner == null ? this : owner, getX(), getY(), getZ(), explosiveRadius, effect == 1,
+                    Level.ExplosionInteraction.MOB);
+            if (effect != 0) {
+                double r = explosiveRadius * 2.0d;
+                for (LivingEntity living : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(r))) {
+                    applyEffect(living);
+                }
+                level.levelEvent(LevelEvent.PARTICLES_SPELL_POTION_SPLASH, blockPosition(), potionColor(effect));
+            }
+            discard();
+            return;
         }
         if (!sticksOrArrow()) {
             discard();
+        }
+    }
+
+    private void hitEntity(ServerLevel level, Entity entity) {
+        float amount = damage == 0.0f ? 0.001f : damage;
+        if (entity.hurtServer(level, NpcDamageTypes.npcProjectile(this, getOwner()), amount)) {
+            if (entity instanceof LivingEntity living && sticksOrArrow()) {
+                living.setArrowCount(living.getArrowCount() + 1);
+                if (!(entity instanceof EnderMan)) {
+                    discard();
+                }
+            }
+            if (punch > 0 && entity instanceof LivingEntity living) {
+                // Ruling 3: 1.12.2 never applied pImpact; vanilla Punch (AbstractArrow.doKnockback).
+                double resist = Math.max(0.0d, 1.0d - living.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
+                Vec3 push = getDeltaMovement().multiply(1.0d, 0.0d, 1.0d).normalize().scale(punch * 0.6d * resist);
+                if (push.lengthSqr() > 0.0d) {
+                    living.push(push.x, 0.1d, push.z);
+                }
+            }
+            if (isBlock() || !sticksOrArrow()) {
+                breakParticles(level, entity.blockPosition());
+            }
+            if (entity instanceof LivingEntity living) {
+                applyEffect(living);
+            }
+        } else if (hasGravity() && sticksOrArrow()) {
+            setDeltaMovement(getDeltaMovement().scale(-0.1d));
+            setYRot(getYRot() + 180.0f);
+            yRotO += 180.0f;
+            ticksInAir = 0;
+        }
+    }
+
+    /** 1.12.2: fire ({@code effect} 1) for {@code duration} seconds, or the legacy potion id. */
+    private void applyEffect(LivingEntity living) {
+        if (effect == 1) {
+            living.igniteForSeconds(duration);
+        } else if (effect != 0) {
+            Holder<MobEffect> mobEffect = NpcMobEffects.byLegacyId(effect);
+            if (mobEffect != null) {
+                living.addEffect(new MobEffectInstance(mobEffect, duration * 20, amplify), getEffectSource());
+            }
+        }
+    }
+
+    /** Block items break like blocks (level event 2001); other items burst into 8 item particles. */
+    private void breakParticles(ServerLevel level, BlockPos pos) {
+        ItemStack item = getItem();
+        if (item.getItem() instanceof BlockItem blockItem) {
+            level.levelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos, Block.getId(blockItem.getBlock().defaultBlockState()));
+        } else if (!item.isEmpty()) {
+            level.sendParticles(new ItemParticleOption(ParticleTypes.ITEM, item), getX(), getY(), getZ(), 8, 0.15d, 0.2d, 0.15d, 0.0d);
+        }
+    }
+
+    /** 1.12.2 {@code getPotionColor}: the splash colour of the area effect. */
+    static int potionColor(int effect) {
+        return switch (effect) {
+            case 2, 3 -> 32660;
+            case 4 -> 32696;
+            case 5 -> 32698;
+            case 6, 8 -> 32732;
+            case 7 -> 15;
+            default -> 0;
+        };
+    }
+
+    /** 1.12.2 impact callback of NPC shots: the hit (entity) or ground (block) sound. */
+    private void playImpactSound(boolean entityHit) {
+        if (getOwner() instanceof EntityCustomNpc npc) {
+            String sound = entityHit ? npc.stats.ranged.getHitSound() : npc.stats.ranged.getGroundSound();
+            float pitch = 1.2f / (random.nextFloat() * 0.2f + 0.9f);
+            NpcSounds.play(level(), getX(), getY(), getZ(), sound, SoundSource.NEUTRAL, 1.0f, pitch);
         }
     }
 
