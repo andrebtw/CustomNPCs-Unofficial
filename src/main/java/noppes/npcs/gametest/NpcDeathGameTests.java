@@ -43,6 +43,12 @@ public final class NpcDeathGameTests {
         FUNCTIONS.register("ignore_cobweb_walks_through", () -> NpcDeathGameTests::ignoreCobwebWalksThrough);
         FUNCTIONS.register("max_hurt_resistant_time_zero_allows_every_hit", () -> NpcDeathGameTests::maxHurtResistantTimeZeroAllowsEveryHit);
         FUNCTIONS.register("default_hurt_resistant_time_refuses_second_hit", () -> NpcDeathGameTests::defaultHurtResistantTimeRefusesSecondHit);
+        FUNCTIONS.register("health_regen_heals_out_of_combat", () -> NpcDeathGameTests::healthRegenHealsOutOfCombat);
+        FUNCTIONS.register("combat_regen_heals_in_combat", () -> NpcDeathGameTests::combatRegenHealsInCombat);
+        FUNCTIONS.register("no_regen_when_ai_disabled", () -> NpcDeathGameTests::noRegenWhenAiDisabled);
+        NOON.register("burn_in_sun_ignites_at_noon", () -> NpcDeathGameTests::burnInSunIgnitesAtNoon);
+        NOON.register("no_burn_without_flag", () -> NpcDeathGameTests::noBurnWithoutFlag);
+        NOON.register("no_burn_under_roof", () -> NpcDeathGameTests::noBurnUnderRoof);
     }
 
     private NpcDeathGameTests() {}
@@ -186,5 +192,73 @@ public final class NpcDeathGameTests {
             h.assertValueEqual(18f, npc.getHealth(), "second equal hit refused");
             h.succeed();
         });
+    }
+
+    private static void healthRegenHealsOutOfCombat(GameTestHelper h) {
+        var npc = target(h, -3, 0);
+        npc.stats.setHealthRegen(2);
+        npc.setHealth(10f);
+        var full = target(h, 3, 0);
+        full.stats.setHealthRegen(5);
+        full.setHealth(19f);
+        h.runAfterDelay(45, () -> {
+            h.assertTrue(npc.getHealth() >= 14f, "healed 2 per 20 ticks: " + npc.getHealth());
+            h.assertValueEqual(20f, full.getHealth(), "capped at max");
+            h.succeed();
+        });
+    }
+
+    private static void combatRegenHealsInCombat(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.advanced.setFactionId(2);
+        npc.ai.setMoveSpeed(0);
+        npc.stats.setCombatRegen(3);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, NpcCombatGameTests.offset(8, 0));
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(npc.isAttacking(), "fighting"))
+                .thenExecute(() -> npc.setHealth(10f))
+                .thenIdle(45)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.isAttacking(), "still fighting");
+                    h.assertTrue(npc.getHealth() >= 16f, "combat regen 3 per 20 ticks: " + npc.getHealth());
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    private static void noRegenWhenAiDisabled(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setHealthRegen(1);
+        npc.ai.setAiDisabled(true);
+        npc.setHealth(10f);
+        h.runAfterDelay(60, () -> {
+            h.assertValueEqual(10f, npc.getHealth(), "no regen while AIDisabled");
+            h.succeed();
+        });
+    }
+
+    private static void burnInSunIgnitesAtNoon(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setBurnInSun(true);
+        h.succeedWhen(() -> h.assertTrue(npc.isOnFire(), "burning in the sun"));
+    }
+
+    private static void noBurnWithoutFlag(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        h.onEachTick(() -> h.assertFalse(npc.isOnFire(), "never burns without BurnInSun"));
+        h.runAfterDelay(300, h::succeed);
+    }
+
+    private static void noBurnUnderRoof(GameTestHelper h) {
+        var npc = target(h, 0, 0);
+        npc.stats.setBurnInSun(true);
+        npc.ai.setMoveSpeed(0);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                h.setBlock(CENTER.offset(dx, 3, dz), Blocks.STONE);
+            }
+        }
+        h.onEachTick(() -> h.assertFalse(npc.isOnFire(), "never burns under a roof"));
+        h.runAfterDelay(300, h::succeed);
     }
 }

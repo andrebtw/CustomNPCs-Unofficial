@@ -69,6 +69,7 @@ import noppes.npcs.registry.NpcDamageTypes;
 import noppes.npcs.entity.combat.NpcBlocking;
 import noppes.npcs.util.NpcNames;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -633,8 +634,10 @@ public class EntityCustomNpc extends PathfinderMob {
                 super.setTarget(null);
             }
             if (!ai.isAiDisabled() && !isKilled() && tickCount % 20 == 0) {
+                regenerate();
                 drawMonsters();
             }
+            burnInSun();
             combat.update();
         }
         super.aiStep();
@@ -795,6 +798,35 @@ public class EntityCustomNpc extends PathfinderMob {
         super.actuallyHurt(level, source, amount);
         if (!zeroDamageHit) { // a 0-damage hit records no aggressor (user ruling)
             combat.damage(source, amount);
+        }
+    }
+
+    /**
+     * 1.12.2 onLivingUpdate heal: HealthRegen out of combat, CombatRegen in combat, with the healing
+     * particle (1.12.2 {@code ShowHealingParticles}, default on; no config yet).
+     */
+    private void regenerate() {
+        if (getHealth() >= getMaxHealth()) {
+            return;
+        }
+        int amount = isAttacking() ? stats.getCombatRegen() : stats.getHealthRegen();
+        if (amount > 0) {
+            heal(amount);
+            if (level() instanceof ServerLevel serverLevel) {
+                serverLevel.sendParticles(ParticleTypes.HAPPY_VILLAGER, getX(), getY() + getBbHeight(), getZ(), 1,
+                        getBbWidth() / 3.0d, 0.05d, getBbWidth() / 3.0d, 1.0d);
+            }
+        }
+    }
+
+    /** 1.12.2 onLivingUpdate: BurnInSun catches fire in bright daylight under open sky (no rain check). */
+    private void burnInSun() {
+        if (!stats.isBurnInSun() || !level().isBrightOutside()) {
+            return;
+        }
+        float f = getLightLevelDependentMagicValue();
+        if (f > 0.5f && random.nextFloat() * 30.0f < (f - 0.4f) * 2.0f && level().canSeeSky(blockPosition())) {
+            igniteForSeconds(8.0f);
         }
     }
 
