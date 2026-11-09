@@ -66,7 +66,11 @@ import noppes.npcs.faction.Faction;
 import noppes.npcs.faction.FactionChecks;
 import noppes.npcs.faction.FactionRegistry;
 import noppes.npcs.registry.NpcDamageTypes;
+import noppes.npcs.entity.combat.NpcBlocking;
 import noppes.npcs.util.NpcNames;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * The Custom NPC. Replaces 1.12.2 EntityNPCInterface/EntityCustomNpc for the display, stats, AI,
@@ -692,15 +696,75 @@ public class EntityCustomNpc extends PathfinderMob {
         return superHurt(level, source, amount);
     }
 
-    /** Vanilla damage with {@link #zeroDamageHit} set for its duration (saved and restored: hits may nest). */
+    /**
+     * Vanilla damage, after the 1.12.2 block roll ({@code customAttackEntityFrom}): a blocked hit deals 0
+     * and returns false, but still counts as a hit (aggressor, revenge target) because
+     * {@link #zeroDamageHit} looks at the amount before the block. The hurt-resistance time follows
+     * {@code MaxHurtResistantTime}: vanilla resists while {@code invulnerableTime > 10}, so it is set to
+     * {@code max / 2 + 10} to resist for {@code max / 2} ticks, as 1.12.2 did.
+     */
     private boolean superHurt(ServerLevel level, DamageSource source, float amount) {
         boolean outer = zeroDamageHit;
         zeroDamageHit = amount <= 0.0f;
+        boolean blocked = amount > 0.0f && rollBlock(source);
+        if (blocked) {
+            amount = 0.0f;
+            onBlocked(source);
+        }
+        boolean fresh = invulnerableTime <= 10;
         try {
-            return super.hurtServer(level, source, amount);
+            boolean hurt = super.hurtServer(level, source, amount);
+            if (hurt && fresh) {
+                invulnerableTime = ai.getMaxHurtResistantTime() / 2 + 10;
+            }
+            return hurt && !blocked;
         } finally {
             zeroDamageHit = outer;
         }
+    }
+
+    /** 1.12.2 {@code canBlockDamageSource} roll: needs a source position and a blockable source. */
+    private boolean rollBlock(DamageSource source) {
+        Vec3 from = source.getSourcePosition();
+        if (from == null || source.is(DamageTypeTags.BYPASSES_ARMOR)) {
+            return false;
+        }
+        int side = NpcBlocking.side(position(), getYRot(), getViewVector(1.0f), from);
+        float chance = NpcBlocking.chance(stats.getChanceBlockDamage(), side,
+                !inventory.getWeapon(DataInventory.PROJECTILE).isEmpty(),
+                NpcBlocking.kind(getMainHandItem()), NpcBlocking.kind(getOffhandItem()));
+        return chance > 0.0f && chance >= random.nextFloat();
+    }
+
+    /**
+     * Shield sound (1.12.2 entity state 29, which 1.21.11 no longer has, so it is played here) and, for
+     * a melee attacker, the 1.12.2 {@code blockUsingShield} push back.
+     */
+    private void onBlocked(DamageSource source) {
+        level().playSound(null, getX(), getY(), getZ(), SoundEvents.SHIELD_BLOCK, getSoundSource(),
+                1.0f, 0.8f + random.nextFloat() * 0.4f);
+        if (!source.is(DamageTypeTags.IS_PROJECTILE) && source.getEntity() instanceof LivingEntity attacker) {
+            attacker.knockback(0.5d, getX() - attacker.getX(), getZ() - attacker.getZ());
+        }
+    }
+
+    /** 1.12.2 {@code isPotionApplicable}: PotionImmune refuses all, arthropods (CreatureType 2) poison. */
+    @Override
+    @SuppressWarnings("deprecation")
+    public boolean canBeAffected(MobEffectInstance effect) {
+        if (stats.isPotionImmune() || (stats.getCreatureType() == 2 && effect.is(MobEffects.POISON))) {
+            return false;
+        }
+        return super.canBeAffected(effect);
+    }
+
+    /** 1.12.2 {@code setInWeb}: IgnoreCobweb walks through cobwebs (other sticky blocks still slow). */
+    @Override
+    public void makeStuckInBlock(BlockState state, Vec3 motionMultiplier) {
+        if (stats.isIgnoreCobweb() && state.is(Blocks.COBWEB)) {
+            return;
+        }
+        super.makeStuckInBlock(state, motionMultiplier);
     }
 
     /** 1.12.2 {@code knockBack}: scaled by the {@code knockback} resistance (2 - value). */

@@ -91,11 +91,17 @@ public final class NpcCombatGameTests {
     private NpcCombatGameTests() {}
 
     static EntityCustomNpc npc(GameTestHelper h) {
-        return h.spawn(NpcEntities.CUSTOM_NPC.get(), CENTER);
+        return npc(h, 0, 0);
     }
 
+    /**
+     * An NPC at {@code offset(dx, dz)} whose 1.12.2 default 2 % block chance is off, so hits are certain.
+     * Set at spawn: changing stats later rebuilds the goals.
+     */
     static EntityCustomNpc npc(GameTestHelper h, double dx, double dz) {
-        return h.spawn(NpcEntities.CUSTOM_NPC.get(), offset(dx, dz));
+        var npc = h.spawn(NpcEntities.CUSTOM_NPC.get(), offset(dx, dz));
+        npc.stats.setChanceBlockDamage(0f);
+        return npc;
     }
 
     static EntityCustomNpc aggressive(GameTestHelper h, double dx, double dz) {
