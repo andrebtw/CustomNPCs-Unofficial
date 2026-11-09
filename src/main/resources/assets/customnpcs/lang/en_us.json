@@ -1,6 +1,7 @@
 {
   "itemGroup.customnpcs": "Custom NPCs",
   "entity.customnpcs.customnpc": "Custom NPC",
+  "entity.customnpcs.customnpcprojectile": "Projectile",
   "item.customnpcs.npcwand": "Npc Wand",
   "death.attack.npc": "%1$s was killed by %2$s",
   "death.attack.npc.item": "%1$s was killed by %2$s using %3$s",
