@@ -38,6 +38,12 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("reset_takes_npc_home_across_dimensions", () -> NpcMovementGameTests::resetTakesNpcHomeAcrossDimensions);
         FUNCTIONS.register("reset_uses_home_point_offsets", () -> NpcMovementGameTests::resetUsesHomePointOffsets);
         FUNCTIONS.register("navigation_reaches_nav_range", () -> NpcMovementGameTests::navigationReachesNavRange);
+        FUNCTIONS.register("idle_npc_is_not_shoved", () -> NpcMovementGameTests::idleNpcIsNotShoved);
+        FUNCTIONS.register("walking_npcs_shove_each_other", () -> NpcMovementGameTests::walkingNpcsShoveEachOther);
+        FUNCTIONS.register("can_be_collide_false_neither_pushes_nor_is_pushed", () -> NpcMovementGameTests::canBeCollideFalseNeitherPushesNorIsPushed);
+        FUNCTIONS.register("idle_npc_refuses_jumps", () -> NpcMovementGameTests::idleNpcRefusesJumps);
+        FUNCTIONS.register("walking_npc_jumps", () -> NpcMovementGameTests::walkingNpcJumps);
+        FUNCTIONS.register("idle_npc_is_still_knocked_back", () -> NpcMovementGameTests::idleNpcIsStillKnockedBack);
     }
 
     private NpcMovementGameTests() {}
@@ -181,6 +187,105 @@ public final class NpcMovementGameTests {
             Path path = npc.getNavigation().createPath(goal.x, goal.y, goal.z, 0);
             h.assertTrue(path != null && path.canReach(), "a 28-block path with AggroRange 8: " + path);
             h.succeed();
+        });
+    }
+
+    /** An NPC at {@code offset(dx, dz)} that stays where it is put: no return home. */
+    static EntityCustomNpc standing(GameTestHelper h, double dx, double dz) {
+        var npc = npc(h, dx, dz);
+        npc.ai.setReturnToStart(false);
+        return npc;
+    }
+
+    static EntityCustomNpc walker(GameTestHelper h, double dx, double dz) {
+        var npc = standing(h, dx, dz);
+        npc.ai.setMovingType(1);
+        return npc;
+    }
+
+    /** Horizontal distance moved since {@code from}. */
+    static double moved(EntityCustomNpc npc, Vec3 from) {
+        return npc.position().subtract(from).horizontalDistance();
+    }
+
+    private static void idleNpcIsNotShoved(GameTestHelper h) {
+        var idle = standing(h, 0, 0);
+        var walker = walker(h, 0.3, 0);
+        Vec3 idleStart = idle.position();
+        Vec3 walkerStart = walker.position();
+        h.runAfterDelay(20, () -> {
+            h.assertTrue(moved(walker, walkerStart) > 0.1, "precondition: they collided and the walker moved");
+            h.assertTrue(moved(idle, idleStart) < 0.02, "the idle NPC was not shoved: " + moved(idle, idleStart));
+            h.succeed();
+        });
+    }
+
+    private static void walkingNpcsShoveEachOther(GameTestHelper h) {
+        var a = walker(h, 0, 0);
+        var b = walker(h, 0.3, 0);
+        Vec3 aStart = a.position();
+        Vec3 bStart = b.position();
+        h.runAfterDelay(20, () -> {
+            h.assertTrue(moved(a, aStart) > 0.1 && moved(b, bStart) > 0.1,
+                    "both walkers were pushed: " + moved(a, aStart) + ", " + moved(b, bStart));
+            h.succeed();
+        });
+    }
+
+    private static void canBeCollideFalseNeitherPushesNorIsPushed(GameTestHelper h) {
+        var ghost = walker(h, 0, 0);
+        ghost.ai.setCanBeCollide(false);
+        var other = walker(h, 0.3, 0);
+        Vec3 ghostStart = ghost.position();
+        Vec3 otherStart = other.position();
+        h.runAfterDelay(20, () -> {
+            h.assertTrue(moved(ghost, ghostStart) < 0.02, "CanBeCollide false is not pushed: " + moved(ghost, ghostStart));
+            h.assertTrue(moved(other, otherStart) < 0.02, "and pushes nobody: " + moved(other, otherStart));
+            h.succeed();
+        });
+    }
+
+    /** Asks {@code npc} to jump every tick; returns the highest feet Y above the floor seen after tick 10. */
+    static double[] jumpEveryTick(GameTestHelper h, EntityCustomNpc npc) {
+        double floor = h.absolutePos(CENTER).getY() - 1;
+        double[] highest = {0};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            npc.getJumpControl().jump();
+            if (++tick[0] > 10) {
+                highest[0] = Math.max(highest[0], npc.getY() - floor);
+            }
+        });
+        return highest;
+    }
+
+    private static void idleNpcRefusesJumps(GameTestHelper h) {
+        var npc = standing(h, 0, 0);
+        double[] highest = jumpEveryTick(h, npc);
+        h.runAfterDelay(40, () -> {
+            h.assertTrue(highest[0] < 0.05, "an idle NPC on land never jumps: " + highest[0]);
+            h.succeed();
+        });
+    }
+
+    private static void walkingNpcJumps(GameTestHelper h) {
+        var npc = walker(h, 0, 0);
+        double[] highest = jumpEveryTick(h, npc);
+        h.runAfterDelay(40, () -> {
+            h.assertTrue(highest[0] > 0.3, "a walking NPC jumps: " + highest[0]);
+            h.succeed();
+        });
+    }
+
+    private static void idleNpcIsStillKnockedBack(GameTestHelper h) {
+        var npc = standing(h, 0, 0);
+        h.runAfterDelay(10, () -> {
+            Vec3 start = npc.position();
+            npc.knockback(1.0d, 1.0d, 0.0d);
+            h.runAfterDelay(5, () -> {
+                h.assertTrue(moved(npc, start) > 0.3, "knockback still moves an idle NPC: " + moved(npc, start));
+                h.succeed();
+            });
         });
     }
 }

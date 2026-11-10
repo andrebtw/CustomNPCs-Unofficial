@@ -1370,6 +1370,40 @@ public class EntityCustomNpc extends PathfinderMob {
         return start.getY();
     }
 
+    /**
+     * 1.12.2 {@code isWalking}: wandering or on a path, fighting, following, or walking a navigation path.
+     * The client only knows the fight flag (DataAI is not synced).
+     */
+    public boolean isWalking() {
+        return ai.getMovingType() != 0 || isAttacking() || isFollower() || !getNavigation().isDone();
+    }
+
+    /**
+     * 1.12.2 {@code addVelocity}/{@code applyEntityCollision}: entity shoves only move a walking, living NPC,
+     * and none with CanBeCollide off. Knockback and explosions set the motion directly, so they still apply.
+     */
+    @Override
+    public boolean isPushable() {
+        return super.isPushable() && ai != null && ai.isCanBeCollide() && isWalking() && !isKilled();
+    }
+
+    /** 1.12.2 {@code collideWithEntity}: with CanBeCollide off the NPC pushes nobody either. */
+    @Override
+    protected void pushEntities() {
+        if (ai.isCanBeCollide()) {
+            super.pushEntities();
+        }
+    }
+
+    /** 1.12.2 {@code setJumping}: a standing NPC only jumps in water or lava. */
+    @Override
+    public void setJumping(boolean jumping) {
+        if (jumping && ai != null && !isWalking() && !isInWater() && !isInLava()) {
+            return;
+        }
+        super.setJumping(jumping);
+    }
+
     /** 1.12.2 {@code isVeryNearAssignedPlace}: within 0.1 sideways and 0.6 vertically of the home point. */
     public boolean isVeryNearAssignedPlace() {
         double dx = getX() - getStartXPos();
