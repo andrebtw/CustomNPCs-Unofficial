@@ -17,6 +17,12 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
+import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import noppes.npcs.ai.target.NpcLookGoal;
+import noppes.npcs.ai.target.NpcWatchClosestGoal;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.entity.EntityCustomNpc;
@@ -44,6 +50,15 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("idle_npc_refuses_jumps", () -> NpcMovementGameTests::idleNpcRefusesJumps);
         FUNCTIONS.register("walking_npc_jumps", () -> NpcMovementGameTests::walkingNpcJumps);
         FUNCTIONS.register("idle_npc_is_still_knocked_back", () -> NpcMovementGameTests::idleNpcIsStillKnockedBack);
+        FUNCTIONS.register("standing_manual_holds_orientation", () -> NpcMovementGameTests::standingManualHoldsOrientation);
+        FUNCTIONS.register("standing_stalking_faces_closest_player", () -> NpcMovementGameTests::standingStalkingFacesClosestPlayer);
+        FUNCTIONS.register("standing_head_turns_within_arc", () -> NpcMovementGameTests::standingHeadTurnsWithinArc);
+        FUNCTIONS.register("standing_eye_tracks_player_body_held", () -> NpcMovementGameTests::standingEyeTracksPlayerBodyHeld);
+        FUNCTIONS.register("standing_body_random_look_turns_head", () -> NpcMovementGameTests::standingBodyRandomLookTurnsHead);
+        FUNCTIONS.register("watch_closest_picks_nearby_entity", () -> NpcMovementGameTests::watchClosestPicksNearbyEntity);
+        FUNCTIONS.register("orientation_applied_on_load", () -> NpcMovementGameTests::orientationAppliedOnLoad);
+        FUNCTIONS.register("default_npc_has_no_vanilla_look_goals", () -> NpcMovementGameTests::defaultNpcHasNoVanillaLookGoals);
+        FUNCTIONS.register("switching_standing_state_releases_body", () -> NpcMovementGameTests::switchingStandingStateReleasesBody);
     }
 
     private NpcMovementGameTests() {}
@@ -284,6 +299,134 @@ public final class NpcMovementGameTests {
             npc.knockback(1.0d, 1.0d, 0.0d);
             h.runAfterDelay(5, () -> {
                 h.assertTrue(moved(npc, start) > 0.3, "knockback still moves an idle NPC: " + moved(npc, start));
+                h.succeed();
+            });
+        });
+    }
+
+    static float angleBetween(float a, float b) {
+        return Math.abs(Mth.wrapDegrees(a - b));
+    }
+
+    static EntityCustomNpc standingType(GameTestHelper h, int type, int orientation) {
+        var npc = standing(h, 0, 0);
+        npc.ai.setStandingType(type);
+        npc.ai.setOrientation(orientation);
+        return npc;
+    }
+
+    private static void standingManualHoldsOrientation(GameTestHelper h) {
+        var npc = standingType(h, 1, 90);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -3));
+        h.runAfterDelay(20, () -> {
+            h.assertTrue(angleBetween(npc.yHeadRot, 90) < 1 && angleBetween(npc.getYRot(), 90) < 1
+                    && angleBetween(npc.yBodyRot, 90) < 1,
+                    "head/yaw/body at 90: " + npc.yHeadRot + "/" + npc.getYRot() + "/" + npc.yBodyRot);
+            h.assertValueEqual(90f, npc.getFixedBodyYaw(), "fixed body yaw synced");
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    private static void standingStalkingFacesClosestPlayer(GameTestHelper h) {
+        var npc = standingType(h, 2, 0);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(5, 0));
+        h.runAfterDelay(20, () -> {
+            h.assertTrue(angleBetween(npc.yHeadRot, -90) < 10, "faces the player (east): " + npc.yHeadRot);
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    private static void standingHeadTurnsWithinArc(GameTestHelper h) {
+        var npc = standingType(h, 3, 0);
+        int[] tick = {0};
+        float[] worst = {0};
+        float[] worstBody = {0};
+        h.onEachTick(() -> {
+            if (++tick[0] > 40) {
+                worst[0] = Math.max(worst[0], angleBetween(npc.yHeadRot, 0));
+                worstBody[0] = Math.max(worstBody[0], angleBetween(npc.yBodyRot, 0));
+            }
+        });
+        h.runAfterDelay(240, () -> {
+            h.assertTrue(worst[0] <= 55, "head stays within 54 degrees of the orientation: " + worst[0]);
+            h.assertTrue(worstBody[0] < 1, "body held at the orientation: " + worstBody[0]);
+            h.succeed();
+        });
+    }
+
+    private static void standingEyeTracksPlayerBodyHeld(GameTestHelper h) {
+        var npc = standingType(h, 4, 180);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(5, 0));
+        h.runAfterDelay(30, () -> {
+            h.assertTrue(angleBetween(npc.yHeadRot, -90) < 10, "head follows the player (east): " + npc.yHeadRot);
+            h.assertTrue(angleBetween(npc.yBodyRot, 180) < 1, "body held at 180: " + npc.yBodyRot);
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    private static void standingBodyRandomLookTurnsHead(GameTestHelper h) {
+        var npc = standingType(h, 0, 0);
+        h.runAfterDelay(10, () -> {
+            h.assertTrue(npc.lookGoal != null, "precondition: the NPC has its look goal");
+            npc.goalSelector.removeGoal(npc.lookGoal);
+            npc.getRandom().setSeed(1L);
+            npc.goalSelector.addGoal(4, new NpcLookGoal(npc, 1.0f)); // always starts
+            float start = npc.yHeadRot;
+            h.runAfterDelay(10, () -> {
+                h.assertTrue(angleBetween(npc.yHeadRot, start) > 5, "the head turned: " + start + " -> " + npc.yHeadRot);
+                h.succeed();
+            });
+        });
+    }
+
+    private static void watchClosestPicksNearbyEntity(GameTestHelper h) {
+        var npc = standingType(h, 0, 0);
+        var manual = standing(h, 0, 6);
+        manual.ai.setStandingType(1);
+        var pig = h.spawn(EntityType.PIG, CENTER.east(3));
+        pig.setNoAi(true);
+        h.runAfterDelay(10, () -> {
+            h.assertTrue(new NpcWatchClosestGoal(npc, 5f, 1f).canUse(), "watches the pig 3 blocks away");
+            h.assertFalse(new NpcWatchClosestGoal(manual, 5f, 1f).canUse(), "StandingState 1 never watches");
+            pig.teleportTo(pig.getX() + 4, pig.getY(), pig.getZ());
+            h.assertFalse(new NpcWatchClosestGoal(npc, 5f, 1f).canUse(), "not at 7 blocks");
+            h.succeed();
+        });
+    }
+
+    private static void orientationAppliedOnLoad(GameTestHelper h) {
+        var tag = new CompoundTag();
+        tag.putInt("StandingState", 1);
+        tag.putInt("Orientation", 45);
+        var npc = NpcGameTests.loadNpc(h, tag);
+        h.assertTrue(angleBetween(npc.yHeadRot, 45) < 0.01f && angleBetween(npc.yBodyRot, 45) < 0.01f
+                && angleBetween(npc.getYRot(), 45) < 0.01f, "head/body/yaw 45 on load");
+        h.succeed();
+    }
+
+    private static void defaultNpcHasNoVanillaLookGoals(GameTestHelper h) {
+        var npc = npc(h);
+        h.runAfterDelay(2, () -> {
+            h.assertFalse(npc.goalSelector.getAvailableGoals().stream().anyMatch(g -> g.getGoal() instanceof LookAtPlayerGoal
+                    || g.getGoal() instanceof RandomLookAroundGoal), "no vanilla look goals");
+            h.assertTrue(npc.goalSelector.getAvailableGoals().stream().anyMatch(g -> g.getGoal() instanceof NpcLookGoal),
+                    "the 1.12.2 look goal");
+            h.assertTrue(npc.goalSelector.getAvailableGoals().stream().anyMatch(g -> g.getGoal() instanceof NpcWatchClosestGoal),
+                    "and watch-closest for StandingState 0");
+            h.succeed();
+        });
+    }
+
+    private static void switchingStandingStateReleasesBody(GameTestHelper h) {
+        var npc = standingType(h, 1, 30);
+        h.runAfterDelay(5, () -> {
+            h.assertValueEqual(30f, npc.getFixedBodyYaw(), "precondition: held");
+            npc.ai.setStandingType(0);
+            h.runAfterDelay(3, () -> {
+                h.assertTrue(Float.isNaN(npc.getFixedBodyYaw()), "released: " + npc.getFixedBodyYaw());
                 h.succeed();
             });
         });

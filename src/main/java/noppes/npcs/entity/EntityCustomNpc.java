@@ -53,8 +53,11 @@ import net.minecraft.world.level.portal.TeleportTransition;
 import noppes.npcs.ai.attack.OnslaughtGoal;
 import noppes.npcs.entity.data.DataMelee;
 import noppes.npcs.util.NpcMobEffects;
-import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
-import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.control.BodyRotationControl;
+import noppes.npcs.ai.control.NpcBodyRotationControl;
+import noppes.npcs.ai.target.NpcLookGoal;
+import noppes.npcs.ai.target.NpcWatchClosestGoal;
+import java.util.List;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -133,6 +136,9 @@ public class EntityCustomNpc extends PathfinderMob {
     public static final EntityDataAccessor<Boolean> DATA_KILLED =
             SynchedEntityData.defineId(EntityCustomNpc.class, EntityDataSerializers.BOOLEAN);
     /** {@code HideBodyWhenKilled}, for the renderer and {@link #isPickable()}. */
+    /** The body yaw the look goal holds (StandingState 1, 3, 4); NaN = free (ruling 4). */
+    public static final EntityDataAccessor<Float> DATA_FIXED_YAW =
+            SynchedEntityData.defineId(EntityCustomNpc.class, EntityDataSerializers.FLOAT);
     public static final EntityDataAccessor<Boolean> DATA_HIDE_BODY =
             SynchedEntityData.defineId(EntityCustomNpc.class, EntityDataSerializers.BOOLEAN);
     /** Upper bound for {@link #deathTime} while killed (vanilla saves it as a short). */
@@ -165,6 +171,11 @@ public class EntityCustomNpc extends PathfinderMob {
     private long killedTime = 0L;
     /** True while {@link #hurtServer} handles a hit of 0 damage or less. */
     private boolean zeroDamageHit = false;
+    /** 1.12.2 {@code lookAi}. Null while killed. */
+    @Nullable
+    public NpcLookGoal lookGoal;
+    /** 1.12.2 {@code interactingEntities}: the entities the NPC stopped for (2c-1 Task 5). */
+    public final List<LivingEntity> interactingEntities = new ArrayList<>();
     /** 1.12.2 config {@code NpcNavRange} (default 32): how far paths may reach. No config system yet. */
     public static final int NAV_RANGE = 32;
     /** The home dimension id (1.12.2 {@code homeDimensionId}); null until the NPC is first added. */
@@ -207,6 +218,7 @@ public class EntityCustomNpc extends PathfinderMob {
         builder.define(DATA_ATTACKING, false);
         builder.define(DATA_KILLED, false);
         builder.define(DATA_HIDE_BODY, false);
+        builder.define(DATA_FIXED_YAW, Float.NaN);
     }
 
     /** Goals are built by {@link #rebuildGoals()} on the first server tick, once the data is loaded. */
@@ -226,13 +238,19 @@ public class EntityCustomNpc extends PathfinderMob {
         clearGoals(goalSelector);
         clearGoals(targetSelector);
         tacticGoal = null;
+        lookGoal = null;
         aiOwnerNpc = null;
         if (isKilled()) { // 1.12.2 updateTasks: a killed NPC gets no goals at all
             return;
         }
+        // 1.12.2 order: water, return, (follow), watch-closest, look, then the combat response.
         goalSelector.addGoal(0, new FloatGoal(this));
-        goalSelector.addGoal(8, new LookAtPlayerGoal(this, Player.class, 8f));
-        goalSelector.addGoal(9, new RandomLookAroundGoal(this));
+        int standing = ai.getStandingType();
+        if (standing != 1 && standing != 3) {
+            goalSelector.addGoal(3, new NpcWatchClosestGoal(this, 5.0f, 0.002f));
+        }
+        lookGoal = new NpcLookGoal(this);
+        goalSelector.addGoal(4, lookGoal);
         // Owner goals (1.12.2 EntityAIOwnerHurtByTarget/OwnerHurtTarget) come with roles.
         getNavigation().setRequiredPathLength(NAV_RANGE); // 1.12.2 FOLLOW_RANGE = NpcNavRange, targeting kept on AggroRange
         targetSelector.addGoal(0, new NpcClearTargetGoal(this));
@@ -249,19 +267,19 @@ public class EntityCustomNpc extends PathfinderMob {
         if (ai.isAiDisabled()) {
             // 1.12.2 keeps an Onslaught goal; doHurtTarget refuses every hit.
             tacticGoal = new OnslaughtGoal(this);
-            goalSelector.addGoal(3, tacticGoal);
+            goalSelector.addGoal(9, tacticGoal);
             return;
         }
         if (ai.isCanSprint()) {
-            goalSelector.addGoal(1, new SprintToTargetGoal(this));
+            goalSelector.addGoal(7, new SprintToTargetGoal(this));
         }
         if (ai.getOnAttack() == 1) {
-            goalSelector.addGoal(2, new NpcPanicGoal(this, 1.2d));
+            goalSelector.addGoal(8, new NpcPanicGoal(this, 1.2d));
         } else if (ai.getOnAttack() == 2) {
             tacticGoal = new AvoidTargetGoal(this);
         } else if (ai.getOnAttack() == 0) {
             if (ai.isCanLeap()) {
-                goalSelector.addGoal(2, new PounceTargetGoal(this));
+                goalSelector.addGoal(8, new PounceTargetGoal(this));
             }
             tacticGoal = switch (ai.getTactic()) {
                 case 1 -> new DodgeGoal(this);
@@ -274,7 +292,7 @@ public class EntityCustomNpc extends PathfinderMob {
             };
         }
         if (tacticGoal != null) {
-            goalSelector.addGoal(3, tacticGoal);
+            goalSelector.addGoal(9, tacticGoal);
         }
     }
 
@@ -1404,6 +1422,38 @@ public class EntityCustomNpc extends PathfinderMob {
         super.setJumping(jumping);
     }
 
+    @Override
+    protected BodyRotationControl createBodyControl() {
+        return new NpcBodyRotationControl(this);
+    }
+
+    public float getFixedBodyYaw() {
+        return entityData.get(DATA_FIXED_YAW);
+    }
+
+    public void setFixedBodyYaw(float yaw) {
+        if (!level().isClientSide()) {
+            entityData.set(DATA_FIXED_YAW, yaw);
+        }
+    }
+
+    /** 1.12.2 {@code isMoving}: on a path, or drifting fast enough while rising or falling. */
+    public boolean isMoving() {
+        double attribute = getAttributeValue(Attributes.MOVEMENT_SPEED);
+        double speed = 0.069d;
+        if (attribute != 0.0d) {
+            speed = speed * 0.25d / attribute;
+        }
+        Vec3 motion = getDeltaMovement();
+        return !getNavigation().isDone()
+                || motion.horizontalDistance() >= speed / 2.0d && (motion.y <= -speed || motion.y > 0.0d);
+    }
+
+    /** 1.12.2 {@code isInteracting}; filled in 2c-1 Task 5. */
+    public boolean isInteracting() {
+        return false;
+    }
+
     /** 1.12.2 {@code isVeryNearAssignedPlace}: within 0.1 sideways and 0.6 vertically of the home point. */
     public boolean isVeryNearAssignedPlace() {
         double dx = getX() - getStartXPos();
@@ -1571,6 +1621,13 @@ public class EntityCustomNpc extends PathfinderMob {
         applyAi();
         applyInventory();
         applyAdvanced();
+        int standing = ai.getStandingType();
+        if (standing == 1 || standing == 3 || standing == 4) { // 1.12.2 DataAI.load (head only; ruling 4)
+            float orientation = ai.getOrientation();
+            setYRot(orientation);
+            yBodyRot = orientation;
+            yHeadRot = orientation;
+        }
         // Vanilla read Health while MAX_HEALTH was still the default (flat /summon NBT has no
         // "attributes"), so it was clamped to 20. Re-read it now that MaxHealth is applied.
         setHealth(in.getFloatOr("Health", getMaxHealth()));
