@@ -83,6 +83,9 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("stop_and_interact_off_ignores_right_click", () -> NpcMovementGameTests::stopAndInteractOffIgnoresRightClick);
         FUNCTIONS.register("aggressive_faction_ignores_right_click", () -> NpcMovementGameTests::aggressiveFactionIgnoresRightClick);
         FUNCTIONS.register("killed_body_click_is_not_interaction", () -> NpcMovementGameTests::killedBodyClickIsNotInteraction);
+        FUNCTIONS.register("exit_default_npc_behaves_like_1122", () -> NpcMovementGameTests::exitDefaultNpcBehavesLike1122);
+        FUNCTIONS.register("exit_fighting_npc_is_leashed_and_returns", () -> NpcMovementGameTests::exitFightingNpcIsLeashedAndReturns);
+        FUNCTIONS.register("exit_killed_npc_in_other_dimension_respawns_home", () -> NpcMovementGameTests::exitKilledNpcInOtherDimensionRespawnsHome);
     }
 
     private NpcMovementGameTests() {}
@@ -781,5 +784,84 @@ public final class NpcMovementGameTests {
             player.discard();
             h.succeed();
         });
+    }
+
+    /** Stage 2c-1 exit: a fresh default NPC stands, walks back, refuses a shove, stops for a click, never fights. */
+    private static void exitDefaultNpcBehavesLike1122(GameTestHelper h) {
+        var npc = npc(h);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -3));
+        h.onEachTick(() -> {
+            h.assertTrue(npc.getTarget() == null && !npc.isAttacking(), "never fights");
+            h.assertTrue(player.hits.isEmpty(), "never hurts the player");
+        });
+        EntityCustomNpc[] walker = {null};
+        Vec3[] at = {null, null};
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> h.assertTrue(npc.isVeryNearAssignedPlace()
+                        && horizontalTo(npc, h.absoluteVec(offset(0, 0))) < 0.1, "stands on its block centre"))
+                .thenExecute(() -> displace(h, npc, 4, 0))
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "walked back"))
+                .thenIdle(20) // settles onto the exact spot
+                .thenExecute(() -> {
+                    walker[0] = walker(h, 0.3, 0);
+                    at[0] = npc.position();
+                    at[1] = walker[0].position();
+                })
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    h.assertTrue(moved(walker[0], at[1]) > 0.1, "precondition: the walker bumped into it");
+                    h.assertTrue(npc.position().distanceTo(at[0]) < 0.02, "not shoved: " + at[0] + " -> " + npc.position());
+                    walker[0].discard();
+                    click(npc, player);
+                    h.assertTrue(npc.isInteracting(), "stops for a right-click");
+                })
+                .thenIdle(25)
+                .thenExecute(() -> {
+                    float toPlayer = NpcLook.yawOf(player.getX() - npc.getX(), player.getZ() - npc.getZ());
+                    h.assertTrue(angleBetween(npc.yHeadRot, toPlayer) < 10, "faces the player");
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    /** Stage 2c-1 exit: dragged past 2 x AggroRange, a fighting NPC drops its target and walks home. */
+    private static void exitFightingNpcIsLeashedAndReturns(GameTestHelper h) {
+        var npc = aggressive(h, 0, 0);
+        npc.stats.setAggroRange(4);
+        var pig = dummy(h, 1, 0);
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> npc.setTarget(pig))
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getTarget() == pig, "precondition: fighting at home");
+                    displace(h, npc, 10, 0);
+                    pig.teleportTo(h.absoluteVec(offset(11, 0)).x, pig.getY(), pig.getZ());
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.getTarget() == null, "leashed"))
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "back home"))
+                .thenSucceed();
+    }
+
+    /** Stage 2c-1 exit: a killed NPC in another dimension respawns at home (closes the 2b-3 "same dimension" ruling). */
+    private static void exitKilledNpcInOtherDimensionRespawnsHome(GameTestHelper h) {
+        ServerLevel nether = h.getLevel().getServer().getLevel(Level.NETHER);
+        h.assertTrue(nether != null, "the GameTest server has a nether");
+        var tag = startAt(h.absolutePos(CENTER));
+        tag.putString("HomeDimension", "minecraft:overworld");
+        var npc = (EntityCustomNpc) EntityType.create(NpcEntities.CUSTOM_NPC.get(), NpcGameTests.input(h, tag), nether,
+                EntitySpawnReason.LOAD).orElseThrow();
+        BlockPos abs = h.absolutePos(CENTER);
+        npc.setPos(abs.getX() + 0.5d, 130.0d, abs.getZ() + 0.5d);
+        nether.addFreshEntity(npc);
+        UUID id = npc.getUUID();
+        npc.setHealth(0.0f); // killed
+        npc.reset();         // what the respawn does
+        h.assertTrue(h.getLevel().getEntity(id) instanceof EntityCustomNpc home && home.isAlive()
+                && home.getHealth() == home.getMaxHealth() && home.position().distanceTo(home.getHomePoint()) < 0.01,
+                "respawned alive at its home point");
+        h.getLevel().getEntity(id).discard();
+        h.succeed();
     }
 }

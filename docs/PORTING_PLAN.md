@@ -198,7 +198,31 @@ the target, round trip of a stuck shot).
   2b-4 (an archer NPC shoots arrows drawn with the arrow model, tipped/spectral textures; a 3D item shot vs a
   flat sprite with `pRender3D` off; spin; glow in the dark; `pSize` scales the shot; stuck arrows wobble and
   stay; trail particles; fire, hit and ground sounds; an area shot explodes and splashes its effect; the
-  NPC swings when it fires and switches to melee up close).
+  NPC swings when it fires and switches to melee up close); 2c-1 (`StandingState` 1 body and head hold `Orientation`
+  with no drift; 3 turns only the head inside its arc and the body stays; 4 the head follows you while the body
+  stays; 0 looks around now and then and watches you; a right-clicked NPC stops and turns its head to you and food
+  in hand is not eaten, while a name tag still works; walking into a default NPC does not push it and you bounce
+  off; a displaced NPC walks back and stands still on its spot with no jitter; orientation survives a reload; an
+  NPC moved to the Nether with `/execute in minecraft:the_nether run tp` comes back home).
+**Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
+**2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
+block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
+(`HomeDimension` string, wins; 1.12.2 `HomeDimensionId` int for the vanilla three; an unknown dimension never
+teleports); `reset()` and the return take an NPC home across dimensions (closes the 2b-3 "same dimension" ruling);
+paths reach `NpcNavRange` 32 without widening targeting. `StandingState` 0-4 and `Orientation` through the 1.12.2
+look and watch-closest goals (the vanilla look goals are gone); the body yaw is synced while held (types 1, 3, 4).
+Idle NPCs refuse entity shoves and jumps (`isWalking`), `CanBeCollide` off neither pushes nor is pushed; knockback
+and explosions still move them. The 1.12.2 return goal for standing NPCs (walk back at ×2, intermediate points,
+5 retries, straight finish that snaps on the spot, teleport when no path or after 600 ticks), the combat leash
+(2 × `AggroRange` from the fight start, then back to the fight start and home), panic/retreat/riding exceptions.
+Right-click: a live NPC stops and looks at the player (2 s, up to 9 s while the player stays within 12 blocks), not
+while fighting, without `stopAndInteract`, or for a player its faction is aggressive to; the client claims the click.
+User rulings (2026-11-10): leash measured from the fight start; the 600-tick give-up teleports; `AIDisabled` NPCs
+still stand, look, return and stop for clicks (only vanilla `NoAI` blocks it, 1.12.2); body held for types 3/4 on the
+client; stale interaction partners cleared only after 9 s; unknown home dimension never teleports; home height cached.
+Fixed 1.12.2 bugs: a falling or knocked-up NPC was teleported home (no path in mid-air); every NPC counted as
+interacting for its first 2 s. Left for 2c-2..4: wander and moving paths (and their return branches), meeting NPCs,
+doors, `CanSwim`/water, shelter, mounts (`MountControl`, dismount on death), flying/swimming movement types.
 
 1. Copy bucket A (`constants`, `markovnames`).
 2. `EntityCustomNpc extends PathfinderMob`, entity type, attributes, spawn egg.
