@@ -36,6 +36,7 @@ import noppes.npcs.ai.attack.AvoidTargetGoal;
 import noppes.npcs.ai.attack.CommanderGoal;
 import noppes.npcs.ai.attack.PounceTargetGoal;
 import noppes.npcs.ai.movement.NpcPanicGoal;
+import noppes.npcs.ai.movement.NpcReturnGoal;
 import noppes.npcs.ai.movement.SprintToTargetGoal;
 import noppes.npcs.ai.attack.DodgeGoal;
 import noppes.npcs.ai.attack.StalkGoal;
@@ -171,6 +172,9 @@ public class EntityCustomNpc extends PathfinderMob {
     private long killedTime = 0L;
     /** True while {@link #hurtServer} handles a hit of 0 damage or less. */
     private boolean zeroDamageHit = false;
+    /** 1.12.2 {@code EntityAIReturn}. Null while killed. */
+    @Nullable
+    public NpcReturnGoal returnGoal;
     /** 1.12.2 {@code lookAi}. Null while killed. */
     @Nullable
     public NpcLookGoal lookGoal;
@@ -239,12 +243,15 @@ public class EntityCustomNpc extends PathfinderMob {
         clearGoals(targetSelector);
         tacticGoal = null;
         lookGoal = null;
+        returnGoal = null;
         aiOwnerNpc = null;
         if (isKilled()) { // 1.12.2 updateTasks: a killed NPC gets no goals at all
             return;
         }
         // 1.12.2 order: water, return, (follow), watch-closest, look, then the combat response.
         goalSelector.addGoal(0, new FloatGoal(this));
+        returnGoal = new NpcReturnGoal(this);
+        goalSelector.addGoal(1, returnGoal);
         int standing = ai.getStandingType();
         if (standing != 1 && standing != 3) {
             goalSelector.addGoal(3, new NpcWatchClosestGoal(this, 5.0f, 0.002f));

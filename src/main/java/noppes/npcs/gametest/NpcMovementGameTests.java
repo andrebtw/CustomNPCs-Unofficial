@@ -1,6 +1,7 @@
 package noppes.npcs.gametest;
 
 import static noppes.npcs.gametest.NpcCombatGameTests.CENTER;
+import static noppes.npcs.gametest.NpcCombatGameTests.aggressive;
 import static noppes.npcs.gametest.NpcCombatGameTests.npc;
 import static noppes.npcs.gametest.NpcCombatGameTests.offset;
 
@@ -18,10 +19,13 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import noppes.npcs.ai.target.NpcLookGoal;
+import noppes.npcs.ai.movement.NpcReturnGoal;
 import noppes.npcs.ai.target.NpcWatchClosestGoal;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
@@ -59,6 +63,15 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("orientation_applied_on_load", () -> NpcMovementGameTests::orientationAppliedOnLoad);
         FUNCTIONS.register("default_npc_has_no_vanilla_look_goals", () -> NpcMovementGameTests::defaultNpcHasNoVanillaLookGoals);
         FUNCTIONS.register("switching_standing_state_releases_body", () -> NpcMovementGameTests::switchingStandingStateReleasesBody);
+        FUNCTIONS.register("displaced_npc_walks_home", () -> NpcMovementGameTests::displacedNpcWalksHome);
+        FUNCTIONS.register("return_to_start_off_stays_displaced", () -> NpcMovementGameTests::returnToStartOffStaysDisplaced);
+        FUNCTIONS.register("walled_in_npc_is_teleported_home", () -> NpcMovementGameTests::walledInNpcIsTeleportedHome);
+        FUNCTIONS.register("npc_on_slab_settles", () -> NpcMovementGameTests::npcOnSlabSettles);
+        FUNCTIONS.register("combat_leash_pulls_npc_back_to_fight_start", () -> NpcMovementGameTests::combatLeashPullsNpcBackToFightStart);
+        FUNCTIONS.register("fight_start_is_reached_after_target_dies", () -> NpcMovementGameTests::fightStartIsReachedAfterTargetDies);
+        FUNCTIONS.register("panic_npc_does_not_return_while_targeted", () -> NpcMovementGameTests::panicNpcDoesNotReturnWhileTargeted);
+        FUNCTIONS.register("riding_npc_does_not_return", () -> NpcMovementGameTests::ridingNpcDoesNotReturn);
+        FUNCTIONS.register("npc_in_wrong_dimension_returns_home", () -> NpcMovementGameTests::npcInWrongDimensionReturnsHome);
     }
 
     private NpcMovementGameTests() {}
@@ -100,10 +113,10 @@ public final class NpcMovementGameTests {
     }
 
     private static void homeYIsTopOfSlab(GameTestHelper h) {
-        h.setBlock(CENTER, Blocks.STONE_SLAB.defaultBlockState());
+        h.setBlock(CENTER.below(), Blocks.STONE_SLAB.defaultBlockState()); // on the floor (feet layer)
         var npc = npc(h);
         h.assertValueEqual(h.absolutePos(CENTER), npc.ai.getStartPos(), "start block");
-        h.assertTrue(Math.abs(npc.getStartYPos() - (h.absolutePos(CENTER).getY() + 0.5d)) < 1e-6,
+        h.assertTrue(Math.abs(npc.getStartYPos() - (h.absolutePos(CENTER).getY() - 0.5d)) < 1e-6,
                 "home Y on the slab top: " + npc.getStartYPos());
         h.succeed();
     }
@@ -430,5 +443,199 @@ public final class NpcMovementGameTests {
                 h.succeed();
             });
         });
+    }
+
+    static boolean running(EntityCustomNpc npc, Goal goal) {
+        return goal != null && npc.goalSelector.getAvailableGoals().stream().anyMatch(w -> w.getGoal() == goal && w.isRunning());
+    }
+
+    /** Teleports {@code npc} onto the floor at {@code offset(dx, dz)} (feet at y 0, the floor top). */
+    static void displace(GameTestHelper h, EntityCustomNpc npc, double dx, double dz) {
+        Vec3 to = h.absoluteVec(offset(dx, dz));
+        npc.teleportTo(to.x, to.y - 1.0d, to.z);
+    }
+
+    static double horizontalTo(EntityCustomNpc npc, Vec3 point) {
+        return Math.sqrt(Mth.square(npc.getX() - point.x) + Mth.square(npc.getZ() - point.z));
+    }
+
+    /** A NoAI pig that takes no damage, so a fight against it lasts. */
+    static Pig dummy(GameTestHelper h, double dx, double dz) {
+        var pig = h.spawn(EntityType.PIG, offset(dx, dz));
+        pig.setNoAi(true);
+        pig.setInvulnerable(true);
+        return pig;
+    }
+
+    private static void displacedNpcWalksHome(GameTestHelper h) {
+        var npc = npc(h);
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> displace(h, npc, 4, 0))
+                .thenIdle(3)
+                .thenExecute(() -> h.assertFalse(npc.isVeryNearAssignedPlace(), "precondition: displaced"))
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "walked back: " + npc.position()))
+                .thenExecute(() -> h.assertTrue(horizontalTo(npc, npc.getHomePoint()) <= 0.1, "on its spot"))
+                .thenSucceed();
+    }
+
+    private static void returnToStartOffStaysDisplaced(GameTestHelper h) {
+        var npc = standing(h, 0, 0);
+        h.runAfterDelay(10, () -> {
+            displace(h, npc, 4, 0);
+            h.runAfterDelay(60, () -> {
+                h.assertTrue(horizontalTo(npc, npc.getHomePoint()) > 3, "stays where it was put: " + npc.position());
+                h.succeed();
+            });
+        });
+    }
+
+    private static void walledInNpcIsTeleportedHome(GameTestHelper h) {
+        BlockPos cell = CENTER.below().east(6);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx != 0 || dz != 0) {
+                    h.setBlock(cell.offset(dx, 0, dz), Blocks.GLASS);
+                    h.setBlock(cell.offset(dx, 1, dz), Blocks.GLASS);
+                }
+            }
+        }
+        var npc = npc(h);
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    displace(h, npc, 6, 0);
+                    Vec3 home = npc.getHomePoint();
+                    Path out = npc.getNavigation().createPath(home.x, home.y, home.z, 0);
+                    h.assertTrue(out == null || !out.canReach(), "precondition: no way out of the cell: " + out);
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "teleported home: " + npc.position()))
+                .thenSucceed();
+    }
+
+    private static void npcOnSlabSettles(GameTestHelper h) {
+        h.setBlock(CENTER.below(), Blocks.STONE_SLAB.defaultBlockState());
+        var npc = npc(h);
+        Vec3[] at = {null};
+        boolean[] ran = {false};
+        h.startSequence()
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    at[0] = npc.position();
+                    h.onEachTick(() -> ran[0] |= running(npc, npc.returnGoal));
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    h.assertFalse(ran[0], "no return walk while it stands on its slab");
+                    h.assertTrue(npc.position().distanceTo(at[0]) < 0.02, "did not move: " + at[0] + " -> " + npc.position());
+                })
+                .thenSucceed();
+    }
+
+    private static void combatLeashPullsNpcBackToFightStart(GameTestHelper h) {
+        var npc = aggressive(h, 0, 0);
+        npc.stats.setAggroRange(4);
+        var pig = dummy(h, 1, -6);
+        Vec3 fightStart = h.absoluteVec(offset(0, -6));
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    displace(h, npc, 0, -6);
+                    npc.setTarget(pig);
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getTarget() == pig && npc.isAttacking(), "precondition: fighting at the fight start");
+                    displace(h, npc, 10, -6);
+                    pig.teleportTo(h.absoluteVec(offset(11, -6)).x, pig.getY(), pig.getZ());
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.getTarget() == null, "leashed: the target is dropped"))
+                .thenExecute(() -> h.assertTrue(pig.isAlive() && npc.distanceTo(pig) < 3, "precondition: dropped by the leash, not the range"))
+                .thenWaitUntil(() -> h.assertTrue(horizontalTo(npc, fightStart) < 1.5, "back at the fight start: " + npc.position()))
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "then home: " + npc.position()))
+                .thenSucceed();
+    }
+
+    private static void fightStartIsReachedAfterTargetDies(GameTestHelper h) {
+        var npc = aggressive(h, 0, 0);
+        var pig = h.spawn(EntityType.PIG, offset(4, -6));
+        pig.setNoAi(true);
+        Vec3 fightStart = h.absoluteVec(offset(0, -6));
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    displace(h, npc, 0, -6);
+                    npc.setTarget(pig);
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.distanceTo(pig) < 2, "walked to the pig"))
+                .thenExecute(() -> pig.kill(h.getLevel()))
+                .thenWaitUntil(() -> h.assertTrue(horizontalTo(npc, fightStart) < 1.5, "back at the fight start: " + npc.position()))
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "then home: " + npc.position()))
+                .thenSucceed();
+    }
+
+    private static void panicNpcDoesNotReturnWhileTargeted(GameTestHelper h) {
+        var npc = npc(h);
+        npc.ai.setOnAttack(1);
+        var pig = dummy(h, -6, 0);
+        boolean[] ran = {false};
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    displace(h, npc, 4, 0);
+                    npc.setTarget(pig);
+                    h.onEachTick(() -> ran[0] |= running(npc, npc.returnGoal));
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.returnGoal != null, "precondition: it has a return goal");
+                    h.assertTrue(npc.getTarget() == pig, "precondition: the target was kept");
+                    h.assertFalse(ran[0], "a panicking NPC with a target never returns");
+                })
+                .thenSucceed();
+    }
+
+    private static void ridingNpcDoesNotReturn(GameTestHelper h) {
+        var npc = npc(h);
+        var cart = h.spawn(EntityType.MINECART, offset(4, 0));
+        boolean[] ran = {false};
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.startRiding(cart, true, false), "precondition: rides the minecart");
+                    h.onEachTick(() -> ran[0] |= running(npc, npc.returnGoal));
+                })
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.isPassenger(), "still riding");
+                    h.assertTrue(npc.returnGoal != null, "precondition: it has a return goal");
+                    h.assertFalse(ran[0], "a riding NPC never returns");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * The nether does not reliably tick a GameTest's entities (chunk tickets settle over later server ticks),
+     * so this drives the return goal by hand: in the wrong dimension it starts, and starting takes the NPC home.
+     */
+    private static void npcInWrongDimensionReturnsHome(GameTestHelper h) {
+        ServerLevel nether = h.getLevel().getServer().getLevel(Level.NETHER);
+        h.assertTrue(nether != null, "the GameTest server has a nether");
+        var tag = startAt(h.absolutePos(CENTER));
+        tag.putString("HomeDimension", "minecraft:overworld");
+        var npc = (EntityCustomNpc) EntityType.create(NpcEntities.CUSTOM_NPC.get(), NpcGameTests.input(h, tag), nether,
+                EntitySpawnReason.LOAD).orElseThrow();
+        BlockPos abs = h.absolutePos(CENTER);
+        npc.setPos(abs.getX() + 0.5d, 130.0d, abs.getZ() + 0.5d);
+        nether.addFreshEntity(npc);
+        UUID id = npc.getUUID();
+        var goal = new NpcReturnGoal(npc);
+        h.assertTrue(goal.canUse(), "a standing NPC in the wrong dimension starts its return");
+        goal.start();
+        h.assertTrue(npc.isRemoved(), "the nether copy is gone");
+        h.assertTrue(h.getLevel().getEntity(id) instanceof EntityCustomNpc home && home.isVeryNearAssignedPlace(),
+                "came home from the nether");
+        h.getLevel().getEntity(id).discard();
+        h.succeed();
     }
 }
