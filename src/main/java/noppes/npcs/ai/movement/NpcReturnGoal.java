@@ -101,13 +101,15 @@ public final class NpcReturnGoal extends Goal {
             return; // 1.21 ticks running goals between its continue checks; 1.12.2 checked every tick
         }
         ++totalTicks;
+        if (totalTicks > MAX_TOTAL_TICKS) { // before the approach, so nothing can hold off the give-up
+            giveUp();
+            return;
+        }
         if (!wasAttacked && finishApproach()) {
             return;
         }
         PathNavigation navigation = npc.getNavigation();
-        if (totalTicks > MAX_TOTAL_TICKS) {
-            giveUp();
-        } else if (stuckTicks > 0) {
+        if (stuckTicks > 0) {
             --stuckTicks;
         } else if (navigation.isDone()) {
             ++stuckCount;
@@ -128,6 +130,9 @@ public final class NpcReturnGoal extends Goal {
             return false;
         }
         Vec3 home = npc.getHomePoint();
+        if (Math.abs(home.y - npc.getY()) > 0.6d) {
+            return false; // a straight walk cannot climb or drop to another level (1.12.2 bug): path there instead
+        }
         double dx = home.x - npc.getX();
         double dz = home.z - npc.getZ();
         double distSq = dx * dx + dz * dz;

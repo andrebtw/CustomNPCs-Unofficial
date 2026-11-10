@@ -83,6 +83,7 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("stop_and_interact_off_ignores_right_click", () -> NpcMovementGameTests::stopAndInteractOffIgnoresRightClick);
         FUNCTIONS.register("aggressive_faction_ignores_right_click", () -> NpcMovementGameTests::aggressiveFactionIgnoresRightClick);
         FUNCTIONS.register("killed_body_click_is_not_interaction", () -> NpcMovementGameTests::killedBodyClickIsNotInteraction);
+        FUNCTIONS.register("npc_beside_its_raised_spot_gets_back_up", () -> NpcMovementGameTests::npcBesideItsRaisedSpotGetsBackUp);
         FUNCTIONS.register("exit_default_npc_behaves_like_1122", () -> NpcMovementGameTests::exitDefaultNpcBehavesLike1122);
         FUNCTIONS.register("exit_fighting_npc_is_leashed_and_returns", () -> NpcMovementGameTests::exitFightingNpcIsLeashedAndReturns);
         FUNCTIONS.register("exit_killed_npc_in_other_dimension_respawns_home", () -> NpcMovementGameTests::exitKilledNpcInOtherDimensionRespawnsHome);
@@ -863,5 +864,20 @@ public final class NpcMovementGameTests {
                 "respawned alive at its home point");
         h.getLevel().getEntity(id).discard();
         h.succeed();
+    }
+
+    /** Review C1: home on a one-block step, the NPC knocked down beside it: the last-1.5-blocks approach must not trap it. */
+    private static void npcBesideItsRaisedSpotGetsBackUp(GameTestHelper h) {
+        h.setBlock(CENTER.below(), Blocks.STONE); // the spot is on top of this block
+        var npc = npc(h);
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "precondition: stands on its step"))
+                .thenExecute(() -> {
+                    displace(h, npc, 1, 0);
+                    h.assertTrue(npc.getHomePoint().y - npc.getY() > 0.9, "precondition: on the floor below its spot");
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "back up on its spot: " + npc.position()))
+                .thenSucceed();
     }
 }

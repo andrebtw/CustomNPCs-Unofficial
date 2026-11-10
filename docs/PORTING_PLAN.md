@@ -221,7 +221,12 @@ User rulings (2026-11-10): leash measured from the fight start; the 600-tick giv
 still stand, look, return and stop for clicks (only vanilla `NoAI` blocks it, 1.12.2); body held for types 3/4 on the
 client; stale interaction partners cleared only after 9 s; unknown home dimension never teleports; home height cached.
 Fixed 1.12.2 bugs: a falling or knocked-up NPC was teleported home (no path in mid-air); every NPC counted as
-interacting for its first 2 s. Left for 2c-2..4: wander and moving paths (and their return branches), meeting NPCs,
+interacting for its first 2 s; an NPC beside a raised spot (step, counter) never climbed back (review fix).
+Deferred minors from 2c-1: the home height uses the whole block shape's top (edge offsets next to a fence can raise
+it); `isInHomeDimension()` allocates per call; a misplaced Javadoc; the client ignores `CanBeCollide` for the local
+player; a partner in another dimension is measured by raw coordinates; the leash re-anchors under repeated hits
+(1.12.2); pre-existing 2b-3 test flakes (`spawn_cycle_day_respawns_by_day` wall-clock double read,
+`exit_kill_loot_xp_respawn` orb scatter). Left for 2c-2..4: wander and moving paths (and their return branches), meeting NPCs,
 doors, `CanSwim`/water, shelter, mounts (`MountControl`, dismount on death), flying/swimming movement types.
 
 1. Copy bucket A (`constants`, `markovnames`).
