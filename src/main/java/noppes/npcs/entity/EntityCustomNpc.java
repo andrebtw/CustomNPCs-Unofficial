@@ -180,6 +180,8 @@ public class EntityCustomNpc extends PathfinderMob {
     public NpcLookGoal lookGoal;
     /** 1.12.2 {@code interactingEntities}: the entities the NPC stopped for (2c-1 Task 5). */
     public final List<LivingEntity> interactingEntities = new ArrayList<>();
+    /** Tick of the last interaction. 1.12.2 started at 0, so every NPC "interacted" for its first 2 s. */
+    private int lastInteract = -1000;
     /** 1.12.2 config {@code NpcNavRange} (default 32): how far paths may reach. No config system yet. */
     public static final int NAV_RANGE = 32;
     /** The home dimension id (1.12.2 {@code homeDimensionId}); null until the NPC is first added. */
@@ -847,6 +849,21 @@ public class EntityCustomNpc extends PathfinderMob {
     @Override
     public InteractionResult interact(Player player, InteractionHand hand) {
         if (!isKilled()) {
+            // 1.12.2 processInteract: the client claims the click unless fighting (the held item is not used);
+            // the server stops and looks at a player its faction is not aggressive to, then lets vanilla
+            // item interactions (name tags) through.
+            if (hand == InteractionHand.MAIN_HAND) {
+                if (level().isClientSide()) {
+                    if (!isAttacking()) {
+                        return InteractionResult.SUCCESS;
+                    }
+                } else {
+                    Faction faction = getFaction();
+                    if (!isAttacking() && (faction == null || !FactionChecks.isAggressiveToPlayer(faction, player))) {
+                        addInteract(player);
+                    }
+                }
+            }
             return super.interact(player, hand);
         }
         if (hand != InteractionHand.MAIN_HAND) {
@@ -919,6 +936,7 @@ public class EntityCustomNpc extends PathfinderMob {
         setSprinting(false);
         aiOwnerNpc = null;
         combat.reset();
+        interactingEntities.clear();
         dropTarget();
         setLastHurtByMob(null);
         clearFire();
@@ -1107,6 +1125,10 @@ public class EntityCustomNpc extends PathfinderMob {
             }
             if (!ai.isAiDisabled() && !isKilled() && tacticGoal != null) {
                 tacticGoal.updateRanged(); // 1.12.2 aiAttackTarget.update(), every tick
+            }
+            if (tickCount % 20 == 0 && !interactingEntities.isEmpty()) { // 1.12.2 onLivingUpdate cleanup
+                interactingEntities.removeIf(e -> !e.isAlive() || e.isRemoved()
+                        || e instanceof net.minecraft.server.level.ServerPlayer sp && sp.hasDisconnected());
             }
             if (!ai.isAiDisabled() && !isKilled() && tickCount % 20 == 0) {
                 regenerate();
@@ -1456,9 +1478,31 @@ public class EntityCustomNpc extends PathfinderMob {
                 || motion.horizontalDistance() >= speed / 2.0d && (motion.y <= -speed || motion.y > 0.0d);
     }
 
-    /** 1.12.2 {@code isInteracting}; filled in 2c-1 Task 5. */
+    /**
+     * 1.12.2 {@code addInteract}: the NPC stops its path and counts as interacting with {@code entity}.
+     * Refused without stopAndInteract, while fighting, for a dead entity and for a vanilla NoAI NPC.
+     * Ruling 5: old partners are dropped when the last interaction is 9 s old (1.12.2 inverted the test).
+     */
+    public void addInteract(LivingEntity entity) {
+        if (!ai.isStopAndInteract() || isAttacking() || !entity.isAlive() || isNoAi()) {
+            return;
+        }
+        if (tickCount - lastInteract >= 180) {
+            interactingEntities.clear();
+        }
+        getNavigation().stop();
+        lastInteract = tickCount;
+        if (!interactingEntities.contains(entity)) {
+            interactingEntities.add(entity);
+        }
+    }
+
+    /** 1.12.2 {@code isInteracting}: 2 s after the last interaction, up to 9 s while a partner is still around. */
     public boolean isInteracting() {
-        return false;
+        if (tickCount - lastInteract < 40) {
+            return true;
+        }
+        return ai.isStopAndInteract() && !interactingEntities.isEmpty() && tickCount - lastInteract < 180;
     }
 
     /** 1.12.2 {@code isVeryNearAssignedPlace}: within 0.1 sideways and 0.6 vertically of the home point. */

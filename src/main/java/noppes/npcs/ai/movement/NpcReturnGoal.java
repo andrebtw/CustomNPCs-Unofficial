@@ -97,6 +97,9 @@ public final class NpcReturnGoal extends Goal {
 
     @Override
     public void tick() {
+        if (!canContinueToUse()) {
+            return; // 1.21 ticks running goals between its continue checks; 1.12.2 checked every tick
+        }
         ++totalTicks;
         if (!wasAttacked && finishApproach()) {
             return;

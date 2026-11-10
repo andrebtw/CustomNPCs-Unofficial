@@ -19,6 +19,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import noppes.npcs.ai.NpcLook;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.level.GameType;
@@ -72,6 +74,15 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("panic_npc_does_not_return_while_targeted", () -> NpcMovementGameTests::panicNpcDoesNotReturnWhileTargeted);
         FUNCTIONS.register("riding_npc_does_not_return", () -> NpcMovementGameTests::ridingNpcDoesNotReturn);
         FUNCTIONS.register("npc_in_wrong_dimension_returns_home", () -> NpcMovementGameTests::npcInWrongDimensionReturnsHome);
+        FUNCTIONS.register("right_click_makes_npc_interact_and_look", () -> NpcMovementGameTests::rightClickMakesNpcInteractAndLook);
+        FUNCTIONS.register("right_click_stops_return_walk", () -> NpcMovementGameTests::rightClickStopsReturnWalk);
+        FUNCTIONS.register("interaction_lasts_while_partner_stays_close", () -> NpcMovementGameTests::interactionLastsWhilePartnerStaysClose);
+        FUNCTIONS.register("far_partner_is_dropped", () -> NpcMovementGameTests::farPartnerIsDropped);
+        FUNCTIONS.register("fresh_npc_is_not_interacting", () -> NpcMovementGameTests::freshNpcIsNotInteracting);
+        FUNCTIONS.register("attacking_npc_ignores_right_click", () -> NpcMovementGameTests::attackingNpcIgnoresRightClick);
+        FUNCTIONS.register("stop_and_interact_off_ignores_right_click", () -> NpcMovementGameTests::stopAndInteractOffIgnoresRightClick);
+        FUNCTIONS.register("aggressive_faction_ignores_right_click", () -> NpcMovementGameTests::aggressiveFactionIgnoresRightClick);
+        FUNCTIONS.register("killed_body_click_is_not_interaction", () -> NpcMovementGameTests::killedBodyClickIsNotInteraction);
     }
 
     private NpcMovementGameTests() {}
@@ -637,5 +648,138 @@ public final class NpcMovementGameTests {
                 "came home from the nether");
         h.getLevel().getEntity(id).discard();
         h.succeed();
+    }
+
+    static void click(EntityCustomNpc npc, TestPlayer player) {
+        npc.interact(player, InteractionHand.MAIN_HAND);
+    }
+
+    private static void rightClickMakesNpcInteractAndLook(GameTestHelper h) {
+        var npc = npc(h);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -3));
+        h.runAfterDelay(10, () -> {
+            click(npc, player);
+            h.assertTrue(npc.isInteracting(), "interacting after a right-click");
+            h.runAfterDelay(25, () -> { // the head turns 10 degrees a tick
+                float toPlayer = NpcLook.yawOf(player.getX() - npc.getX(), player.getZ() - npc.getZ());
+                h.assertTrue(angleBetween(npc.yHeadRot, toPlayer) < 10, "looks at the player: " + npc.yHeadRot + " vs " + toPlayer);
+                player.discard();
+                h.succeed();
+            });
+        });
+    }
+
+    private static void rightClickStopsReturnWalk(GameTestHelper h) {
+        var npc = npc(h);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(4, -2));
+        double[] away = {0};
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> displace(h, npc, 5, 0))
+                .thenWaitUntil(() -> h.assertFalse(npc.getNavigation().isDone(), "precondition: walking home"))
+                .thenExecute(() -> click(npc, player))
+                .thenIdle(1)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getNavigation().isDone(), "the click stopped its walk");
+                    away[0] = horizontalTo(npc, npc.getHomePoint());
+                })
+                .thenIdle(30)
+                .thenExecute(() -> {
+                    h.assertTrue(horizontalTo(npc, npc.getHomePoint()) > away[0] - 0.5, "it waits for its partner: " + npc.position());
+                    player.discard();
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "then walks home: " + npc.position()))
+                .thenSucceed();
+    }
+
+    private static void interactionLastsWhilePartnerStaysClose(GameTestHelper h) {
+        var npc = npc(h);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -3));
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> click(npc, player))
+                .thenIdle(150)
+                .thenExecute(() -> h.assertTrue(npc.isInteracting(), "still interacting after 7.5 s with the player close"))
+                .thenIdle(50)
+                .thenExecute(() -> {
+                    h.assertFalse(npc.isInteracting(), "never past 9 s");
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    private static void farPartnerIsDropped(GameTestHelper h) {
+        var npc = npc(h);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -3));
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> click(npc, player))
+                .thenIdle(5)
+                .thenExecute(() -> player.teleportTo(player.getX(), player.getY(), player.getZ() - 10))
+                .thenIdle(45)
+                .thenExecute(() -> {
+                    h.assertTrue(player.isAlive() && player.distanceTo(npc) > 12, "precondition: the player is alive, 13 away");
+                    h.assertFalse(npc.isInteracting(), "a partner beyond 12 blocks is dropped");
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    private static void freshNpcIsNotInteracting(GameTestHelper h) {
+        var npc = npc(h);
+        h.runAfterDelay(2, () -> {
+            h.assertFalse(npc.isInteracting(), "a fresh NPC has not been clicked");
+            h.succeed();
+        });
+    }
+
+    private static void attackingNpcIgnoresRightClick(GameTestHelper h) {
+        var npc = npc(h);
+        var pig = dummy(h, 1, 0);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -3));
+        npc.setTarget(pig);
+        h.runAfterDelay(5, () -> {
+            h.assertTrue(npc.isAttacking(), "precondition: fighting");
+            click(npc, player);
+            h.assertFalse(npc.isInteracting(), "a fighting NPC does not stop for a click");
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    private static void stopAndInteractOffIgnoresRightClick(GameTestHelper h) {
+        var npc = npc(h);
+        npc.ai.setStopAndInteract(false);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -3));
+        h.runAfterDelay(5, () -> {
+            click(npc, player);
+            h.assertFalse(npc.isInteracting(), "stopAndInteract off");
+            player.discard();
+            h.succeed();
+        });
+    }
+
+    private static void aggressiveFactionIgnoresRightClick(GameTestHelper h) {
+        var npc = aggressive(h, 0, 0);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -3));
+        // Before the NPC's first tick, so it is not fighting yet (creative players are never aggressed).
+        h.assertFalse(npc.isAttacking(), "precondition: not fighting yet");
+        click(npc, player);
+        h.assertFalse(npc.isInteracting(), "the faction is aggressive to the player");
+        player.discard();
+        h.succeed();
+    }
+
+    private static void killedBodyClickIsNotInteraction(GameTestHelper h) {
+        var npc = npc(h);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, -2));
+        NpcDeathGameTests.kill(h, npc);
+        h.runAfterDelay(3, () -> {
+            h.assertTrue(npc.isKilled(), "precondition: killed");
+            click(npc, player);
+            h.assertFalse(npc.isInteracting(), "a body does not interact");
+            player.discard();
+            h.succeed();
+        });
     }
 }
