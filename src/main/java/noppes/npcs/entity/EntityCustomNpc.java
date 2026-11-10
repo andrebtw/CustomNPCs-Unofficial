@@ -43,6 +43,13 @@ import noppes.npcs.ai.attack.HitAndRunGoal;
 import noppes.npcs.ai.attack.NoTacticGoal;
 import noppes.npcs.ai.attack.SurroundGoal;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.portal.TeleportTransition;
 import noppes.npcs.ai.attack.OnslaughtGoal;
 import noppes.npcs.entity.data.DataMelee;
 import noppes.npcs.util.NpcMobEffects;
@@ -158,6 +165,14 @@ public class EntityCustomNpc extends PathfinderMob {
     private long killedTime = 0L;
     /** True while {@link #hurtServer} handles a hit of 0 damage or less. */
     private boolean zeroDamageHit = false;
+    /** 1.12.2 config {@code NpcNavRange} (default 32): how far paths may reach. No config system yet. */
+    public static final int NAV_RANGE = 32;
+    /** The home dimension id (1.12.2 {@code homeDimensionId}); null until the NPC is first added. */
+    @Nullable
+    private String homeDimension;
+    /** Cached {@link #getStartYPos()} (ruling 7: recomputed after a data change or 20 ticks). */
+    private double homeY = Double.NaN;
+    private long homeYTime;
 
     public EntityCustomNpc(EntityType<? extends EntityCustomNpc> type, Level level) {
         super(type, level);
@@ -219,6 +234,7 @@ public class EntityCustomNpc extends PathfinderMob {
         goalSelector.addGoal(8, new LookAtPlayerGoal(this, Player.class, 8f));
         goalSelector.addGoal(9, new RandomLookAroundGoal(this));
         // Owner goals (1.12.2 EntityAIOwnerHurtByTarget/OwnerHurtTarget) come with roles.
+        getNavigation().setRequiredPathLength(NAV_RANGE); // 1.12.2 FOLLOW_RANGE = NpcNavRange, targeting kept on AggroRange
         targetSelector.addGoal(0, new NpcClearTargetGoal(this));
         targetSelector.addGoal(1, new HurtByTargetGoal(this));
         targetSelector.addGoal(2, new NpcClosestTargetGoal(this, 4, new NpcAttackSelector(this)));
@@ -311,6 +327,7 @@ public class EntityCustomNpc extends PathfinderMob {
         }
         getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(ai.walkSpeed());
         getAttribute(Attributes.STEP_HEIGHT).setBaseValue(ai.getStepHeight());
+        homeY = Double.NaN; // start position, offsets or movement type may have changed
         markGoalsDirty();
     }
 
@@ -865,7 +882,7 @@ public class EntityCustomNpc extends PathfinderMob {
     /**
      * 1.12.2 {@code reset()} for the parts that exist: alive at full health, killed state, combat,
      * target, fire, effects and path cleared, back at the start position when ReturnToStart (same
-     * dimension only; HomeDimensionId is a later stage), goals rebuilt.
+     * dimension too, 2c-1), goals rebuilt.
      */
     public void reset() {
         dead = false;
@@ -889,12 +906,12 @@ public class EntityCustomNpc extends PathfinderMob {
         fallDistance = 0.0d;
         ai.setMovingPos(0);
         setPose(Pose.STANDING);
-        BlockPos start = ai.getStartPos();
-        if (ai.isReturnToStart() && start != null && getOwner() == null && !isPassenger()) {
-            teleportTo(start.getX() + 0.5d, start.getY(), start.getZ() + 0.5d);
-        }
         refreshDimensions();
         markGoalsDirty();
+        // Last: a dimension change copies this NPC, and the copy must carry the reset state.
+        if (ai.isReturnToStart() && getOwner() == null && !isPassenger() && level() instanceof ServerLevel) {
+            teleportHome();
+        }
     }
 
     /** 1.12.2 {@code updateHitbox}: a killed NPC lies down (width / 0.75, height / 4.75). */
@@ -1291,6 +1308,120 @@ public class EntityCustomNpc extends PathfinderMob {
         if (!level().isClientSide() && ai.getStartPos() == null) {
             ai.setStartPos(blockPosition());
         }
+        if (!level().isClientSide() && homeDimension == null) {
+            homeDimension = level().dimension().identifier().toString();
+        }
+    }
+
+    private BlockPos startPos() {
+        return ai.getStartPos() == null ? blockPosition() : ai.getStartPos();
+    }
+
+    /** 1.12.2 {@code getStartXPos}: the start block plus {@code PositionOffsetX / 10} (5 = centre). */
+    public double getStartXPos() {
+        return NpcHome.offset(startPos().getX(), ai.getBodyOffsetX());
+    }
+
+    public double getStartZPos() {
+        return NpcHome.offset(startPos().getZ(), ai.getBodyOffsetZ());
+    }
+
+    /** 1.12.2 {@code getStartYPos}/{@code calculateStartYPos}, cached for 20 ticks (ruling 7). */
+    public double getStartYPos() {
+        long now = level().getGameTime();
+        if (Double.isNaN(homeY) || now - homeYTime >= 20L || now < homeYTime) {
+            homeY = calculateStartYPos();
+            homeYTime = now;
+        }
+        return homeY;
+    }
+
+    public Vec3 getHomePoint() {
+        return new Vec3(getStartXPos(), getStartYPos(), getStartZPos());
+    }
+
+    /**
+     * Scans down from the start block (in the home level) for the highest collision top under the NPC's
+     * footprint; a swimming NPC skips water at or above its start. Nothing found: the start block Y.
+     */
+    private double calculateStartYPos() {
+        Level home = homeLevel();
+        if (home == null) {
+            home = level();
+        }
+        BlockPos start = startPos();
+        double w = Math.max(getBbWidth(), 0.2f) / 2.0d - 0.01d;
+        double cx = getStartXPos();
+        double cz = getStartZPos();
+        for (BlockPos pos = start; pos.getY() >= home.getMinY(); pos = pos.below()) {
+            if (ai.getMovementType() == 2 && pos.getY() >= start.getY() && home.getFluidState(pos).is(FluidTags.WATER)) {
+                continue;
+            }
+            double top = -Double.MAX_VALUE;
+            for (VoxelShape shape : home.getBlockCollisions(null, new AABB(cx - w, pos.getY(), cz - w, cx + w, pos.getY() + 1.0d, cz + w))) {
+                if (!shape.isEmpty()) {
+                    top = Math.max(top, shape.max(Direction.Axis.Y));
+                }
+            }
+            if (top > -Double.MAX_VALUE) {
+                return top;
+            }
+        }
+        return start.getY();
+    }
+
+    /** 1.12.2 {@code isVeryNearAssignedPlace}: within 0.1 sideways and 0.6 vertically of the home point. */
+    public boolean isVeryNearAssignedPlace() {
+        double dx = getX() - getStartXPos();
+        double dy = getY() - getStartYPos();
+        double dz = getZ() - getStartZPos();
+        return Math.abs(dx) <= 0.1d && Math.abs(dz) <= 0.1d && Math.abs(dy) <= 0.6d;
+    }
+
+    @Nullable
+    public String getHomeDimension() {
+        return homeDimension;
+    }
+
+    public void setHomeDimension(@Nullable String dimension) {
+        homeDimension = dimension;
+        homeY = Double.NaN;
+    }
+
+    /** The loaded home level; null on the client, or when the home dimension is unknown or not loaded. */
+    @Nullable
+    private ServerLevel homeLevel() {
+        if (!(level() instanceof ServerLevel here)) {
+            return null;
+        }
+        if (homeDimension == null) {
+            return here;
+        }
+        Identifier id = Identifier.tryParse(homeDimension);
+        return id == null ? null : here.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, id));
+    }
+
+    /** True in the home dimension, and when the home dimension is not loaded (ruling 6: never teleport into nothing). */
+    public boolean isInHomeDimension() {
+        ServerLevel home = homeLevel();
+        return home == null || home == level();
+    }
+
+    /**
+     * Puts the NPC on its home point, in its home dimension (1.12.2 {@code Util.teleportEntity} for another
+     * dimension). Returns the NPC that ends up home: a dimension change replaces this entity with a copy.
+     */
+    public Entity teleportHome() {
+        ServerLevel home = homeLevel();
+        if (home == null || home == level()) {
+            teleportTo(getStartXPos(), getStartYPos(), getStartZPos());
+            return this;
+        }
+        home.getChunkAt(startPos()); // the home height needs the home chunk
+        homeY = Double.NaN;
+        Entity moved = teleport(new TeleportTransition(home, getHomePoint(), Vec3.ZERO, getYRot(), getXRot(),
+                TeleportTransition.DO_NOTHING));
+        return moved == null ? this : moved;
     }
 
     /** Render scale from synced data (size 5 = 1.0). Usable on both sides. */
@@ -1366,6 +1497,10 @@ public class EntityCustomNpc extends PathfinderMob {
         inventory.save(out);
         advanced.save(out);
         out.putLong("KilledTime", killedTime);
+        if (homeDimension != null) {
+            out.putString("HomeDimension", homeDimension);
+            NpcHome.legacyDimensionId(homeDimension).ifPresent(id -> out.putInt("HomeDimensionId", id));
+        }
         if (deadLoot != null) {
             deadLoot.save(out.child("DeadLoot"));
         }
@@ -1383,6 +1518,9 @@ public class EntityCustomNpc extends PathfinderMob {
         inventory.load(in);
         advanced.load(in);
         killedTime = in.getLongOr("KilledTime", killedTime);
+        // User ruling: the string key wins; the 1.12.2 int only names the vanilla dimensions.
+        in.getString("HomeDimension").or(() -> in.getInt("HomeDimensionId").flatMap(NpcHome::dimensionForLegacyId))
+                .ifPresent(this::setHomeDimension);
         in.child("DeadLoot").ifPresent(loot -> deadLoot = DeadLoot.load(loot));
         // 1.21 /summon and /data merge give gear as "equipment"; take it into DataInventory so
         // applyInventory keeps it instead of reverting to Weapons/Armor.

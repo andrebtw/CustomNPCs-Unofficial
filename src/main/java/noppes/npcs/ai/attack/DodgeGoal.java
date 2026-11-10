@@ -16,7 +16,7 @@ public final class DodgeGoal extends AbstractTacticGoal {
 
     static final int JUMP_COOLDOWN = 20;
     /** 1.12.2 config {@code NpcNavRange} default; no config system yet. */
-    static final double NAV_RANGE = 32.0d;
+    static final double NAV_RANGE = EntityCustomNpc.NAV_RANGE;
     private static final float LEAP_SPEED = 1.3f;
 
     private long nextJump;
@@ -88,9 +88,7 @@ public final class DodgeGoal extends AbstractTacticGoal {
             }
             error = 0;
             dist = npc.position().distanceTo(candidate);
-            BlockPos home = npc.ai.getStartPos();
-            if (calmdown && home != null && candidate.distanceTo(new Vec3(home.getX() + npc.ai.getBodyOffsetX() / 10.0d,
-                    home.getY(), home.getZ() + npc.ai.getBodyOffsetZ() / 10.0d)) > NAV_RANGE) {
+            if (calmdown && candidate.distanceTo(npc.getHomePoint()) > NAV_RANGE) {
                 continue;
             }
             if (BlockPos.containing(candidate).equals(here)) {

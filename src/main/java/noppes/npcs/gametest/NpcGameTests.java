@@ -101,6 +101,7 @@ public final class NpcGameTests {
         NpcCombatGameTests.FUNCTIONS.register(modBus);
         NpcDeathGameTests.FUNCTIONS.register(modBus);
         NpcRangedGameTests.FUNCTIONS.register(modBus);
+        NpcMovementGameTests.FUNCTIONS.register(modBus);
         NpcDeathGameTests.NOON.register(modBus);
         NpcDeathGameTests.MIDNIGHT.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
@@ -118,6 +119,7 @@ public final class NpcGameTests {
         registerAll(event, NpcCombatGameTests.FUNCTIONS, arena);
         registerAll(event, NpcDeathGameTests.FUNCTIONS, arena);
         registerAll(event, NpcRangedGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcMovementGameTests.FUNCTIONS, arena);
         registerAll(event, NpcDeathGameTests.NOON, arenaAt(event, "noon", 6000));
         registerAll(event, NpcDeathGameTests.MIDNIGHT, arenaAt(event, "midnight", 18000));
     }
@@ -280,7 +282,7 @@ public final class NpcGameTests {
         return input(h, out.buildResult());
     }
 
-    private static ValueInput input(GameTestHelper h, CompoundTag tag) {
+    static ValueInput input(GameTestHelper h, CompoundTag tag) {
         return TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(), tag);
     }
 
@@ -414,12 +416,12 @@ public final class NpcGameTests {
         h.succeed();
     }
 
-    private static EntityCustomNpc loadNpc(GameTestHelper h, CompoundTag tag) {
+    static EntityCustomNpc loadNpc(GameTestHelper h, CompoundTag tag) {
         return (EntityCustomNpc) EntityType.create(NpcEntities.CUSTOM_NPC.get(), input(h, tag), h.getLevel(),
                 EntitySpawnReason.LOAD).orElseThrow();
     }
 
-    private static CompoundTag saveNpc(GameTestHelper h, EntityCustomNpc npc) {
+    static CompoundTag saveNpc(GameTestHelper h, EntityCustomNpc npc) {
         TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, h.getLevel().registryAccess());
         npc.saveWithoutId(out);
         return out.buildResult();

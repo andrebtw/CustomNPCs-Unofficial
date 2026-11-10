@@ -381,7 +381,7 @@ public final class NpcDeathGameTests {
                     h.assertValueEqual(20f, npc.getHealth(), "full health");
                     h.assertValueEqual(0, npc.deathTime, "deathTime reset");
                     h.assertTrue(npc.isAlive(), "alive");
-                    h.assertTrue(npc.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(npc.ai.getStartPos())) < 1.0d,
+                    h.assertTrue(npc.position().distanceTo(npc.getHomePoint()) < 0.01d,
                             "back at the start position");
                 })
                 .thenSucceed();
@@ -748,7 +748,7 @@ public final class NpcDeathGameTests {
                 .thenWaitUntil(() -> h.assertFalse(npc.isKilled(), "respawns"))
                 .thenExecute(() -> {
                     h.assertValueEqual(20f, npc.getHealth(), "full health");
-                    h.assertTrue(npc.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(npc.ai.getStartPos())) < 1.0d,
+                    h.assertTrue(npc.position().distanceTo(npc.getHomePoint()) < 0.01d,
                             "at its start position");
                     player.discard();
                 })

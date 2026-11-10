@@ -2,7 +2,6 @@ package noppes.npcs.ai.attack;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 import noppes.npcs.entity.EntityCustomNpc;
@@ -52,10 +51,8 @@ public final class CommanderGoal extends AbstractTacticGoal {
         time = 0;
         for (EntityCustomNpc follower : followers) {
             follower.aiOwnerNpc = null;
-            BlockPos start = follower.ai.getStartPos();
-            if (follower.ai.isReturnToStart() && start != null) {
-                follower.getNavigation().moveTo(start.getX() + follower.ai.getBodyOffsetX() / 10.0d, start.getY(),
-                        start.getZ() + follower.ai.getBodyOffsetZ() / 10.0d, 1.3d);
+            if (follower.ai.isReturnToStart()) {
+                follower.getNavigation().moveTo(follower.getStartXPos(), follower.getStartYPos(), follower.getStartZPos(), 1.3d);
             }
         }
         followers.clear();

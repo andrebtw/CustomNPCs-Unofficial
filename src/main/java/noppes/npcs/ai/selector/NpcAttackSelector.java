@@ -1,7 +1,6 @@
 package noppes.npcs.ai.selector;
 
 import java.util.function.Predicate;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import noppes.npcs.entity.EntityCustomNpc;
@@ -49,9 +48,7 @@ public final class NpcAttackSelector implements Predicate<LivingEntity> {
         if (point != null) {
             distanceSq = entity.distanceToSqr(point[0], point[1], point[2]);
         } else {
-            BlockPos start = npc.ai.getStartPos() == null ? npc.blockPosition() : npc.ai.getStartPos();
-            distanceSq = entity.distanceToSqr(start.getX() + npc.ai.getBodyOffsetX() / 10.0d, start.getY(),
-                    start.getZ() + npc.ai.getBodyOffsetZ() / 10.0d);
+            distanceSq = entity.distanceToSqr(npc.getHomePoint());
         }
         return distanceSq <= (double) allowed * allowed;
     }
