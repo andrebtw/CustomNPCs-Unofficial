@@ -13,6 +13,8 @@ import noppes.npcs.entity.EntityCustomNpc;
  * FindShelter 1): an exposed NPC walks to a dark covered spot within 10 blocks. Night: at night or in rain,
  * when under open sky or in light 8 or less. Day: by day, when under open sky. "Dark" is 1.12.2
  * {@code getBlockPathWeight} below 0 (the NPC's walk-target value).
+ * Not while fighting: 1.12.2 ran it beside the attack goal (different mutex bits); 1.21 MOVE goals exclude each
+ * other, and the shelter's priority would cut the fight off.
  * Fix: 1.12.2 also required a dimension without sky light ({@code hasSkyLight} where vanilla's
  * {@code hasNoSky} was meant), so night shelter never ran in the overworld.
  */
@@ -50,6 +52,9 @@ public final class NpcShelterGoal extends Goal {
 
     @Override
     public boolean canUse() {
+        if (npc.isAttacking() || npc.getTarget() != null) { // 1.12.2 ran it (PASSIVE) beside the attack (PATHING): a fight is never dropped
+            return false;
+        }
         Level level = npc.level();
         BlockPos pos = BlockPos.containing(npc.getX(), npc.getBoundingBox().minY, npc.getZ());
         boolean day = level.isBrightOutside();
@@ -88,7 +93,7 @@ public final class NpcShelterGoal extends Goal {
 
     @Override
     public boolean canContinueToUse() {
-        return !npc.getNavigation().isDone();
+        return !npc.isAttacking() && npc.getTarget() == null && !npc.getNavigation().isDone();
     }
 
     @Override

@@ -27,6 +27,7 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.world.entity.ai.goal.RestrictSunGoal;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
@@ -279,7 +280,7 @@ public class EntityCustomNpc extends PathfinderMob {
         addDoorGoal();
         addShelterGoals();
         // Owner goals (1.12.2 EntityAIOwnerHurtByTarget/OwnerHurtTarget) come with roles.
-        getNavigation().setRequiredPathLength(NAV_RANGE); // 1.12.2 FOLLOW_RANGE = NpcNavRange, targeting kept on AggroRange
+        navigation.setRequiredPathLength(NAV_RANGE); // 1.12.2 FOLLOW_RANGE = NpcNavRange, targeting kept on AggroRange
         targetSelector.addGoal(0, new NpcClearTargetGoal(this));
         targetSelector.addGoal(1, new HurtByTargetGoal(this));
         targetSelector.addGoal(2, new NpcClosestTargetGoal(this, 4, new NpcAttackSelector(this)));
@@ -299,14 +300,15 @@ public class EntityCustomNpc extends PathfinderMob {
      * 1.12.2 {@code doorInteractType()}: DoorInteract 1 opens doors and closes them behind, 0 breaks wooden
      * doors (240 ticks, only with mobGriefing; no difficulty gate, as 1.12.2), 2 neither. Ground navigation
      * only (1.12.2 skipped flyers; the vanilla door goals refuse other navigations). The navigation outlives
-     * rebuilds, so its door flag is set both ways every time.
+     * rebuilds, so its door flag is set both ways every time. The rebuild sets the NPC's own navigation:
+     * {@code getNavigation()} returns the mount's while this NPC steers it.
      */
     private void addDoorGoal() {
-        if (!(getNavigation() instanceof GroundPathNavigation navigation)) {
+        if (!(navigation instanceof GroundPathNavigation ground)) {
             return;
         }
         int door = ai.getDoorInteract();
-        navigation.setCanOpenDoors(door != 2);
+        ground.setCanOpenDoors(door != 2);
         if (door == 1) {
             goalSelector.addGoal(5, new OpenDoorGoal(this, true));
         } else if (door == 0) {
@@ -336,7 +338,7 @@ public class EntityCustomNpc extends PathfinderMob {
         if (ai.getFindShelter() == 0) {
             goalSelector.addGoal(6, new NpcShelterGoal(this, true));
         } else if (ai.getFindShelter() == 1) {
-            if (getNavigation() instanceof GroundPathNavigation) {
+            if (navigation instanceof GroundPathNavigation) {
                 goalSelector.addGoal(6, new RestrictSunGoal(this));
             }
             goalSelector.addGoal(6, new NpcShelterGoal(this, false));
@@ -395,6 +397,11 @@ public class EntityCustomNpc extends PathfinderMob {
         if (tacticGoal != null) {
             goalSelector.addGoal(9, tacticGoal);
         }
+    }
+
+    /** This NPC's own navigation, never a steered mount's (unlike {@link #getNavigation()}). */
+    public PathNavigation getOwnNavigation() {
+        return navigation;
     }
 
     @Nullable

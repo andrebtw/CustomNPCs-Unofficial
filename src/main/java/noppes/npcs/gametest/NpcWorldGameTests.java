@@ -76,6 +76,8 @@ public final class NpcWorldGameTests {
         FUNCTIONS.register("player_rider_never_steers", () -> NpcWorldGameTests::playerRiderNeverSteers);
         FUNCTIONS.register("killed_npc_drops_rider_and_leaves_mount", () -> NpcWorldGameTests::killedNpcDropsRiderAndLeavesMount);
         FUNCTIONS.register("killed_rider_releases_controlled_mount", () -> NpcWorldGameTests::killedRiderReleasesControlledMount);
+        MIDNIGHT.register("fighting_npc_does_not_leave_for_shelter", () -> NpcWorldGameTests::fightingNpcDoesNotLeaveForShelter);
+        FUNCTIONS.register("riders_rebuild_sets_its_own_navigation", () -> NpcWorldGameTests::ridersRebuildSetsItsOwnNavigation);
         MIDNIGHT.register("exit_default_npc_ignores_doors_shelter_and_riders", () -> NpcWorldGameTests::exitDefaultNpcIgnoresDoorsShelterAndRiders);
     }
 
@@ -610,5 +612,53 @@ public final class NpcWorldGameTests {
             h.assertTrue(doorClosed(h, 0), "the door stands closed");
             h.succeed();
         });
+    }
+
+    // ---- review fixes ----
+
+    /** 1.12.2 ran the shelter (PASSIVE) beside the attack (PATHING): a fight is never dropped for shelter. */
+    private static void fightingNpcDoesNotLeaveForShelter(GameTestHelper h) {
+        tunnel(h);
+        var npc = shelterNpc(h, 0);
+        var pig = NpcMovementGameTests.dummy(h, -4, 0);
+        boolean[] sheltered = {false};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            if (++tick[0] == 3) {
+                npc.setTarget(pig);
+            }
+            if (tick[0] >= 10 && npc.isAttacking()) { // past the switch-over: a walk begun before the fight stops
+                sheltered[0] |= shelterRunning(npc);
+            }
+        });
+        h.runAfterDelay(300, () -> {
+            h.assertTrue(npc.isAttacking(), "precondition: still fighting");
+            h.assertFalse(sheltered[0], "the shelter goal never ran during the fight");
+            h.succeed();
+        });
+    }
+
+    /**
+     * A steering rider's rebuild (e.g. the first one after a world load, still mounted) sets its own
+     * navigation, not the mount's (Mob.getNavigation() returns the mount's while steering).
+     */
+    private static void ridersRebuildSetsItsOwnNavigation(GameTestHelper h) {
+        var mount = npc(h, 0, 0);
+        mount.ai.setMountControl(true);
+        var rider = npc(h, 0, 2);
+        rider.ai.setDoorInteract(1);
+        h.assertTrue(rider.startRiding(mount, true, false), "mounted before the first goal build");
+        h.startSequence()
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    h.assertTrue(rider.getControlledVehicle() == mount, "precondition: the rider steers");
+                    rider.stopRiding();
+                })
+                .thenIdle(1)
+                .thenExecute(() -> {
+                    h.assertTrue(rider.getNavigation().getNodeEvaluator().canOpenDoors(), "the rider (DoorInteract 1) paths through doors");
+                    h.assertFalse(mount.getNavigation().getNodeEvaluator().canOpenDoors(), "the mount (DoorInteract 2) does not");
+                })
+                .thenSucceed();
     }
 }

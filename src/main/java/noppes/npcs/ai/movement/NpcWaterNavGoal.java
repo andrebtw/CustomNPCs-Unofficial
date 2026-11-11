@@ -16,7 +16,7 @@ public final class NpcWaterNavGoal extends Goal {
     public NpcWaterNavGoal(EntityCustomNpc npc) {
         this.npc = npc;
         setFlags(EnumSet.of(Goal.Flag.JUMP));
-        npc.getNavigation().setCanFloat(true);
+        npc.getOwnNavigation().setCanFloat(true); // not a steered mount's
     }
 
     @Override

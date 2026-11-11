@@ -278,6 +278,12 @@ skipped while the home is exposed (before the combat leash), `AIDisabled` NPCs s
 stay on underwater.
 Fixed 1.12.2 bugs: `FindShelter` 0 never ran in the overworld (`hasSkyLight` where `hasNoSky` was meant); door busting
 ignored `mobGriefing`.
+Review fixes: the shelter goal stays out of fights (1.12.2 ran it beside the attack; in 1.21 it would have cut the
+fight off); a steering rider's goal rebuild sets its own navigation, not its mount's.
+Deferred minors from 2c-3: a `DoorInteract` change keeps the current path (1.12.2 dropped it with the navigator), so
+an NPC switched to 2 mid-walk presses against the door until stuck detection gives up; the shelter search allocates
+`BlockPos`es every goal check; test gaps (the steering test passes with vanilla's ungated control, a riding NPC's own
+combat/shelter steering and a plain dismount are untested).
 Left for 2c-4: flying/swimming movement types (flying wander height, flying path NPCs, doors and water for them).
 
 1. Copy bucket A (`constants`, `markovnames`).
