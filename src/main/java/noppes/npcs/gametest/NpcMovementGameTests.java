@@ -1285,6 +1285,9 @@ public final class NpcMovementGameTests {
         natural.stats.setSpawnCycle(4);
         h.getLevel().addFreshEntity(natural);
         var placed = wanderer(h, 5, 0, 4);
+        // No meetings: a meeting walk would move the idle natural NPC and hold the placed one for up to 9 s.
+        natural.ai.setNpcInteracting(false);
+        placed.ai.setNpcInteracting(false);
         // A finished leg and the next one start in the same goal tick, so movement is what tells them apart.
         double[] naturalMoved = {0};
         double[] placedMoved = {0};
