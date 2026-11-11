@@ -15,6 +15,11 @@ import noppes.npcs.entity.EntityCustomNpc;
 public final class NpcMovingPathGoal extends Goal {
 
     public static final int MAX_RETRIES = 3;
+    /**
+     * With MovingPause, 1 goal check in 60 starts the next leg: 1.12.2's 1 in 40 per 3-tick check, as 1.21
+     * checks idle goals every 2 ticks. Keeps the 1.12.2 wait at each point (about 6 s).
+     */
+    public static final int PAUSE_ODDS = 60;
 
     private final EntityCustomNpc npc;
     private int x;
@@ -44,7 +49,7 @@ public final class NpcMovingPathGoal extends Goal {
 
     @Override
     public boolean canUse() {
-        if (held() || !standing() || npc.ai.isMovingPause() && npc.getRandom().nextInt(40) != 0
+        if (held() || !standing() || npc.ai.isMovingPause() && npc.getRandom().nextInt(PAUSE_ODDS) != 0
                 || !npc.getNavigation().isDone() || npc.ai.getMovingPathSize() < 2) {
             return false;
         }

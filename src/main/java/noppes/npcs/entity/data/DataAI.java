@@ -456,7 +456,7 @@ public final class DataAI {
         in.childrenList("MovingPathNew").ifPresent(list -> {
             List<int[]> path = new ArrayList<>();
             for (ValueInput point : list) {
-                point.getIntArray("Array").ifPresent(path::add);
+                point.getIntArray("Array").filter(a -> a.length >= 3).ifPresent(path::add);
             }
             setMovingPath(path);
         });

@@ -310,4 +310,35 @@ class DataAITest {
         assertEquals(1.0, a.distanceSqToPathPoint(11.5, 64, 10.5));
         assertEquals(0.0, new DataAI(() -> {}).distanceSqToPathPoint(5, 5, 5));
     }
+
+    /** Review fix: a short point from a hand-edited save is skipped instead of failing the whole load. */
+    @Test
+    void shortPathPointIsSkippedOnLoad() {
+        var list = new net.minecraft.nbt.ListTag();
+        for (int[] a : new int[][] {{1, 2, 3}, {4, 5}, {7, 8, 9}}) {
+            var point = new CompoundTag();
+            point.putIntArray("Array", a);
+            list.add(point);
+        }
+        var t = new CompoundTag();
+        t.put("MovingPathNew", list);
+        var a = new DataAI(() -> {});
+        a.load(in(t));
+        assertEquals(2, a.getMovingPathSize());
+        assertArrayEquals(new int[] {7, 8, 9}, a.getMovingPath().get(1));
+    }
+
+    /** Review fix: a short first point used to throw in setMovingPath, and a failed load drops the NPC. */
+    @Test
+    void shortFirstPathPointDoesNotFailLoad() {
+        var list = new net.minecraft.nbt.ListTag();
+        var point = new CompoundTag();
+        point.putIntArray("Array", new int[] {1});
+        list.add(point);
+        var t = new CompoundTag();
+        t.put("MovingPathNew", list);
+        var a = new DataAI(() -> {});
+        a.load(in(t));
+        assertEquals(0, a.getMovingPathSize());
+    }
 }

@@ -23,6 +23,11 @@ import noppes.npcs.faction.Faction;
 public final class NpcWanderGoal extends Goal {
 
     private static final int TRIES = 10;
+    /**
+     * With MovingPause, 1 goal check in 120 starts a leg: 1.12.2's 1 in 80 per 3-tick check, as 1.21 checks
+     * idle goals every 2 ticks. Keeps the 1.12.2 rest between legs (about 12 s).
+     */
+    public static final int PAUSE_ODDS = 120;
 
     private final EntityCustomNpc npc;
     /** 1.12.2 odds of looking for a partner: 1 in 6 with MovingPause, else 1 in 16. */
@@ -67,7 +72,7 @@ public final class NpcWanderGoal extends Goal {
     @Override
     public boolean canUse() {
         if (npc.getNoActionTime() >= 100 || !npc.getNavigation().isDone() || npc.isInteracting() || npc.isPassenger()
-                || npc.ai.isMovingPause() && npc.getRandom().nextInt(80) != 0) {
+                || npc.ai.isMovingPause() && npc.getRandom().nextInt(PAUSE_ODDS) != 0) {
             return false;
         }
         partner = null;

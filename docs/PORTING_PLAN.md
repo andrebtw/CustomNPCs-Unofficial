@@ -232,11 +232,12 @@ player; a partner in another dimension is measured by raw coordinates; the leash
 `exit_kill_loot_xp_respawn` orb scatter).
 **2c-2 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c2-wander-moving-paths.md`):** `MovingState` 1 wanders to
 random points inside `WalkingRange` of home (a short step or home itself near the edge; `WalkingRange` 0 = anywhere
-within 32 blocks), 1 leg in 80 with `MovingPause`, not while riding, interacting or idle 100+ ticks (vanilla's idle
+within 32 blocks), resting as long as in 1.12.2 with `MovingPause` (1 goal check in 120, as 1.21 checks goals
+every 2 ticks where 1.12.2 did every 3), not while riding, interacting or idle 100+ ticks (vanilla's idle
 counter, so only natural-spawn NPCs freeze with no player near). With `npcInteracting` it sometimes walks up to a
 nearby NPC (1 in 6 / 1 in 16); within 3.5 blocks both stop and face each other. `MovingState` 2 walks
-`MovingPathNew` (point 0 is always the start position) in loop (`MovingPatern` 0) or back-and-forth (1) order, 1 leg
-in 40 with `MovingPause`, 3 retries per point, reached within √3 of the block centre; a fight (unless `OnAttack` 3),
+`MovingPathNew` (point 0 is always the start position) in loop (`MovingPatern` 0) or back-and-forth (1) order, waiting at
+each point as long as in 1.12.2 with `MovingPause` (1 check in 60), 3 retries per point, reached within √3 of the block centre; a fight (unless `OnAttack` 3),
 a click or a settings change makes it resume the same point. The return goal gained its wander (outside the
 `WalkingRange` box) and path (current point beyond 32 blocks) branches. `DataAI` has the 1.12.2 path helpers;
 `getMovingPath()` returns copies; stepping `MovingPos` never rebuilds the goals.
@@ -247,7 +248,13 @@ centre; a meeting needs neither faction to hate the other, never a killed body; 
 kept as 1.12.2: `WalkingRange` 0, `AIDisabled` NPCs still wander/patrol, after a reload the NPC moves on to the point
 after the saved `MovingPos`, the "... ... ..." meeting line waits for stage 3/4.
 Fixed 1.12.2 bugs (executor rulings): a falling NPC burned its path retries in mid-air and skipped the point; vanilla's
-default path accuracy stopped a block short of the point (1.12.2 walked onto it).
+default path accuracy stopped a block short of the point (1.12.2 walked onto it). Review fixes: the `MovingPause` odds were scaled to
+1.21's 2-tick goal checks; a short path point in a save is skipped instead of failing the load (which dropped the
+NPC).
+Deferred minors from 2c-2: the near-edge wander step keeps 1.12.2's integer range test (up to range + 0.99); a meeting
+partner behind a wall is held as interacting up to 9 s (1.12.2); `setMovingPath` of an empty list leaves the path empty
+until the start position is set again; `NpcAttackSelector.nearHome` measures to the point's block corner and clones it
+per check (pre-existing).
 Left for 2c-3..4: doors, `CanSwim`/water, shelter, mounts (`MountControl`, dismount on death), flying/swimming
 movement types (flying wander height, flying path NPCs).
 

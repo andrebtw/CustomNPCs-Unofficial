@@ -27,6 +27,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import noppes.npcs.ai.target.NpcLookGoal;
+import noppes.npcs.ai.movement.NpcMovingPathGoal;
 import noppes.npcs.ai.movement.NpcReturnGoal;
 import noppes.npcs.ai.movement.NpcWanderGoal;
 import noppes.npcs.ai.target.NpcWatchClosestGoal;
@@ -94,10 +95,14 @@ public final class NpcMovementGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> LONG =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
     static final int LONG_TICKS = 1500;
-    /** Exit tests on the real (1 in 80, then 1 in 6) meeting odds: the arena with {@link #SLOW_TICKS}. */
+    /**
+     * Exit tests on the real meeting odds (a leg 1 check in 120, then a partner 1 in 6 if one is within the
+     * WalkingRange box): the arena with {@link #SLOW_TICKS}. Measured over 240 runs: about 900 ticks on
+     * average, about 1 % still apart after 6000 (the two wanderers drift out of each other's box).
+     */
     static final DeferredRegister<Consumer<GameTestHelper>> SLOW =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
-    static final int SLOW_TICKS = 6000;
+    static final int SLOW_TICKS = 12000;
 
     static {
         LONG.register("path_loop_visits_points_in_order", () -> NpcMovementGameTests::pathLoopVisitsPointsInOrder);
@@ -120,6 +125,8 @@ public final class NpcMovementGameTests {
         LONG.register("path_npc_far_from_its_point_returns", () -> NpcMovementGameTests::pathNpcFarFromItsPointReturns);
         SLOW.register("exit_wanderers_meet_and_stay_in_range", () -> NpcMovementGameTests::exitWanderersMeetAndStayInRange);
         LONG.register("exit_path_npc_patrols_and_resumes_after_fight", () -> NpcMovementGameTests::exitPathNpcPatrolsAndResumesAfterFight);
+        FUNCTIONS.register("pausing_wanderer_starts_at_1122_pace", () -> NpcMovementGameTests::pausingWandererStartsAt1122Pace);
+        FUNCTIONS.register("pausing_path_npc_starts_at_1122_pace", () -> NpcMovementGameTests::pausingPathNpcStartsAt1122Pace);
         FUNCTIONS.register("natural_spawn_wanderer_idles_without_players", () -> NpcMovementGameTests::naturalSpawnWandererIdlesWithoutPlayers);
     }
 
@@ -1397,5 +1404,44 @@ public final class NpcMovementGameTests {
                 })
                 .thenWaitUntil(() -> h.assertTrue(startsWith(v, 0, 1, 2, 1, 0), "patrol: " + v))
                 .thenSucceed();
+    }
+
+    // ---- 2c-2 review fix: MovingPause pace ----
+
+    /** How many of {@code calls} canUse() checks start the goal. canUse never starts the walk itself. */
+    static int starts(Goal goal, int calls) {
+        int n = 0;
+        for (int i = 0; i < calls; i++) {
+            if (goal.canUse()) { n++; }
+        }
+        return n;
+    }
+
+    /**
+     * 1.12.2 checked idle goals every 3 ticks, 1.21 every 2: a pausing wanderer starts 1 check in 120 (1.12.2's
+     * 1 in 80 per 3 ticks), so it rests as long as in 1.12.2. Expected 100 of 12000 (1 in 80 would give 150).
+     */
+    private static void pausingWandererStartsAt1122Pace(GameTestHelper h) {
+        var npc = standing(h, 0, 0); // MovingState 0: its own goals never walk, so the navigation stays done
+        npc.ai.setWalkingRange(10);
+        npc.ai.setNpcInteracting(false);
+        h.runAfterDelay(10, () -> {
+            int n = starts(new NpcWanderGoal(npc), 12000);
+            h.assertTrue(n > 60 && n < 125, "wander starts in 12000 checks: " + n);
+            h.succeed();
+        });
+    }
+
+    /** As above for paths: 1 check in 60 (1.12.2's 1 in 40 per 3 ticks). Expected 200 of 12000 (1 in 40: 300). */
+    private static void pausingPathNpcStartsAt1122Pace(GameTestHelper h) {
+        var npc = pathNpc(h, 0, TRIANGLE);
+        npc.ai.setMovingPause(true);
+        npc.ai.setMovingType(0); // its own goals never walk, so the navigation stays done
+        npc.ai.setReturnToStart(false);
+        h.runAfterDelay(10, () -> {
+            int n = starts(new NpcMovingPathGoal(npc), 12000);
+            h.assertTrue(n > 140 && n < 250, "path starts in 12000 checks: " + n);
+            h.succeed();
+        });
     }
 }
