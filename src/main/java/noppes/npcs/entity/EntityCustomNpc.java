@@ -315,6 +315,17 @@ public class EntityCustomNpc extends PathfinderMob {
     }
 
     /**
+     * 1.12.2 {@code getControllingPassenger}: a mob riding the NPC steers it only with MountControl (vanilla
+     * lets any mob rider steer). Players never steer: vanilla only hands control to a {@code Mob}, as 1.12.2
+     * only to an {@code EntityLiving}.
+     */
+    @Override
+    @Nullable
+    public LivingEntity getControllingPassenger() {
+        return ai != null && ai.isMountControl() ? super.getControllingPassenger() : null;
+    }
+
+    /**
      * 1.12.2 {@code seekShelter()}: FindShelter 0 walks under cover at night or in rain; 1 avoids sunlit paths
      * by day (vanilla restrict-sun, ground navigation only) and walks into the shade. Not with AIDisabled.
      */
@@ -1196,6 +1207,9 @@ public class EntityCustomNpc extends PathfinderMob {
             // 1.12.2 onLivingUpdate: health 0 enters the killed state; health back above 0 resets
             if (getHealth() <= 0.0f && !isKilled()) {
                 removeAllEffects();
+                // 1.12.2 setDead: the body drops its rider and leaves its mount (closes the 2b-3 "stays mounted")
+                ejectPassengers();
+                stopRiding();
                 entityData.set(DATA_KILLED, true);
                 markGoalsDirty();
             } else if (getHealth() > 0.0f && isKilled()) {

@@ -23,6 +23,9 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.ai.movement.NpcShelterGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.GameType;
+import static noppes.npcs.gametest.NpcCombatGameTests.offset;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.registry.NpcEntities;
 
@@ -67,6 +70,11 @@ public final class NpcWorldGameTests {
         NOON.register("night_shelter_npc_returns_by_day", () -> NpcWorldGameTests::nightShelterNpcReturnsByDay);
         MIDNIGHT.register("no_shelter_in_reach_stays", () -> NpcWorldGameTests::noShelterInReachStays);
         MIDNIGHT.register("ai_disabled_npc_seeks_no_shelter", () -> NpcWorldGameTests::aiDisabledNpcSeeksNoShelter);
+        FUNCTIONS.register("mount_control_rider_steers_npc", () -> NpcWorldGameTests::mountControlRiderSteersNpc);
+        FUNCTIONS.register("no_mount_control_rider_does_not_steer", () -> NpcWorldGameTests::noMountControlRiderDoesNotSteer);
+        FUNCTIONS.register("player_rider_never_steers", () -> NpcWorldGameTests::playerRiderNeverSteers);
+        FUNCTIONS.register("killed_npc_drops_rider_and_leaves_mount", () -> NpcWorldGameTests::killedNpcDropsRiderAndLeavesMount);
+        FUNCTIONS.register("killed_rider_releases_controlled_mount", () -> NpcWorldGameTests::killedRiderReleasesControlledMount);
     }
 
     private NpcWorldGameTests() {}
@@ -466,5 +474,103 @@ public final class NpcWorldGameTests {
         npc.ai.setAiDisabled(true);
         h.runAfterDelay(5, () -> h.assertFalse(hasGoal(npc, NpcShelterGoal.class), "AIDisabled: no shelter goal"));
         stays(h, npc);
+    }
+
+    // ---- mounts ----
+
+    /** A mount NPC at the centre and a default NPC that climbs on at tick 2. */
+    static EntityCustomNpc[] mountWithRider(GameTestHelper h, boolean mountControl, boolean returnToStart) {
+        var mount = npc(h, 0, 0);
+        mount.ai.setMountControl(mountControl);
+        mount.ai.setReturnToStart(returnToStart);
+        var rider = npc(h, 0, 2);
+        h.runAfterDelay(2, () -> h.assertTrue(rider.startRiding(mount, true, false), "the rider climbed on"));
+        return new EntityCustomNpc[] {mount, rider};
+    }
+
+    /** Sends the rider's navigation to {@code offset(dx, 0)} on the floor. */
+    static void steer(GameTestHelper h, EntityCustomNpc rider, double dx) {
+        Vec3 to = h.absoluteVec(offset(dx, 0));
+        rider.getNavigation().moveTo(to.x, to.y - 1.0d, to.z, 0, 1.0d);
+    }
+
+    private static void mountControlRiderSteersNpc(GameTestHelper h) {
+        var pair = mountWithRider(h, true, false);
+        Vec3 target = h.absoluteVec(offset(6, 0));
+        h.runAfterDelay(20, () -> steer(h, pair[1], 6)); // landed: no path in mid-air
+        h.succeedWhen(() -> h.assertTrue(horizontalTo(pair[0], target) < 1.5,
+                "the mount was steered to the target: " + horizontalTo(pair[0], target) + " away"));
+    }
+
+    private static void noMountControlRiderDoesNotSteer(GameTestHelper h) {
+        var pair = mountWithRider(h, false, false);
+        Vec3[] start = {null};
+        double[] far = {0};
+        h.runAfterDelay(20, () -> { // landed: no path in mid-air
+            start[0] = pair[0].position();
+            steer(h, pair[1], 6);
+        });
+        h.onEachTick(() -> {
+            if (start[0] != null) {
+                far[0] = Math.max(far[0], pair[0].position().subtract(start[0]).horizontalDistance());
+            }
+        });
+        h.runAfterDelay(220, () -> {
+            h.assertTrue(pair[0].getControllingPassenger() == null, "no controlling passenger without MountControl");
+            h.assertTrue(far[0] <= 0.5, "the mount stayed: moved " + far[0]);
+            h.succeed();
+        });
+    }
+
+    private static void playerRiderNeverSteers(GameTestHelper h) {
+        var mount = npc(h, 0, 0);
+        mount.ai.setMountControl(true);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(0, 2));
+        h.runAfterDelay(2, () -> {
+            h.assertTrue(player.startRiding(mount, true, false), "the player climbed on");
+            h.assertTrue(mount.getControllingPassenger() == null, "a player never controls an NPC");
+            h.succeed();
+        });
+    }
+
+    private static void killedNpcDropsRiderAndLeavesMount(GameTestHelper h) {
+        var pig = h.spawn(EntityType.PIG, offset(0, 0));
+        pig.setNoAi(true);
+        var a = npc(h, 0, 2);
+        a.stats.setRespawnTime(100);
+        var b = npc(h, 0, -2);
+        h.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    h.assertTrue(a.startRiding(pig, true, false), "A rides the pig");
+                    h.assertTrue(b.startRiding(a, true, false), "B rides A");
+                })
+                .thenIdle(3)
+                .thenExecute(() -> NpcDeathGameTests.kill(h, a))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    h.assertTrue(a.isKilled(), "precondition: A is a body");
+                    h.assertFalse(a.isPassenger(), "the body left the pig");
+                    h.assertFalse(b.isPassenger(), "B was dropped");
+                    h.assertTrue(a.getPassengers().isEmpty(), "the body carries no one");
+                })
+                .thenSucceed();
+    }
+
+    private static void killedRiderReleasesControlledMount(GameTestHelper h) {
+        var pair = mountWithRider(h, true, true);
+        EntityCustomNpc mount = pair[0];
+        boolean[] killed = {false};
+        h.runAfterDelay(20, () -> steer(h, pair[1], 8)); // landed: no path in mid-air
+        h.onEachTick(() -> {
+            if (!killed[0] && mount.position().distanceTo(mount.getHomePoint()) > 4) {
+                killed[0] = true;
+                NpcDeathGameTests.kill(h, pair[1]);
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(killed[0], "the rider was killed away from home");
+            h.assertTrue(mount.isVeryNearAssignedPlace(), "the mount walked home on its own");
+        });
     }
 }
