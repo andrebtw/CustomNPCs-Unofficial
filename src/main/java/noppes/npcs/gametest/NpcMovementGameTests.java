@@ -94,6 +94,10 @@ public final class NpcMovementGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> LONG =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
     static final int LONG_TICKS = 1500;
+    /** Exit tests on the real (1 in 80, then 1 in 6) meeting odds: the arena with {@link #SLOW_TICKS}. */
+    static final DeferredRegister<Consumer<GameTestHelper>> SLOW =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+    static final int SLOW_TICKS = 6000;
 
     static {
         LONG.register("path_loop_visits_points_in_order", () -> NpcMovementGameTests::pathLoopVisitsPointsInOrder);
@@ -111,6 +115,11 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("hostile_faction_npc_is_not_met", () -> NpcMovementGameTests::hostileFactionNpcIsNotMet);
         FUNCTIONS.register("meeting_partner_killed_mid_approach", () -> NpcMovementGameTests::meetingPartnerKilledMidApproach);
         FUNCTIONS.register("riding_npc_does_not_wander", () -> NpcMovementGameTests::ridingNpcDoesNotWander);
+        FUNCTIONS.register("wanderer_outside_range_walks_home", () -> NpcMovementGameTests::wandererOutsideRangeWalksHome);
+        FUNCTIONS.register("wanderer_inside_range_is_not_pulled_home", () -> NpcMovementGameTests::wandererInsideRangeIsNotPulledHome);
+        LONG.register("path_npc_far_from_its_point_returns", () -> NpcMovementGameTests::pathNpcFarFromItsPointReturns);
+        SLOW.register("exit_wanderers_meet_and_stay_in_range", () -> NpcMovementGameTests::exitWanderersMeetAndStayInRange);
+        LONG.register("exit_path_npc_patrols_and_resumes_after_fight", () -> NpcMovementGameTests::exitPathNpcPatrolsAndResumesAfterFight);
         FUNCTIONS.register("natural_spawn_wanderer_idles_without_players", () -> NpcMovementGameTests::naturalSpawnWandererIdlesWithoutPlayers);
     }
 
@@ -1288,5 +1297,105 @@ public final class NpcMovementGameTests {
             h.assertTrue(placedMoved[0] > 2, "the placed NPC keeps wandering: moved " + placedMoved[0]);
             h.succeed();
         });
+    }
+
+    // ---- 2c-2: return branches and exit ----
+
+    /** A MovingState 1 NPC with ReturnToStart and MovingPause on (wander legs are rare). */
+    static EntityCustomNpc returningWanderer(GameTestHelper h, double dx, double dz, int range) {
+        var npc = npc(h, dx, dz);
+        npc.ai.setMovingType(1);
+        npc.ai.setWalkingRange(range);
+        return npc;
+    }
+
+    private static void wandererOutsideRangeWalksHome(GameTestHelper h) {
+        var npc = returningWanderer(h, 0, 0, 3);
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> displace(h, npc, 9, 0))
+                .thenWaitUntil(() -> h.assertTrue(running(npc, npc.returnGoal), "outside its range: the return walk starts"))
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "back home: " + npc.position()))
+                .thenSucceed();
+    }
+
+    private static void wandererInsideRangeIsNotPulledHome(GameTestHelper h) {
+        var npc = returningWanderer(h, 0, 0, 6);
+        boolean[] ran = {false};
+        boolean[] watch = {false};
+        h.onEachTick(() -> ran[0] |= watch[0] && running(npc, npc.returnGoal));
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    displace(h, npc, 3, 0);
+                    watch[0] = true;
+                })
+                .thenIdle(80)
+                .thenExecute(() -> h.assertFalse(ran[0], "inside its range: no return walk"))
+                .thenSucceed();
+    }
+
+    /**
+     * MovingState 2: a pausing patrol NPC waiting at its point, moved farther than the navigation reach from
+     * it, walks back. (Mid-leg the path goal itself keeps walking towards the point, as in 1.12.2.)
+     */
+    private static void pathNpcFarFromItsPointReturns(GameTestHelper h) {
+        BlockPos[] pts = {feet(-14, -14), feet(-12, -14)};
+        var npc = pathNpc(h, 0, pts);
+        npc.ai.setMovingPause(true);
+        var v = visits(h, npc, pts);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(v.contains(1) && !running(npc, npc.getMovingGoal()) && npc.getNavigation().isDone(),
+                        "precondition: waiting at point 1"))
+                .thenExecute(() -> displace(h, npc, 14, 14))
+                .thenWaitUntil(() -> h.assertTrue(running(npc, npc.returnGoal), "far from its point: the return walk starts"))
+                .thenWaitUntil(() -> h.assertTrue(horizontalTo(npc, npc.getHomePoint()) < 2, "back home: " + npc.position()))
+                .thenSucceed();
+    }
+
+    /**
+     * Stage 2c-2 exit: two wanderers on the real odds meet and talk; a plain wander leg never leaves the range.
+     * A walk up to a partner may cross the range edge (1.12.2 searches around the NPC, not around home), and
+     * the return walk then brings it back, so those are not counted.
+     */
+    private static void exitWanderersMeetAndStayInRange(GameTestHelper h) {
+        var a = returningWanderer(h, -1.5, 0, 6);
+        var b = returningWanderer(h, 1.5, 0, 6);
+        double[] worst = {0};
+        h.onEachTick(() -> {
+            for (EntityCustomNpc n : new EntityCustomNpc[] {a, b}) {
+                boolean wandering = n.getMovingGoal() instanceof NpcWanderGoal w && running(n, w) && w.getPartner() == null;
+                if (wandering) {
+                    worst[0] = Math.max(worst[0], horizontalTo(n, n.getHomePoint()) - 6);
+                }
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(worst[0] <= 1.0, "a wander leg left the range by " + worst[0]);
+            h.assertTrue(a.interactingEntities.contains(b) && b.interactingEntities.contains(a), "they met");
+        });
+    }
+
+    /** Stage 2c-2 exit: a back-and-forth patrol; a fight on the way to point 2 does not skip it. */
+    private static void exitPathNpcPatrolsAndResumesAfterFight(GameTestHelper h) {
+        var npc = pathNpc(h, aggressive(h, -4, 0), 1, TRIANGLE);
+        var v = visits(h, npc, TRIANGLE);
+        Pig[] pig = {null};
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(headingTo(npc, 2) && horizontalTo(npc, centre(h, TRIANGLE[2])) > 3,
+                        "precondition: on its way to point 2"))
+                .thenExecute(() -> {
+                    Vec3 c = h.absoluteVec(offset(0, 0));
+                    pig[0] = dummy(h, npc.getX() - c.x, npc.getZ() - c.z + 1.5);
+                    npc.setTarget(pig[0]);
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isAttacking(), "precondition: fighting"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    h.assertTrue(startsWith(v, 0, 1) && v.size() == 2, "point 2 not reached before the fight: " + v);
+                    pig[0].discard();
+                })
+                .thenWaitUntil(() -> h.assertTrue(startsWith(v, 0, 1, 2, 1, 0), "patrol: " + v))
+                .thenSucceed();
     }
 }

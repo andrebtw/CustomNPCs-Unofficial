@@ -16,7 +16,9 @@ import noppes.npcs.entity.EntityCustomNpc;
  * Rulings (2c-1): the leash is measured from the fight start and the NPC walks back there while it has no
  * target (1.12.2 measured from the last return's end point and lost the walk to the lingering combat flag);
  * after 600 ticks the NPC is teleported to the point (1.12.2 only re-pathed and restarted the count).
- * The wander (MovingState 1) and path (2) branches arrive in 2c-2, the shelter checks in 2c-3.
+ * Out of a fight, a standing NPC (MovingState 0) returns when off its home point, a wanderer (1) when outside
+ * the WalkingRange box around home, a path NPC (2) when its current path point is beyond the navigation reach.
+ * The shelter checks arrive in 2c-3.
  */
 public final class NpcReturnGoal extends Goal {
 
@@ -64,7 +66,18 @@ public final class NpcReturnGoal extends Goal {
         if (wasAttacked || !npc.isInHomeDimension()) {
             return true;
         }
-        return npc.ai.getMovingType() == 0 && !npc.isVeryNearAssignedPlace();
+        return switch (npc.ai.getMovingType()) {
+            // the current path point is beyond the navigation reach
+            case 2 -> npc.ai.distanceSqToPathPoint(npc.getX(), npc.getY(), npc.getZ())
+                    >= (double) EntityCustomNpc.NAV_RANGE * EntityCustomNpc.NAV_RANGE;
+            // outside the WalkingRange box around home, sideways only (1.12.2 isInRange with y -6666)
+            case 1 -> {
+                Vec3 home = npc.getHomePoint();
+                int range = npc.ai.getWalkingRange();
+                yield Math.abs(npc.getX() - home.x) > range || Math.abs(npc.getZ() - home.z) > range;
+            }
+            default -> !npc.isVeryNearAssignedPlace();
+        };
     }
 
     @Override

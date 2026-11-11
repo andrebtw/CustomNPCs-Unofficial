@@ -188,8 +188,8 @@ coordinates are saved as shorts; test gaps (friendly player in the line of fire,
 the target, round trip of a stuck shot).
 **Stage 2b ✅** (all four slices). Carried over from 2b:
 - Deferred minors from 2b-1 (still open): `Faction.description` defaults to `""` instead of
-  `{"text":""}`; `FactionRegistry` `lastId` can load as 0; `DataAI.getMovingPath()` exposes the live
-  `int[]` arrays.
+  `{"text":""}`; `FactionRegistry` `lastId` can load as 0. (`DataAI.getMovingPath()` exposing the live
+  `int[]` arrays was closed in 2c-2: it returns copies.)
 - Checked by hand in `runClient` (2026-11-09): the 2a wand check, the 2b-1 gear render check and the
   2b-2 combat check.
 - Manual `runClient` checks still owed (the user runs them at the end of the port): 2b-3 (death tilt and
@@ -203,7 +203,10 @@ the target, round trip of a stuck shot).
   stays; 0 looks around now and then and watches you; a right-clicked NPC stops and turns its head to you and food
   in hand is not eaten, while a name tag still works; walking into a default NPC does not push it and you bounce
   off; a displaced NPC walks back and stands still on its spot with no jitter; orientation survives a reload; an
-  NPC moved to the Nether with `/execute in minecraft:the_nether run tp` comes back home).
+  NPC moved to the Nether with `/execute in minecraft:the_nether run tp` comes back home); 2c-2 (a wanderer in a
+  village stays inside its `WalkingRange`; two wandering NPCs meet, stop and face each other; a patrol over points set
+  with the pather loops with `MovingPatern` 0 and reverses with 1; right-click a patrolling NPC mid-walk, then it
+  resumes the point it was heading to).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -226,8 +229,27 @@ Deferred minors from 2c-1: the home height uses the whole block shape's top (edg
 it); `isInHomeDimension()` allocates per call; a misplaced Javadoc; the client ignores `CanBeCollide` for the local
 player; a partner in another dimension is measured by raw coordinates; the leash re-anchors under repeated hits
 (1.12.2); pre-existing 2b-3 test flakes (`spawn_cycle_day_respawns_by_day` wall-clock double read,
-`exit_kill_loot_xp_respawn` orb scatter). Left for 2c-2..4: wander and moving paths (and their return branches), meeting NPCs,
-doors, `CanSwim`/water, shelter, mounts (`MountControl`, dismount on death), flying/swimming movement types.
+`exit_kill_loot_xp_respawn` orb scatter).
+**2c-2 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c2-wander-moving-paths.md`):** `MovingState` 1 wanders to
+random points inside `WalkingRange` of home (a short step or home itself near the edge; `WalkingRange` 0 = anywhere
+within 32 blocks), 1 leg in 80 with `MovingPause`, not while riding, interacting or idle 100+ ticks (vanilla's idle
+counter, so only natural-spawn NPCs freeze with no player near). With `npcInteracting` it sometimes walks up to a
+nearby NPC (1 in 6 / 1 in 16); within 3.5 blocks both stop and face each other. `MovingState` 2 walks
+`MovingPathNew` (point 0 is always the start position) in loop (`MovingPatern` 0) or back-and-forth (1) order, 1 leg
+in 40 with `MovingPause`, 3 retries per point, reached within √3 of the block centre; a fight (unless `OnAttack` 3),
+a click or a settings change makes it resume the same point. The return goal gained its wander (outside the
+`WalkingRange` box) and path (current point beyond 32 blocks) branches. `DataAI` has the 1.12.2 path helpers;
+`getMovingPath()` returns copies; stepping `MovingPos` never rebuilds the goals.
+User rulings (2026-11-10): wander targets stay inside `WalkingRange`; placed wanderers keep wandering with no player
+nearby (natural-spawn ones still freeze); back-and-forth paths visit the far end once (`2n − 2` cycle, an old
+out-of-cycle `MovingPos` wraps); a path NPC resumes its point after any interruption; reach measured to the block
+centre; a meeting needs neither faction to hate the other, never a killed body; riding NPCs do not walk their path;
+kept as 1.12.2: `WalkingRange` 0, `AIDisabled` NPCs still wander/patrol, after a reload the NPC moves on to the point
+after the saved `MovingPos`, the "... ... ..." meeting line waits for stage 3/4.
+Fixed 1.12.2 bugs (executor rulings): a falling NPC burned its path retries in mid-air and skipped the point; vanilla's
+default path accuracy stopped a block short of the point (1.12.2 walked onto it).
+Left for 2c-3..4: doors, `CanSwim`/water, shelter, mounts (`MountControl`, dismount on death), flying/swimming
+movement types (flying wander height, flying path NPCs).
 
 1. Copy bucket A (`constants`, `markovnames`).
 2. `EntityCustomNpc extends PathfinderMob`, entity type, attributes, spawn egg.
