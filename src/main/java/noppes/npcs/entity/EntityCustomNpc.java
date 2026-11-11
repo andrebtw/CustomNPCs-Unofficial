@@ -22,8 +22,8 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
@@ -39,6 +39,7 @@ import noppes.npcs.ai.attack.PounceTargetGoal;
 import noppes.npcs.ai.movement.NpcPanicGoal;
 import noppes.npcs.ai.movement.NpcMovingPathGoal;
 import noppes.npcs.ai.movement.NpcReturnGoal;
+import noppes.npcs.ai.movement.NpcWaterNavGoal;
 import noppes.npcs.ai.movement.NpcWanderGoal;
 import noppes.npcs.ai.movement.SprintToTargetGoal;
 import noppes.npcs.ai.attack.DodgeGoal;
@@ -258,7 +259,9 @@ public class EntityCustomNpc extends PathfinderMob {
             return;
         }
         // 1.12.2 order: water, return, (follow), watch-closest, look, then the combat response.
-        goalSelector.addGoal(0, new FloatGoal(this));
+        goalSelector.addGoal(0, new NpcWaterNavGoal(this));
+        // 1.12.2 DataAI.setAvoidsWater: on keeps the vanilla water malus, off walks through water freely.
+        setPathfindingMalus(PathType.WATER, ai.isAvoidsWater() ? PathType.WATER.getMalus() : 0.0f);
         returnGoal = new NpcReturnGoal(this);
         goalSelector.addGoal(1, returnGoal);
         int standing = ai.getStandingType();

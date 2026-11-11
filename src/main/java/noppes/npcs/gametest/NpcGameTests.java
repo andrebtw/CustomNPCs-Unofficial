@@ -104,6 +104,8 @@ public final class NpcGameTests {
         NpcMovementGameTests.FUNCTIONS.register(modBus);
         NpcMovementGameTests.LONG.register(modBus);
         NpcMovementGameTests.SLOW.register(modBus);
+        NpcWorldGameTests.FUNCTIONS.register(modBus);
+        NpcWorldGameTests.LONG.register(modBus);
         NpcDeathGameTests.NOON.register(modBus);
         NpcDeathGameTests.MIDNIGHT.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
@@ -126,6 +128,9 @@ public final class NpcGameTests {
                 new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
         registerAll(event, NpcMovementGameTests.SLOW,
                 new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.SLOW_TICKS, 0, true));
+        registerAll(event, NpcWorldGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcWorldGameTests.LONG,
+                new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
         registerAll(event, NpcDeathGameTests.NOON, arenaAt(event, "noon", 6000));
         registerAll(event, NpcDeathGameTests.MIDNIGHT, arenaAt(event, "midnight", 18000));
     }
