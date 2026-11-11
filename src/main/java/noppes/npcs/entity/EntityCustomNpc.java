@@ -23,6 +23,7 @@ import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.FloatGoal;
+import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
@@ -36,6 +37,7 @@ import noppes.npcs.ai.attack.AvoidTargetGoal;
 import noppes.npcs.ai.attack.CommanderGoal;
 import noppes.npcs.ai.attack.PounceTargetGoal;
 import noppes.npcs.ai.movement.NpcPanicGoal;
+import noppes.npcs.ai.movement.NpcMovingPathGoal;
 import noppes.npcs.ai.movement.NpcReturnGoal;
 import noppes.npcs.ai.movement.SprintToTargetGoal;
 import noppes.npcs.ai.attack.DodgeGoal;
@@ -178,6 +180,9 @@ public class EntityCustomNpc extends PathfinderMob {
     /** 1.12.2 {@code lookAi}. Null while killed. */
     @Nullable
     public NpcLookGoal lookGoal;
+    /** The wander (MovingState 1) or path (2) goal, 1.12.2 {@code setMoveType}; null otherwise. */
+    @Nullable
+    private Goal movingGoal;
     /** 1.12.2 {@code interactingEntities}: the entities the NPC stopped for (2c-1 Task 5). */
     public final List<LivingEntity> interactingEntities = new ArrayList<>();
     /** Tick of the last interaction. 1.12.2 started at 0, so every NPC "interacted" for its first 2 s. */
@@ -246,6 +251,7 @@ public class EntityCustomNpc extends PathfinderMob {
         tacticGoal = null;
         lookGoal = null;
         returnGoal = null;
+        movingGoal = null;
         aiOwnerNpc = null;
         if (isKilled()) { // 1.12.2 updateTasks: a killed NPC gets no goals at all
             return;
@@ -266,6 +272,11 @@ public class EntityCustomNpc extends PathfinderMob {
         targetSelector.addGoal(1, new HurtByTargetGoal(this));
         targetSelector.addGoal(2, new NpcClosestTargetGoal(this, 4, new NpcAttackSelector(this)));
         addResponseGoals();
+        // 1.12.2 setMoveType, last: AIDisabled NPCs still walk their path (2c-1 ruling 3).
+        if (ai.getMovingType() == 2) {
+            movingGoal = new NpcMovingPathGoal(this);
+            goalSelector.addGoal(10, movingGoal);
+        }
     }
 
     /**
@@ -303,6 +314,11 @@ public class EntityCustomNpc extends PathfinderMob {
         if (tacticGoal != null) {
             goalSelector.addGoal(9, tacticGoal);
         }
+    }
+
+    @Nullable
+    public Goal getMovingGoal() {
+        return movingGoal;
     }
 
     private static void clearGoals(GoalSelector selector) {

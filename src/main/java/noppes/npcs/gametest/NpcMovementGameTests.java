@@ -89,6 +89,23 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("exit_killed_npc_in_other_dimension_respawns_home", () -> NpcMovementGameTests::exitKilledNpcInOtherDimensionRespawnsHome);
     }
 
+    /** Tests that need more than the arena's 400 ticks: the arena with {@link #LONG_TICKS}. */
+    static final DeferredRegister<Consumer<GameTestHelper>> LONG =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+    static final int LONG_TICKS = 1500;
+
+    static {
+        LONG.register("path_loop_visits_points_in_order", () -> NpcMovementGameTests::pathLoopVisitsPointsInOrder);
+        LONG.register("path_back_and_forth_reverses", () -> NpcMovementGameTests::pathBackAndForthReverses);
+        LONG.register("path_skips_unreachable_point", () -> NpcMovementGameTests::pathSkipsUnreachablePoint);
+        LONG.register("path_resumes_after_fight", () -> NpcMovementGameTests::pathResumesAfterFight);
+        LONG.register("path_resumes_after_right_click", () -> NpcMovementGameTests::pathResumesAfterRightClick);
+        LONG.register("path_resumes_after_goal_rebuild", () -> NpcMovementGameTests::pathResumesAfterGoalRebuild);
+        FUNCTIONS.register("path_with_one_point_stays", () -> NpcMovementGameTests::pathWithOnePointStays);
+        FUNCTIONS.register("path_on_attack_3_keeps_walking", () -> NpcMovementGameTests::pathOnAttack3KeepsWalking);
+        FUNCTIONS.register("riding_npc_does_not_walk_path", () -> NpcMovementGameTests::ridingNpcDoesNotWalkPath);
+    }
+
     private NpcMovementGameTests() {}
 
     /**
@@ -879,5 +896,214 @@ public final class NpcMovementGameTests {
                 })
                 .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "back up on its spot: " + npc.position()))
                 .thenSucceed();
+    }
+
+    // ---- 2c-2: moving paths ----
+
+    /** The feet-layer block at {@code (dx, dz)} from the centre. */
+    static BlockPos feet(int dx, int dz) {
+        return CENTER.below().offset(dx, 0, dz);
+    }
+
+    /** Home (-4, 0), then (0, 4) and (4, 0): no leg passes another point. */
+    static final BlockPos[] TRIANGLE = {feet(-4, 0), feet(0, 4), feet(4, 0)};
+
+    /**
+     * A MovingState 2 NPC spawned above {@code relFeet[0]}: point 0 is its spawn block, the others are
+     * the given feet-layer blocks. MovingPause off. Set at spawn, before the goals are first built.
+     */
+    static EntityCustomNpc pathNpc(GameTestHelper h, int pattern, BlockPos... relFeet) {
+        return pathNpc(h, npc(h, relFeet[0].getX() - CENTER.getX(), relFeet[0].getZ() - CENTER.getZ()), pattern, relFeet);
+    }
+
+    static EntityCustomNpc pathNpc(GameTestHelper h, EntityCustomNpc npc, int pattern, BlockPos... relFeet) {
+        java.util.List<int[]> path = new java.util.ArrayList<>();
+        for (int i = 0; i < relFeet.length; i++) {
+            BlockPos abs = h.absolutePos(i == 0 ? relFeet[0].above() : relFeet[i]);
+            path.add(new int[] {abs.getX(), abs.getY(), abs.getZ()});
+        }
+        npc.ai.setMovingPath(path);
+        npc.ai.setMovingType(2);
+        npc.ai.setMovingPattern(pattern);
+        npc.ai.setMovingPause(false);
+        return npc;
+    }
+
+    /** The absolute block centre of a feet-layer point. */
+    static Vec3 centre(GameTestHelper h, BlockPos relFeet) {
+        return Vec3.atBottomCenterOf(h.absolutePos(relFeet));
+    }
+
+    /**
+     * Records the points the NPC comes within 1.2 blocks of (sideways), skipping repeats. Call at the
+     * start of the test, never inside a scheduled callback.
+     */
+    static java.util.List<Integer> visits(GameTestHelper h, EntityCustomNpc npc, BlockPos... relFeet) {
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        Vec3[] c = new Vec3[relFeet.length];
+        for (int i = 0; i < c.length; i++) { c[i] = centre(h, relFeet[i]); }
+        h.onEachTick(() -> {
+            for (int i = 0; i < c.length; i++) {
+                if (horizontalTo(npc, c[i]) < 1.2 && (out.isEmpty() || out.get(out.size() - 1) != i)) {
+                    out.add(i);
+                }
+            }
+        });
+        return out;
+    }
+
+    static boolean startsWith(java.util.List<Integer> list, int... prefix) {
+        if (list.size() < prefix.length) { return false; }
+        for (int i = 0; i < prefix.length; i++) {
+            if (list.get(i) != prefix[i]) { return false; }
+        }
+        return true;
+    }
+
+    /** True while the NPC is on its way to {@code index}: the path goal runs with that MovingPos. */
+    static boolean headingTo(EntityCustomNpc npc, int index) {
+        return running(npc, npc.getMovingGoal()) && npc.ai.getMovingPos() == index && !npc.getNavigation().isDone();
+    }
+
+    private static void pathLoopVisitsPointsInOrder(GameTestHelper h) {
+        var npc = pathNpc(h, 0, TRIANGLE);
+        var v = visits(h, npc, TRIANGLE);
+        h.succeedWhen(() -> h.assertTrue(startsWith(v, 0, 1, 2, 0, 1), "loop visits: " + v));
+    }
+
+    private static void pathBackAndForthReverses(GameTestHelper h) {
+        var npc = pathNpc(h, 1, TRIANGLE);
+        var v = visits(h, npc, TRIANGLE);
+        h.succeedWhen(() -> h.assertTrue(startsWith(v, 0, 1, 2, 1, 0), "back-and-forth visits: " + v));
+    }
+
+    private static void pathWithOnePointStays(GameTestHelper h) {
+        var npc = npc(h);
+        npc.ai.setMovingType(2);
+        npc.ai.setMovingPause(false);
+        boolean[] ran = {false};
+        h.onEachTick(() -> ran[0] |= running(npc, npc.getMovingGoal()));
+        h.runAfterDelay(60, () -> {
+            h.assertTrue(npc.ai.getMovingPath().size() == 1, "precondition: only the start point");
+            h.assertTrue(horizontalTo(npc, npc.getHomePoint()) < 0.5, "stays home: " + npc.position());
+            h.assertFalse(ran[0], "the path goal never runs with fewer than 2 points");
+            h.succeed();
+        });
+    }
+
+    /** Point 1 inside a stone ring two blocks high: given up after the retries, the NPC goes on to point 2. */
+    private static void pathSkipsUnreachablePoint(GameTestHelper h) {
+        BlockPos[] pts = {feet(-6, 0), feet(0, -7), feet(6, 0)};
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (Math.abs(dx) == 2 || Math.abs(dz) == 2) {
+                    h.setBlock(pts[1].offset(dx, 0, dz), Blocks.STONE);
+                    h.setBlock(pts[1].offset(dx, 1, dz), Blocks.STONE);
+                }
+            }
+        }
+        var npc = pathNpc(h, 0, pts);
+        Vec3 walled = centre(h, pts[1]);
+        double[] closest = {Double.MAX_VALUE};
+        h.onEachTick(() -> closest[0] = Math.min(closest[0], horizontalTo(npc, walled)));
+        var v = visits(h, npc, pts);
+        h.succeedWhen(() -> {
+            h.assertTrue(v.contains(2), "reaches point 2: " + v);
+            h.assertTrue(closest[0] > 1.5, "never got inside the ring: " + closest[0]);
+        });
+    }
+
+    /** A fight on the way to point 1 steps MovingPos back: afterwards the NPC still goes to point 1. */
+    private static void pathResumesAfterFight(GameTestHelper h) {
+        var npc = pathNpc(h, aggressive(h, -4, 0), 0, TRIANGLE);
+        var v = visits(h, npc, TRIANGLE);
+        Pig[] pig = {null};
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(headingTo(npc, 1) && horizontalTo(npc, centre(h, TRIANGLE[1])) > 3,
+                        "precondition: on its way to point 1"))
+                .thenExecute(() -> {
+                    pig[0] = dummy(h, npc.getX() - h.absoluteVec(offset(0, 0)).x - 1.5, npc.getZ() - h.absoluteVec(offset(0, 0)).z);
+                    npc.setTarget(pig[0]);
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isAttacking(), "precondition: fighting"))
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    h.assertFalse(running(npc, npc.getMovingGoal()), "the fight stopped the path walk");
+                    pig[0].discard();
+                })
+                .thenWaitUntil(() -> h.assertTrue(v.contains(1), "reached point 1: " + v))
+                .thenExecute(() -> h.assertTrue(startsWith(v, 0, 1), "point 1 was not skipped: " + v))
+                .thenSucceed();
+    }
+
+    /** A right-click on the way to point 1 stops the NPC; once the player leaves it goes on to point 1. */
+    private static void pathResumesAfterRightClick(GameTestHelper h) {
+        var npc = pathNpc(h, 0, TRIANGLE);
+        var player = TestPlayer.spawn(h, GameType.SURVIVAL, offset(-6, 3));
+        var v = visits(h, npc, TRIANGLE);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(headingTo(npc, 1) && horizontalTo(npc, centre(h, TRIANGLE[1])) > 3,
+                        "precondition: on its way to point 1"))
+                .thenExecute(() -> click(npc, player))
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.isInteracting() && npc.getNavigation().isDone(), "stopped for the click");
+                    h.assertFalse(running(npc, npc.getMovingGoal()), "the path walk stopped");
+                    player.teleportTo(player.getX() + 20, player.getY(), player.getZ());
+                })
+                .thenWaitUntil(() -> h.assertTrue(v.contains(1), "reached point 1: " + v))
+                .thenExecute(() -> {
+                    h.assertTrue(startsWith(v, 0, 1), "point 1 was not skipped: " + v);
+                    player.discard();
+                })
+                .thenSucceed();
+    }
+
+    /** OnAttack 3 (do nothing): a target does not stop the path walk. */
+    private static void pathOnAttack3KeepsWalking(GameTestHelper h) {
+        var npc = pathNpc(h, 0, TRIANGLE);
+        npc.ai.setOnAttack(3);
+        var pig = dummy(h, -4, -3);
+        var v = visits(h, npc, TRIANGLE);
+        h.startSequence()
+                .thenIdle(3)
+                .thenExecute(() -> npc.setTarget(pig))
+                .thenWaitUntil(() -> h.assertTrue(v.contains(1), "reached point 1 while targeting: " + v))
+                .thenExecute(() -> h.assertTrue(npc.getTarget() == pig, "still has its target"))
+                .thenSucceed();
+    }
+
+    /**
+     * Ruling 4: a settings change mid-leg rebuilds the goals; the old path goal is stopped before it reached
+     * its point, so the new one heads to the same point. The navigation is stopped with the change, so the
+     * NPC does not simply finish the old walk.
+     */
+    private static void pathResumesAfterGoalRebuild(GameTestHelper h) {
+        var npc = pathNpc(h, 0, TRIANGLE);
+        var v = visits(h, npc, TRIANGLE);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(headingTo(npc, 1) && horizontalTo(npc, centre(h, TRIANGLE[1])) > 3,
+                        "precondition: on its way to point 1"))
+                .thenExecute(() -> {
+                    npc.ai.setCanSprint(true);
+                    npc.getNavigation().stop();
+                })
+                .thenWaitUntil(() -> h.assertTrue(v.size() >= 2, "reached a point: " + v))
+                .thenExecute(() -> h.assertTrue(startsWith(v, 0, 1), "resumed point 1: " + v))
+                .thenSucceed();
+    }
+
+    private static void ridingNpcDoesNotWalkPath(GameTestHelper h) {
+        var npc = pathNpc(h, 0, TRIANGLE);
+        var pig = h.spawn(EntityType.PIG, offset(-4, 0));
+        pig.setNoAi(true);
+        boolean[] ran = {false};
+        h.assertTrue(npc.startRiding(pig, true, false), "precondition: rides the pig");
+        h.onEachTick(() -> ran[0] |= running(npc, npc.getMovingGoal()));
+        h.runAfterDelay(60, () -> {
+            h.assertTrue(npc.isPassenger(), "still riding");
+            h.assertFalse(ran[0], "a riding NPC never walks its path");
+            h.succeed();
+        });
     }
 }
