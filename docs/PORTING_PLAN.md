@@ -206,7 +206,11 @@ the target, round trip of a stuck shot).
   NPC moved to the Nether with `/execute in minecraft:the_nether run tp` comes back home); 2c-2 (a wanderer in a
   village stays inside its `WalkingRange`; two wandering NPCs meet, stop and face each other; a patrol over points set
   with the pather loops with `MovingPatern` 0 and reverses with 1; right-click a patrolling NPC mid-walk, then it
-  resumes the point it was heading to).
+  resumes the point it was heading to); 2c-3 (`DoorInteract` 1 opens a door with its sound and it swings shut behind;
+  0 grows the crack overlay over 12 s with zombie door hits, then breaks the door with particles; `CanSwim` NPCs bob
+  at the surface, with it off they sink and walk the bottom; `FindShelter` 0 NPCs walk into a house at night and in
+  rain; a `FindShelter` 1 NPC stays in the shade at noon; a zombie riding a `MountControl` NPC steers it smoothly with
+  no client jitter; a player riding an NPC does not steer it; a killed rider falls off).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -255,8 +259,26 @@ Deferred minors from 2c-2: the near-edge wander step keeps 1.12.2's integer rang
 partner behind a wall is held as interacting up to 9 s (1.12.2); `setMovingPath` of an empty list leaves the path empty
 until the start position is set again; `NpcAttackSelector.nearHome` measures to the point's block corner and clones it
 per check (pre-existing).
-Left for 2c-3..4: doors, `CanSwim`/water, shelter, mounts (`MountControl`, dismount on death), flying/swimming
-movement types (flying wander height, flying path NPCs).
+**2c-3 ✅ (plan `docs/superpowers/plans/2026-11-11-stage-2c3-doors-water-shelter-mounts.md`):** the 1.12.2 water goal
+replaces vanilla's float goal: an NPC in water or lava floats with `CanSwim` (any depth) or when pressed against a wall
+(so non-swimmers climb out), else sinks; `AvoidsWater` on keeps the vanilla water malus, off (default) walks through
+water. `DoorInteract` 1 opens wooden doors and closes them behind (vanilla open-door goal), 0 breaks them in 240 ticks
+with the crack overlay, zombie door sounds and particles, only with `mobGriefing` (vanilla break-door goal, no
+difficulty gate), 2 neither; paths go through closed doors only with 0/1 (set on every goal rebuild); ground navigation
+only. `FindShelter` 0 walks to a dark covered spot within 10 blocks at night or in rain when exposed or in light 8 or
+less; 1 avoids sunlit paths by day (vanilla restrict-sun, empty helmet) and walks into the shade when under open sky;
+the return goal waits while the home is exposed. 1.12.2 `getBlockPathWeight` is the NPC's walk-target value (dark
+spots for shelter; random walk targets prefer lit spots, as 1.12.2). A mob rider steers an NPC only with `MountControl`
+(players never); a killed NPC drops its rider and leaves its mount (closes the 2b-3 ruling "a killed body stays
+mounted").
+User rulings (2026-11-11): door-busting plays the zombie door sounds (1.12.2 fired the jukebox event id); the return's
+shelter check reads the home block by floor; door goals need a ground navigation; kept as 1.12.2: non-swimmers still
+plan paths across water, night shelter seekers in a dark covered spot keep moving between dark spots, the return is
+skipped while the home is exposed (before the combat leash), `AIDisabled` NPCs seek no shelter but use doors, riders
+stay on underwater.
+Fixed 1.12.2 bugs: `FindShelter` 0 never ran in the overworld (`hasSkyLight` where `hasNoSky` was meant); door busting
+ignored `mobGriefing`.
+Left for 2c-4: flying/swimming movement types (flying wander height, flying path NPCs, doors and water for them).
 
 1. Copy bucket A (`constants`, `markovnames`).
 2. `EntityCustomNpc extends PathfinderMob`, entity type, attributes, spawn egg.

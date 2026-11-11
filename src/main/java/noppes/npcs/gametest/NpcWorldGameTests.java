@@ -22,6 +22,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.ai.movement.NpcShelterGoal;
+import net.minecraft.world.entity.ai.goal.DoorInteractGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.GameType;
@@ -75,6 +76,7 @@ public final class NpcWorldGameTests {
         FUNCTIONS.register("player_rider_never_steers", () -> NpcWorldGameTests::playerRiderNeverSteers);
         FUNCTIONS.register("killed_npc_drops_rider_and_leaves_mount", () -> NpcWorldGameTests::killedNpcDropsRiderAndLeavesMount);
         FUNCTIONS.register("killed_rider_releases_controlled_mount", () -> NpcWorldGameTests::killedRiderReleasesControlledMount);
+        MIDNIGHT.register("exit_default_npc_ignores_doors_shelter_and_riders", () -> NpcWorldGameTests::exitDefaultNpcIgnoresDoorsShelterAndRiders);
     }
 
     private NpcWorldGameTests() {}
@@ -571,6 +573,33 @@ public final class NpcWorldGameTests {
         h.succeedWhen(() -> {
             h.assertTrue(killed[0], "the rider was killed away from home");
             h.assertTrue(mount.isVeryNearAssignedPlace(), "the mount walked home on its own");
+        });
+    }
+
+    // ---- exit ----
+
+    /** A default NPC at night in a room with a closed wooden door, a default NPC riding it: as in 1.12.2. */
+    private static void exitDefaultNpcIgnoresDoorsShelterAndRiders(GameTestHelper h) {
+        room(h, Blocks.OAK_DOOR);
+        var npc = npc(h, 0, 0);
+        var rider = npc(h, 0, 2);
+        h.runAfterDelay(2, () -> h.assertTrue(rider.startRiding(npc, true, false), "the rider climbed on"));
+        double[] far = {0};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            if (++tick[0] >= 20) {
+                far[0] = Math.max(far[0], npc.position().distanceTo(npc.getHomePoint()));
+            }
+        });
+        h.runAfterDelay(300, () -> {
+            h.assertFalse(hasGoal(npc, DoorInteractGoal.class), "no door goal");
+            h.assertFalse(hasGoal(npc, NpcShelterGoal.class), "no shelter goal");
+            h.assertFalse(npc.getNavigation().getNodeEvaluator().canOpenDoors(), "no paths through closed doors");
+            h.assertValueEqual(0.0f, npc.getPathfindingMalus(PathType.WATER), "walks through water");
+            h.assertTrue(npc.getControllingPassenger() == null, "the rider does not steer it");
+            h.assertTrue(far[0] <= 0.5, "stayed home: went " + far[0] + " away");
+            h.assertTrue(doorClosed(h, 0), "the door stands closed");
+            h.succeed();
         });
     }
 }
