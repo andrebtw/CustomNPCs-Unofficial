@@ -2,13 +2,21 @@ package noppes.npcs.gametest;
 
 import static noppes.npcs.gametest.NpcCombatGameTests.CENTER;
 import static noppes.npcs.gametest.NpcCombatGameTests.npc;
+import static noppes.npcs.gametest.NpcMovementGameTests.centre;
 import static noppes.npcs.gametest.NpcMovementGameTests.feet;
+import static noppes.npcs.gametest.NpcMovementGameTests.horizontalTo;
+import static noppes.npcs.gametest.NpcMovementGameTests.pathNpc;
 
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -24,12 +32,23 @@ public final class NpcWorldGameTests {
     /** The arena with {@link NpcMovementGameTests#LONG_TICKS}. */
     static final DeferredRegister<Consumer<GameTestHelper>> LONG =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+    /** The arena with {@link NpcMovementGameTests#LONG_TICKS} and {@code mob_griefing} off. */
+    static final DeferredRegister<Consumer<GameTestHelper>> NO_GRIEFING =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
     static {
         FUNCTIONS.register("can_swim_off_sinks", () -> NpcWorldGameTests::canSwimOffSinks);
         FUNCTIONS.register("can_swim_on_floats", () -> NpcWorldGameTests::canSwimOnFloats);
         FUNCTIONS.register("non_swimmer_floats_against_wall", () -> NpcWorldGameTests::nonSwimmerFloatsAgainstWall);
         FUNCTIONS.register("avoids_water_sets_water_malus", () -> NpcWorldGameTests::avoidsWaterSetsWaterMalus);
+        FUNCTIONS.register("door_interact_1_opens_and_closes", () -> NpcWorldGameTests::doorInteract1OpensAndCloses);
+        LONG.register("door_interact_0_breaks_wooden_door", () -> NpcWorldGameTests::doorInteract0BreaksWoodenDoor);
+        LONG.register("door_interact_2_is_stopped", () -> NpcWorldGameTests::doorInteract2IsStopped);
+        NO_GRIEFING.register("door_breaker_respects_mob_griefing", () -> NpcWorldGameTests::doorBreakerRespectsMobGriefing);
+        LONG.register("iron_door_is_neither_opened_nor_broken", () -> NpcWorldGameTests::ironDoorIsNeitherOpenedNorBroken);
+        FUNCTIONS.register("open_door_is_passed_without_door_interact", () -> NpcWorldGameTests::openDoorIsPassedWithoutDoorInteract);
+        FUNCTIONS.register("door_interact_change_updates_navigation", () -> NpcWorldGameTests::doorInteractChangeUpdatesNavigation);
+        FUNCTIONS.register("rebuild_in_doorway_does_not_trap_npc", () -> NpcWorldGameTests::rebuildInDoorwayDoesNotTrapNpc);
     }
 
     private NpcWorldGameTests() {}
@@ -115,5 +134,188 @@ public final class NpcWorldGameTests {
                 .thenIdle(2)
                 .thenExecute(() -> h.assertValueEqual(0.0f, npc.getPathfindingMalus(PathType.WATER), "malus back to 0"))
                 .thenSucceed();
+    }
+
+    // ---- doors ----
+
+    /** Outside the room, beyond its door. */
+    static final BlockPos OUTSIDE = feet(7, 0);
+
+    /**
+     * A stone ring two blocks high around the 5x5 interior centred on (0, oz), walls at |dx| = 3 or
+     * |dz - oz| = 3. Its only gap is a closed door facing east at (3, oz), or no door when {@code door} is null.
+     */
+    static void room(GameTestHelper h, Block door, int oz) {
+        for (int y = 0; y < 2; y++) {
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    if (Math.abs(dx) == 3 || Math.abs(dz) == 3) {
+                        h.setBlock(feet(dx, dz + oz).above(y), Blocks.STONE);
+                    }
+                }
+            }
+        }
+        BlockPos at = feet(3, oz);
+        h.setBlock(at, Blocks.AIR);
+        h.setBlock(at.above(), Blocks.AIR);
+        if (door != null) {
+            BlockState lower = door.defaultBlockState().setValue(DoorBlock.FACING, Direction.EAST)
+                    .setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER);
+            h.setBlock(at, lower);
+            h.setBlock(at.above(), lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+        }
+    }
+
+    static void room(GameTestHelper h, Block door) {
+        room(h, door, 0);
+    }
+
+    static boolean doorPresent(GameTestHelper h, int oz) {
+        return h.getBlockState(feet(3, oz)).getBlock() instanceof DoorBlock;
+    }
+
+    static boolean doorClosed(GameTestHelper h, int oz) {
+        BlockState state = h.getBlockState(feet(3, oz));
+        return state.getBlock() instanceof DoorBlock && !state.getValue(DoorBlock.OPEN);
+    }
+
+    /** A path NPC from the room's centre (0, oz) to (7, oz), with no return walk (its give-up would teleport). */
+    static EntityCustomNpc doorWalker(GameTestHelper h, int doorInteract, int oz) {
+        var npc = pathNpc(h, 0, feet(0, oz), feet(7, oz));
+        npc.ai.setReturnToStart(false);
+        npc.ai.setDoorInteract(doorInteract);
+        return npc;
+    }
+
+    /** Relative x of the NPC from the centre column (the room walls are at 3). */
+    static double dx(GameTestHelper h, EntityCustomNpc npc) {
+        return npc.getX() - h.absoluteVec(Vec3.ZERO).x - CENTER.getX() - 0.5;
+    }
+
+    private static void doorInteract1OpensAndCloses(GameTestHelper h) {
+        room(h, Blocks.OAK_DOOR);
+        var npc = doorWalker(h, 1, 0);
+        Vec3 outside = centre(h, OUTSIDE);
+        int[] firstVisit = {-1};
+        boolean[] closedAfter = {false};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            tick[0]++;
+            if (firstVisit[0] < 0 && horizontalTo(npc, outside) < 1.5) {
+                firstVisit[0] = tick[0];
+            }
+            if (firstVisit[0] >= 0 && tick[0] - firstVisit[0] <= 60 && doorClosed(h, 0)) {
+                closedAfter[0] = true;
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(firstVisit[0] >= 0, "reached outside");
+            h.assertTrue(closedAfter[0], "the door was closed again within 60 ticks of passing");
+        });
+    }
+
+    private static void doorInteract0BreaksWoodenDoor(GameTestHelper h) {
+        room(h, Blocks.OAK_DOOR);
+        var npc = doorWalker(h, 0, 0);
+        Vec3 outside = centre(h, OUTSIDE);
+        boolean[] reached = {false};
+        h.onEachTick(() -> reached[0] |= horizontalTo(npc, outside) < 1.5);
+        h.runAfterDelay(200, () -> h.assertTrue(doorPresent(h, 0), "breaking takes 240 ticks: the door still stands at tick 200"));
+        h.runAfterDelay(1400, () -> {
+            h.assertFalse(doorPresent(h, 0), "the door is broken");
+            h.assertTrue(reached[0], "the NPC walked out");
+            h.succeed();
+        });
+    }
+
+    /** Records whether the NPC ever reached the room's wall line (|dx| >= 3). */
+    static boolean[] leaves(GameTestHelper h, EntityCustomNpc npc) {
+        boolean[] left = {false};
+        h.onEachTick(() -> left[0] |= Math.abs(dx(h, npc)) >= 3);
+        return left;
+    }
+
+    private static void doorInteract2IsStopped(GameTestHelper h) {
+        room(h, Blocks.OAK_DOOR);
+        var npc = doorWalker(h, 2, 0);
+        boolean[] left = leaves(h, npc);
+        h.runAfterDelay(1400, () -> {
+            h.assertFalse(left[0], "the NPC never got out");
+            h.assertTrue(doorClosed(h, 0), "the door stays closed");
+            h.succeed();
+        });
+    }
+
+    private static void doorBreakerRespectsMobGriefing(GameTestHelper h) {
+        room(h, Blocks.OAK_DOOR);
+        var npc = doorWalker(h, 0, 0);
+        boolean[] left = leaves(h, npc);
+        h.runAfterDelay(1400, () -> {
+            h.assertTrue(doorPresent(h, 0), "mob_griefing off: the door stays");
+            h.assertFalse(left[0], "the NPC never got out");
+            h.succeed();
+        });
+    }
+
+    private static void ironDoorIsNeitherOpenedNorBroken(GameTestHelper h) {
+        room(h, Blocks.IRON_DOOR, -5);
+        room(h, Blocks.IRON_DOOR, 5);
+        var breaker = doorWalker(h, 0, -5);
+        var opener = doorWalker(h, 1, 5);
+        boolean[] breakerLeft = leaves(h, breaker);
+        boolean[] openerLeft = leaves(h, opener);
+        h.runAfterDelay(1400, () -> {
+            h.assertFalse(breakerLeft[0], "DoorInteract 0 stays inside");
+            h.assertFalse(openerLeft[0], "DoorInteract 1 stays inside");
+            h.assertTrue(doorClosed(h, -5) && doorClosed(h, 5), "both iron doors stand closed");
+            h.succeed();
+        });
+    }
+
+    private static void openDoorIsPassedWithoutDoorInteract(GameTestHelper h) {
+        room(h, Blocks.OAK_DOOR);
+        BlockPos at = feet(3, 0);
+        h.setBlock(at, h.getBlockState(at).setValue(DoorBlock.OPEN, true));
+        h.setBlock(at.above(), h.getBlockState(at.above()).setValue(DoorBlock.OPEN, true));
+        var npc = doorWalker(h, 2, 0);
+        Vec3 outside = centre(h, OUTSIDE);
+        h.succeedWhen(() -> h.assertTrue(horizontalTo(npc, outside) < 1.5, "walked out through the open door"));
+    }
+
+    private static void doorInteractChangeUpdatesNavigation(GameTestHelper h) {
+        var npc = npc(h, 0, 0);
+        npc.ai.setDoorInteract(1);
+        h.startSequence()
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getNavigation().getNodeEvaluator().canOpenDoors(), "DoorInteract 1 paths through doors");
+                    npc.ai.setDoorInteract(2);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    h.assertFalse(npc.getNavigation().getNodeEvaluator().canOpenDoors(), "DoorInteract 2 does not");
+                    npc.ai.setDoorInteract(0);
+                })
+                .thenIdle(5)
+                .thenExecute(() -> h.assertTrue(npc.getNavigation().getNodeEvaluator().canOpenDoors(), "DoorInteract 0 does"))
+                .thenSucceed();
+    }
+
+    private static void rebuildInDoorwayDoesNotTrapNpc(GameTestHelper h) {
+        room(h, Blocks.OAK_DOOR);
+        var npc = doorWalker(h, 1, 0);
+        Vec3 door = centre(h, feet(3, 0));
+        Vec3 outside = centre(h, OUTSIDE);
+        boolean[] toggled = {false};
+        h.onEachTick(() -> {
+            if (!toggled[0] && doorPresent(h, 0) && !doorClosed(h, 0) && horizontalTo(npc, door) < 1.0) {
+                toggled[0] = true;
+                npc.ai.setCanSprint(true); // rebuilds the goals next tick: OpenDoorGoal.stop() closes the door
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(toggled[0], "the rebuild happened in the doorway");
+            h.assertTrue(horizontalTo(npc, outside) < 1.5, "walked out after the rebuild");
+        });
     }
 }

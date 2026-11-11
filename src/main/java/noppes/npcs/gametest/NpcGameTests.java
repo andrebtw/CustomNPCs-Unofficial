@@ -13,6 +13,8 @@ import net.minecraft.gametest.framework.FunctionGameTestInstance;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.TestData;
 import net.minecraft.gametest.framework.TestEnvironmentDefinition;
+import net.minecraft.world.level.gamerules.GameRuleMap;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.permissions.PermissionSet;
@@ -106,6 +108,7 @@ public final class NpcGameTests {
         NpcMovementGameTests.SLOW.register(modBus);
         NpcWorldGameTests.FUNCTIONS.register(modBus);
         NpcWorldGameTests.LONG.register(modBus);
+        NpcWorldGameTests.NO_GRIEFING.register(modBus);
         NpcDeathGameTests.NOON.register(modBus);
         NpcDeathGameTests.MIDNIGHT.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
@@ -131,6 +134,11 @@ public final class NpcGameTests {
         registerAll(event, NpcWorldGameTests.FUNCTIONS, arena);
         registerAll(event, NpcWorldGameTests.LONG,
                 new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
+        Holder<TestEnvironmentDefinition> noGriefing = event.registerEnvironment(
+                Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "no_griefing"), new TestEnvironmentDefinition.SetGameRules(
+                        new GameRuleMap.Builder().set(GameRules.MOB_GRIEFING, false).build()));
+        registerAll(event, NpcWorldGameTests.NO_GRIEFING,
+                new TestData<>(noGriefing, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
         registerAll(event, NpcDeathGameTests.NOON, arenaAt(event, "noon", 6000));
         registerAll(event, NpcDeathGameTests.MIDNIGHT, arenaAt(event, "midnight", 18000));
     }

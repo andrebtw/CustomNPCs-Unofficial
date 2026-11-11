@@ -22,7 +22,10 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.BreakDoorGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
@@ -270,6 +273,7 @@ public class EntityCustomNpc extends PathfinderMob {
         }
         lookGoal = new NpcLookGoal(this);
         goalSelector.addGoal(4, lookGoal);
+        addDoorGoal();
         // Owner goals (1.12.2 EntityAIOwnerHurtByTarget/OwnerHurtTarget) come with roles.
         getNavigation().setRequiredPathLength(NAV_RANGE); // 1.12.2 FOLLOW_RANGE = NpcNavRange, targeting kept on AggroRange
         targetSelector.addGoal(0, new NpcClearTargetGoal(this));
@@ -284,6 +288,25 @@ public class EntityCustomNpc extends PathfinderMob {
         }
         if (movingGoal != null) {
             goalSelector.addGoal(10, movingGoal);
+        }
+    }
+
+    /**
+     * 1.12.2 {@code doorInteractType()}: DoorInteract 1 opens doors and closes them behind, 0 breaks wooden
+     * doors (240 ticks, only with mobGriefing; no difficulty gate, as 1.12.2), 2 neither. Ground navigation
+     * only (1.12.2 skipped flyers; the vanilla door goals refuse other navigations). The navigation outlives
+     * rebuilds, so its door flag is set both ways every time.
+     */
+    private void addDoorGoal() {
+        if (!(getNavigation() instanceof GroundPathNavigation navigation)) {
+            return;
+        }
+        int door = ai.getDoorInteract();
+        navigation.setCanOpenDoors(door != 2);
+        if (door == 1) {
+            goalSelector.addGoal(5, new OpenDoorGoal(this, true));
+        } else if (door == 0) {
+            goalSelector.addGoal(5, new BreakDoorGoal(this, difficulty -> true));
         }
     }
 
