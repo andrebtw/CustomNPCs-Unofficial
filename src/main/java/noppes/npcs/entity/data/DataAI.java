@@ -1,7 +1,7 @@
 package noppes.npcs.entity.data;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -115,10 +115,36 @@ public final class DataAI {
     public float getStepHeight() { return stepHeight; }
     public int getTactic() { return tactic; }
     public int getSeeTarget() { return seeTarget; }
-    /** Unmodifiable; replace through {@link #setMovingPath}. */
-    public List<int[]> getMovingPath() { return Collections.unmodifiableList(movingPath); }
+    /**
+     * 1.12.2 {@code getMovingPath}: a fresh list of copied points, so callers cannot change the
+     * path; replace it through {@link #setMovingPath}. Point 0 is the start position when one is set.
+     */
+    public List<int[]> getMovingPath() {
+        List<int[]> copy = new ArrayList<>(movingPath.size());
+        for (int[] point : movingPath) { copy.add(point.clone()); }
+        return copy;
+    }
+    public int getMovingPathSize() { return movingPath.size(); }
     @Nullable
     public BlockPos getStartPos() { return startPos; }
+
+    /**
+     * Number of {@code movingPos} values in one round: n for a loop, 2n - 2 for back and forth
+     * (0, 1, .., n-1, .., 1), so the far end is visited once. 1.12.2 used 2n - 1 and visited it twice.
+     */
+    private int pathCycle() {
+        int size = movingPath.size();
+        if (size < 2) { return 1; }
+        return movingPattern == 1 ? size * 2 - 2 : size;
+    }
+
+    /** The path index for a movingPos; an out-of-range value from an old save wraps. */
+    private int pathIndex(int pos) {
+        int size = movingPath.size();
+        int cycle = pathCycle();
+        int i = Math.floorMod(pos, cycle);
+        return i < size ? i : cycle - i;
+    }
 
     /**
      * 1.12.2 {@code getCurrentMovingPath}: the path point the NPC is heading to, for movingPos and
@@ -127,17 +153,31 @@ public final class DataAI {
      */
     @Nullable
     public int[] getCurrentMovingPath() {
-        int size = movingPath.size();
-        if (size == 0) { return null; }
-        if (size == 1) { return movingPath.get(0).clone(); }
-        int pos = movingPos;
-        if (movingPattern == 0 && pos >= size) {
-            pos = 0;
-        } else if (movingPattern == 1) {
-            int size2 = size * 2 - 1;
-            if (pos >= size2) { pos = 0; } else if (pos >= size) { pos = size2 - pos; }
-        }
-        return movingPath.get(Math.min(pos, size - 1)).clone();
+        if (movingPath.isEmpty()) { return null; }
+        return movingPath.get(pathIndex(movingPos)).clone();
+    }
+
+    /** 1.12.2 {@code incrementMovingPath}: next point. Path stepping never rebuilds the goals. */
+    public void incrementMovingPath() {
+        movingPos = Math.floorMod(movingPos + 1, pathCycle());
+    }
+
+    /** 1.12.2 {@code decreaseMovingPath}: back one point, so the NPC resumes the one it was heading to. */
+    public void decreaseMovingPath() {
+        movingPos = Math.floorMod(movingPos - 1, pathCycle());
+    }
+
+    /**
+     * 1.12.2 {@code getDistanceSqToPathPoint}: squared distance from (x, y, z) to the current path
+     * point's block centre (x + 0.5, y, z + 0.5); 0 for an empty path.
+     */
+    public double distanceSqToPathPoint(double x, double y, double z) {
+        if (movingPath.isEmpty()) { return 0; }
+        int[] p = movingPath.get(pathIndex(movingPos));
+        double dx = x - (p[0] + 0.5);
+        double dy = y - p[1];
+        double dz = z - (p[2] + 0.5);
+        return dx * dx + dy * dy + dz * dz;
     }
 
     public void setCanSwim(boolean value) {
@@ -301,16 +341,30 @@ public final class DataAI {
         if (value != seeTarget) { seeTarget = value; onChange.run(); }
     }
 
+    /** 1.12.2 {@code setMovingPath}: a non-empty path's point 0 becomes the start position. */
     public void setMovingPath(List<int[]> path) {
         List<int[]> copy = new ArrayList<>();
         for (int[] point : path) { copy.add(point.clone()); }
         movingPath = copy;
+        if (!copy.isEmpty()) {
+            int[] p = copy.get(0);
+            startPos = new BlockPos(p[0], p[1], p[2]);
+        }
         onChange.run();
     }
 
+    /** Also makes the start position point 0 of the path (1.12.2 {@code getMovingPath}). */
     public void setStartPos(@Nullable BlockPos pos) {
         if (pos != null) { pos = pos.immutable(); }
         if (pos == null ? startPos != null : !pos.equals(startPos)) { startPos = pos; onChange.run(); }
+        if (pos != null) {
+            int[] start = {pos.getX(), pos.getY(), pos.getZ()};
+            if (movingPath.isEmpty()) {
+                movingPath.add(start);
+            } else if (!Arrays.equals(movingPath.get(0), start)) {
+                movingPath.set(0, start);
+            }
+        }
     }
 
     public void save(ValueOutput out) {
