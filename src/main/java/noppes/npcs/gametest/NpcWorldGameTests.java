@@ -397,10 +397,19 @@ public final class NpcWorldGameTests {
         h.succeedWhen(() -> h.assertTrue(underCover(h, npc), "under cover in rain: " + npc.blockPosition()));
     }
 
+    /**
+     * The shelter search may pick the head-height cell of a spot: the NPC then stands on the floor below it with
+     * its head in the dark (1.12.2 the same), so either cell may be the dark one.
+     */
+    static boolean inDarkSpot(EntityCustomNpc npc) {
+        BlockPos pos = npc.blockPosition();
+        return npc.getWalkTargetValue(pos) < 0 || npc.getWalkTargetValue(pos.above()) < 0;
+    }
+
     private static void dayShelterSeekerFindsShade(GameTestHelper h) {
         tunnel(h);
         var npc = shelterNpc(h, 1);
-        h.succeedWhen(() -> h.assertTrue(underCover(h, npc) && npc.getWalkTargetValue(npc.blockPosition()) < 0,
+        h.succeedWhen(() -> h.assertTrue(underCover(h, npc) && inDarkSpot(npc),
                 "in a dark covered spot by day: " + npc.blockPosition() + " weight " + npc.getWalkTargetValue(npc.blockPosition())));
     }
 
