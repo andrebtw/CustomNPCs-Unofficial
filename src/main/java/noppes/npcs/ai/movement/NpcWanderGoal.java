@@ -1,0 +1,159 @@
+package noppes.npcs.ai.movement;
+
+import java.util.EnumSet;
+import java.util.List;
+import java.util.function.IntSupplier;
+import javax.annotation.Nullable;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.util.DefaultRandomPos;
+import net.minecraft.world.phys.Vec3;
+import noppes.npcs.entity.EntityCustomNpc;
+import noppes.npcs.faction.Faction;
+
+/**
+ * 1.12.2 {@code EntityAIWander} (MovingState 1): walks to random points inside {@code WalkingRange} of home
+ * and, with {@code npcInteracting}, sometimes up to a nearby NPC; once within 3.5 blocks both count as
+ * interacting. Not while riding, interacting, or idle for 100+ ticks (vanilla's idle counter, which 1.21
+ * only advances for natural-spawn NPCs).
+ * Rulings (2c-2): wander targets stay within {@code WalkingRange} of home (1.12.2 drew them from a square
+ * up to ~40 % past it); a partner is refused when either faction hates the other (1.12.2's check compared
+ * the other NPC's faction with itself), and killed bodies are never partners.
+ */
+public final class NpcWanderGoal extends Goal {
+
+    private static final int TRIES = 10;
+
+    private final EntityCustomNpc npc;
+    /** 1.12.2 odds of looking for a partner: 1 in 6 with MovingPause, else 1 in 16. */
+    private final IntSupplier meetOdds;
+    @Nullable
+    private EntityCustomNpc partner;
+    private double x;
+    private double y;
+    private double z;
+
+    public NpcWanderGoal(EntityCustomNpc npc) {
+        this(npc, () -> npc.ai.isMovingPause() ? 6 : 16);
+    }
+
+    public NpcWanderGoal(EntityCustomNpc npc, IntSupplier meetOdds) {
+        this.npc = npc;
+        this.meetOdds = meetOdds;
+        setFlags(EnumSet.of(Goal.Flag.MOVE)); // 1.12.2 AiMutex.PASSIVE
+    }
+
+    /** The NPC this one is walking up to; null when it just wanders. */
+    @Nullable
+    public EntityCustomNpc getPartner() {
+        return partner;
+    }
+
+    /** 1.12.2 {@code NPCInteractSelector} plus the {@code getNearbyNPC} filter (ruling 6: both factions). */
+    public static boolean canMeet(EntityCustomNpc npc, EntityCustomNpc other) {
+        if (other == npc || !npc.isAlive() || npc.isKilled() || !other.isAlive() || other.isKilled()
+                || !npc.ai.isStopAndInteract() || !other.ai.isStopAndInteract() || other.isAttacking()) {
+            return false;
+        }
+        Faction mine = npc.getFaction();
+        Faction theirs = other.getFaction();
+        if (mine == null || theirs == null) {
+            return true;
+        }
+        return !mine.isAggressiveToNpc(theirs.id, other.advanced.getAttackFactions())
+                && !theirs.isAggressiveToNpc(mine.id, npc.advanced.getAttackFactions());
+    }
+
+    @Override
+    public boolean canUse() {
+        if (npc.getNoActionTime() >= 100 || !npc.getNavigation().isDone() || npc.isInteracting() || npc.isPassenger()
+                || npc.ai.isMovingPause() && npc.getRandom().nextInt(80) != 0) {
+            return false;
+        }
+        partner = null;
+        if (npc.ai.isNpcInteracting() && npc.getRandom().nextInt(meetOdds.getAsInt()) == 0) {
+            partner = nearbyNpc();
+        }
+        if (partner != null) {
+            x = Mth.floor(partner.getX());
+            y = Mth.floor(partner.getY());
+            z = Mth.floor(partner.getZ());
+            partner.addInteract(npc);
+            return true;
+        }
+        Vec3 target = target();
+        if (target == null) {
+            return false;
+        }
+        x = target.x;
+        y = target.y; // flying NPCs (MovementType 1) pick a height in 2c-4
+        z = target.z;
+        return true;
+    }
+
+    /** 1.12.2 {@code getNearbyNPC}: a random NPC it may meet, within WalkingRange (7 up and down at most). */
+    @Nullable
+    private EntityCustomNpc nearbyNpc() {
+        int range = npc.ai.getWalkingRange();
+        List<EntityCustomNpc> list = npc.level().getEntitiesOfClass(EntityCustomNpc.class,
+                npc.getBoundingBox().inflate(range, Math.min(range, 7), range), other -> canMeet(npc, other));
+        return list.isEmpty() ? null : list.get(npc.getRandom().nextInt(list.size()));
+    }
+
+    /** 1.12.2 {@code getVec}, with ruling 1: only points within WalkingRange of home are kept. */
+    @Nullable
+    private Vec3 target() {
+        int walkingRange = npc.ai.getWalkingRange();
+        if (walkingRange <= 0) {
+            return DefaultRandomPos.getPos(npc, EntityCustomNpc.NAV_RANGE, 7);
+        }
+        Vec3 home = npc.getHomePoint();
+        int distance = (int) npc.position().distanceTo(home);
+        int range = Math.min(walkingRange - distance, EntityCustomNpc.NAV_RANGE);
+        if (range < 3) { // near the edge: a short step that stays in range, else home itself
+            int step = Math.min(Math.min(distance, walkingRange), EntityCustomNpc.NAV_RANGE);
+            for (int i = 0; i < TRIES; i++) {
+                Vec3 vec = DefaultRandomPos.getPos(npc, step, step);
+                if (vec != null && (int) vec.distanceTo(home) <= walkingRange) {
+                    return vec;
+                }
+            }
+            return home;
+        }
+        double maxSq = (double) walkingRange * walkingRange;
+        for (int i = 0; i < TRIES; i++) {
+            Vec3 vec = DefaultRandomPos.getPos(npc, range, Math.min(range, 7));
+            if (vec != null && vec.distanceToSqr(home) <= maxSq) {
+                return vec;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public void start() {
+        npc.getNavigation().moveTo(x, y, z, 0, 1.0d); // accuracy 0: the point itself, as 1.12.2 tryMoveToXYZ
+    }
+
+    @Override
+    public boolean canContinueToUse() {
+        return (partner == null || canMeet(npc, partner) && !npc.isInRange(partner, npc.getBbWidth()))
+                && !npc.getNavigation().isDone() && npc.isAlive() && !npc.isInteracting();
+    }
+
+    @Override
+    public void tick() {
+        if (partner != null) {
+            partner.getNavigation().stop(); // 1.12.2 updateTask: the partner waits
+        }
+    }
+
+    @Override
+    public void stop() {
+        if (partner != null && canMeet(npc, partner) && npc.isInRange(partner, 3.5d)) {
+            npc.addInteract(partner);
+            partner.addInteract(npc);
+        }
+        partner = null;
+    }
+}

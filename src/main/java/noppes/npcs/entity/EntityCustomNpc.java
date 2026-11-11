@@ -39,6 +39,7 @@ import noppes.npcs.ai.attack.PounceTargetGoal;
 import noppes.npcs.ai.movement.NpcPanicGoal;
 import noppes.npcs.ai.movement.NpcMovingPathGoal;
 import noppes.npcs.ai.movement.NpcReturnGoal;
+import noppes.npcs.ai.movement.NpcWanderGoal;
 import noppes.npcs.ai.movement.SprintToTargetGoal;
 import noppes.npcs.ai.attack.DodgeGoal;
 import noppes.npcs.ai.attack.StalkGoal;
@@ -272,9 +273,13 @@ public class EntityCustomNpc extends PathfinderMob {
         targetSelector.addGoal(1, new HurtByTargetGoal(this));
         targetSelector.addGoal(2, new NpcClosestTargetGoal(this, 4, new NpcAttackSelector(this)));
         addResponseGoals();
-        // 1.12.2 setMoveType, last: AIDisabled NPCs still walk their path (2c-1 ruling 3).
-        if (ai.getMovingType() == 2) {
+        // 1.12.2 setMoveType, last: AIDisabled NPCs still wander and walk their path (2c-1 ruling 3).
+        if (ai.getMovingType() == 1) {
+            movingGoal = new NpcWanderGoal(this);
+        } else if (ai.getMovingType() == 2) {
             movingGoal = new NpcMovingPathGoal(this);
+        }
+        if (movingGoal != null) {
             goalSelector.addGoal(10, movingGoal);
         }
     }

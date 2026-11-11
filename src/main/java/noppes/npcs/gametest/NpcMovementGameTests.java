@@ -28,6 +28,7 @@ import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import noppes.npcs.ai.target.NpcLookGoal;
 import noppes.npcs.ai.movement.NpcReturnGoal;
+import noppes.npcs.ai.movement.NpcWanderGoal;
 import noppes.npcs.ai.target.NpcWatchClosestGoal;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
@@ -104,6 +105,13 @@ public final class NpcMovementGameTests {
         FUNCTIONS.register("path_with_one_point_stays", () -> NpcMovementGameTests::pathWithOnePointStays);
         FUNCTIONS.register("path_on_attack_3_keeps_walking", () -> NpcMovementGameTests::pathOnAttack3KeepsWalking);
         FUNCTIONS.register("riding_npc_does_not_walk_path", () -> NpcMovementGameTests::ridingNpcDoesNotWalkPath);
+        FUNCTIONS.register("wanderer_moves_away_from_home", () -> NpcMovementGameTests::wandererMovesAwayFromHome);
+        LONG.register("wanderer_stays_within_walking_range", () -> NpcMovementGameTests::wandererStaysWithinWalkingRange);
+        FUNCTIONS.register("wanderers_meet", () -> NpcMovementGameTests::wanderersMeet);
+        FUNCTIONS.register("hostile_faction_npc_is_not_met", () -> NpcMovementGameTests::hostileFactionNpcIsNotMet);
+        FUNCTIONS.register("meeting_partner_killed_mid_approach", () -> NpcMovementGameTests::meetingPartnerKilledMidApproach);
+        FUNCTIONS.register("riding_npc_does_not_wander", () -> NpcMovementGameTests::ridingNpcDoesNotWander);
+        FUNCTIONS.register("natural_spawn_wanderer_idles_without_players", () -> NpcMovementGameTests::naturalSpawnWandererIdlesWithoutPlayers);
     }
 
     private NpcMovementGameTests() {}
@@ -257,9 +265,10 @@ public final class NpcMovementGameTests {
         return npc;
     }
 
+    /** A "walking" NPC that stays put: MovingState 2 with no path (a wanderer would wander off). */
     static EntityCustomNpc walker(GameTestHelper h, double dx, double dz) {
         var npc = standing(h, dx, dz);
-        npc.ai.setMovingType(1);
+        npc.ai.setMovingType(2);
         return npc;
     }
 
@@ -1103,6 +1112,180 @@ public final class NpcMovementGameTests {
         h.runAfterDelay(60, () -> {
             h.assertTrue(npc.isPassenger(), "still riding");
             h.assertFalse(ran[0], "a riding NPC never walks its path");
+            h.succeed();
+        });
+    }
+
+    // ---- 2c-2: wander and meetings ----
+
+    /** A MovingState 1 NPC with MovingPause off and ReturnToStart off. */
+    static EntityCustomNpc wanderer(GameTestHelper h, double dx, double dz, int range) {
+        var npc = standing(h, dx, dz);
+        npc.ai.setMovingType(1);
+        npc.ai.setMovingPause(false);
+        npc.ai.setWalkingRange(range);
+        return npc;
+    }
+
+    /** Replaces the NPC's wander goal with one that always tries to meet an NPC. Call after the first rebuild. */
+    static NpcWanderGoal alwaysMeets(EntityCustomNpc npc) {
+        npc.goalSelector.removeGoal(npc.getMovingGoal());
+        var goal = new NpcWanderGoal(npc, () -> 1);
+        npc.goalSelector.addGoal(10, goal);
+        return goal;
+    }
+
+    /** The farthest the NPC gets from its home point (sideways), sampled every tick. */
+    static double[] farthest(GameTestHelper h, EntityCustomNpc npc) {
+        double[] max = {0};
+        h.onEachTick(() -> max[0] = Math.max(max[0], horizontalTo(npc, npc.getHomePoint())));
+        return max;
+    }
+
+    private static void wandererMovesAwayFromHome(GameTestHelper h) {
+        var npc = wanderer(h, 0, 0, 5);
+        var max = farthest(h, npc);
+        h.runAfterDelay(200, () -> {
+            h.assertTrue(max[0] > 1.5, "wandered off its spot: " + max[0]);
+            h.succeed();
+        });
+    }
+
+    /** Ruling 1: wander targets stay within WalkingRange of home (1.12.2 drew them from a square). */
+    private static void wandererStaysWithinWalkingRange(GameTestHelper h) {
+        var npc = wanderer(h, 0, 0, 4);
+        double[] max = {0};
+        boolean[] outside = {false};
+        h.onEachTick(() -> {
+            double d = horizontalTo(npc, npc.getHomePoint());
+            max[0] = Math.max(max[0], d);
+            outside[0] |= d > 5.0;
+        });
+        h.runAfterDelay(1400, () -> {
+            h.assertFalse(outside[0], "left its range: " + max[0]);
+            h.assertTrue(max[0] > 1.0, "moved: " + max[0]);
+            h.succeed();
+        });
+    }
+
+    private static void wanderersMeet(GameTestHelper h) {
+        var a = wanderer(h, 0, 0, 6);
+        var b = standing(h, 4, 0);
+        NpcWanderGoal[] goal = {null};
+        h.startSequence()
+                .thenIdle(3)
+                .thenExecute(() -> goal[0] = alwaysMeets(a))
+                .thenWaitUntil(() -> h.assertTrue(b.isInteracting() && b.interactingEntities.contains(a), "B stops for A first"))
+                .thenWaitUntil(() -> h.assertTrue(!running(a, goal[0]) && a.isInteracting(), "A arrived and stopped"))
+                .thenExecute(() -> {
+                    h.assertTrue(a.distanceTo(b) <= 3.5, "close enough to talk: " + a.distanceTo(b));
+                    h.assertTrue(a.interactingEntities.contains(b), "A interacts with B");
+                })
+                .thenIdle(25) // the head turns 10 degrees a tick
+                .thenExecute(() -> {
+                    float toB = NpcLook.yawOf(b.getX() - a.getX(), b.getZ() - a.getZ());
+                    h.assertTrue(angleBetween(a.yHeadRot, toB) < 30, "A faces B: " + a.yHeadRot + " vs " + toB);
+                })
+                .thenSucceed();
+    }
+
+    /** Ruling 6: B's faction hates A's, so A never walks up to B (1.12.2 only checked A's side). */
+    private static void hostileFactionNpcIsNotMet(GameTestHelper h) {
+        var a = wanderer(h, 0, 0, 6);
+        var b = aggressive(h, 3, 0);
+        b.setNoAi(true);
+        NpcWanderGoal[] goal = {null};
+        boolean[] met = {false};
+        h.onEachTick(() -> met[0] |= goal[0] != null && goal[0].getPartner() == b);
+        h.startSequence()
+                .thenIdle(3)
+                .thenExecute(() -> goal[0] = alwaysMeets(a))
+                .thenIdle(200)
+                .thenExecute(() -> {
+                    h.assertTrue(goal[0].getPartner() == null || goal[0].getPartner() != b, "no hostile partner");
+                    h.assertFalse(met[0], "never chose the hostile NPC");
+                    h.assertFalse(a.interactingEntities.contains(b), "never interacted with it");
+                })
+                .thenSucceed();
+    }
+
+    private static void meetingPartnerKilledMidApproach(GameTestHelper h) {
+        var a = wanderer(h, 0, 0, 10);
+        var b = standing(h, 8, 0);
+        NpcWanderGoal[] goal = {null};
+        boolean[] metAfter = {false};
+        boolean[] watch = {false};
+        h.onEachTick(() -> metAfter[0] |= watch[0] && goal[0].getPartner() == b);
+        h.startSequence()
+                .thenIdle(3)
+                .thenExecute(() -> goal[0] = alwaysMeets(a))
+                .thenWaitUntil(() -> h.assertTrue(b.isInteracting() && running(a, goal[0]) && goal[0].getPartner() == b,
+                        "precondition: A is on its way to B"))
+                .thenExecute(() -> {
+                    h.assertTrue(a.distanceTo(b) > 3.5, "precondition: still far: " + a.distanceTo(b));
+                    NpcDeathGameTests.kill(h, b);
+                })
+                .thenIdle(4)
+                .thenExecute(() -> {
+                    h.assertFalse(goal[0].getPartner() == b, "the walk to B stopped");
+                    watch[0] = true;
+                })
+                .thenIdle(60)
+                .thenExecute(() -> {
+                    h.assertFalse(metAfter[0], "the body is never a partner");
+                    h.assertFalse(a.interactingEntities.contains(b), "no interaction with the body");
+                })
+                .thenSucceed();
+    }
+
+    private static void ridingNpcDoesNotWander(GameTestHelper h) {
+        var npc = wanderer(h, 0, 0, 5);
+        var pig = h.spawn(EntityType.PIG, offset(0, 0));
+        pig.setNoAi(true);
+        boolean[] ran = {false};
+        h.assertTrue(npc.startRiding(pig, true, false), "precondition: rides the pig");
+        h.onEachTick(() -> ran[0] |= running(npc, npc.getMovingGoal()));
+        h.runAfterDelay(60, () -> {
+            h.assertTrue(npc.isPassenger(), "still riding");
+            h.assertTrue(npc.getMovingGoal() instanceof NpcWanderGoal, "precondition: it has a wander goal");
+            h.assertFalse(ran[0], "a riding NPC never wanders");
+            h.succeed();
+        });
+    }
+
+    /**
+     * Ruling 2: vanilla's idle counter. With no player around, a natural-spawn (SpawnCycle 4) wanderer stops
+     * starting wander legs after 100 ticks; a placed (persistent) one keeps wandering.
+     */
+    private static void naturalSpawnWandererIdlesWithoutPlayers(GameTestHelper h) {
+        // Not through h.spawn, which makes every mob persistent: a natural spawn is not.
+        var natural = NpcGameTests.loadNpc(h, new CompoundTag());
+        Vec3 at = h.absoluteVec(offset(-5, 0));
+        natural.setPos(at.x, at.y, at.z);
+        natural.ai.setReturnToStart(false);
+        natural.ai.setMovingType(1);
+        natural.ai.setMovingPause(false);
+        natural.ai.setWalkingRange(4);
+        natural.stats.setSpawnCycle(4);
+        h.getLevel().addFreshEntity(natural);
+        var placed = wanderer(h, 5, 0, 4);
+        // A finished leg and the next one start in the same goal tick, so movement is what tells them apart.
+        double[] naturalMoved = {0};
+        double[] placedMoved = {0};
+        Vec3[] last = {null, null};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            if (++tick[0] > 200) { // the leg running when the natural NPC went idle has ended
+                naturalMoved[0] += natural.position().distanceTo(last[0]);
+                placedMoved[0] += placed.position().distanceTo(last[1]);
+            }
+            last[0] = natural.position();
+            last[1] = placed.position();
+        });
+        h.runAfterDelay(360, () -> {
+            h.assertTrue(natural.getNoActionTime() >= 100, "precondition: no player around: " + natural.getNoActionTime());
+            h.assertTrue(naturalMoved[0] < 0.1, "the natural-spawn NPC idles: moved " + naturalMoved[0]);
+            h.assertTrue(placedMoved[0] > 2, "the placed NPC keeps wandering: moved " + placedMoved[0]);
             h.succeed();
         });
     }
