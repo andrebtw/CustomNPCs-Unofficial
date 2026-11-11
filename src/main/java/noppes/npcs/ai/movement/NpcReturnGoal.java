@@ -18,7 +18,7 @@ import noppes.npcs.entity.EntityCustomNpc;
  * after 600 ticks the NPC is teleported to the point (1.12.2 only re-pathed and restarted the count).
  * Out of a fight, a standing NPC (MovingState 0) returns when off its home point, a wanderer (1) when outside
  * the WalkingRange box around home, a path NPC (2) when its current path point is beyond the navigation reach.
- * The shelter checks arrive in 2c-3.
+ * No return while the NPC shelters and its home is exposed ({@link NpcShelterGoal#blocksReturn}, 2c-3).
  */
 public final class NpcReturnGoal extends Goal {
 
@@ -50,6 +50,9 @@ public final class NpcReturnGoal extends Goal {
     public boolean canUse() {
         if (npc.getOwner() != null || npc.isFollower() || npc.isPassenger() || !npc.ai.isReturnToStart() || npc.isKilled()
                 || !npc.getNavigation().isDone() || npc.isInteracting()) {
+            return false;
+        }
+        if (NpcShelterGoal.blocksReturn(npc)) { // 1.12.2: no return to an exposed home while sheltering
             return false;
         }
         if (npc.ai.getOnAttack() == 1 && (npc.isOnFire() || npc.getTarget() != null)) { // panic

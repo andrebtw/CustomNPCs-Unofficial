@@ -109,6 +109,9 @@ public final class NpcGameTests {
         NpcWorldGameTests.FUNCTIONS.register(modBus);
         NpcWorldGameTests.LONG.register(modBus);
         NpcWorldGameTests.NO_GRIEFING.register(modBus);
+        NpcWorldGameTests.NOON.register(modBus);
+        NpcWorldGameTests.MIDNIGHT.register(modBus);
+        NpcWorldGameTests.RAIN.register(modBus);
         NpcDeathGameTests.NOON.register(modBus);
         NpcDeathGameTests.MIDNIGHT.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
@@ -139,15 +142,22 @@ public final class NpcGameTests {
                         new GameRuleMap.Builder().set(GameRules.MOB_GRIEFING, false).build()));
         registerAll(event, NpcWorldGameTests.NO_GRIEFING,
                 new TestData<>(noGriefing, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
-        registerAll(event, NpcDeathGameTests.NOON, arenaAt(event, "noon", 6000));
-        registerAll(event, NpcDeathGameTests.MIDNIGHT, arenaAt(event, "midnight", 18000));
+        // Each environment is registered once and shared by every register that runs in it.
+        var noon = arenaAt(event, "noon", 6000, TestEnvironmentDefinition.Weather.Type.CLEAR);
+        var midnight = arenaAt(event, "midnight", 18000, TestEnvironmentDefinition.Weather.Type.CLEAR);
+        registerAll(event, NpcDeathGameTests.NOON, noon);
+        registerAll(event, NpcDeathGameTests.MIDNIGHT, midnight);
+        registerAll(event, NpcWorldGameTests.NOON, noon);
+        registerAll(event, NpcWorldGameTests.MIDNIGHT, midnight);
+        registerAll(event, NpcWorldGameTests.RAIN, arenaAt(event, "rain", 6000, TestEnvironmentDefinition.Weather.Type.RAIN));
     }
 
-    /** The combat arena in its own environment: a fixed time of day and clear weather. */
-    private static TestData<Holder<TestEnvironmentDefinition>> arenaAt(RegisterGameTestsEvent event, String name, int time) {
+    /** The combat arena in its own environment: a fixed time of day and weather. */
+    private static TestData<Holder<TestEnvironmentDefinition>> arenaAt(RegisterGameTestsEvent event, String name, int time,
+            TestEnvironmentDefinition.Weather.Type weather) {
         Holder<TestEnvironmentDefinition> env = event.registerEnvironment(
                 Identifier.fromNamespaceAndPath(CustomNpcs.MODID, name), new TestEnvironmentDefinition.TimeOfDay(time),
-                new TestEnvironmentDefinition.Weather(TestEnvironmentDefinition.Weather.Type.CLEAR));
+                new TestEnvironmentDefinition.Weather(weather));
         return new TestData<>(env, NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true);
     }
 

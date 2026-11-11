@@ -25,8 +25,10 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.BreakDoorGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.world.entity.ai.goal.RestrictSunGoal;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.level.pathfinder.PathType;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.ai.goal.target.HurtByTargetGoal;
@@ -42,6 +44,7 @@ import noppes.npcs.ai.attack.PounceTargetGoal;
 import noppes.npcs.ai.movement.NpcPanicGoal;
 import noppes.npcs.ai.movement.NpcMovingPathGoal;
 import noppes.npcs.ai.movement.NpcReturnGoal;
+import noppes.npcs.ai.movement.NpcShelterGoal;
 import noppes.npcs.ai.movement.NpcWaterNavGoal;
 import noppes.npcs.ai.movement.NpcWanderGoal;
 import noppes.npcs.ai.movement.SprintToTargetGoal;
@@ -274,6 +277,7 @@ public class EntityCustomNpc extends PathfinderMob {
         lookGoal = new NpcLookGoal(this);
         goalSelector.addGoal(4, lookGoal);
         addDoorGoal();
+        addShelterGoals();
         // Owner goals (1.12.2 EntityAIOwnerHurtByTarget/OwnerHurtTarget) come with roles.
         getNavigation().setRequiredPathLength(NAV_RANGE); // 1.12.2 FOLLOW_RANGE = NpcNavRange, targeting kept on AggroRange
         targetSelector.addGoal(0, new NpcClearTargetGoal(this));
@@ -308,6 +312,41 @@ public class EntityCustomNpc extends PathfinderMob {
         } else if (door == 0) {
             goalSelector.addGoal(5, new BreakDoorGoal(this, difficulty -> true));
         }
+    }
+
+    /**
+     * 1.12.2 {@code seekShelter()}: FindShelter 0 walks under cover at night or in rain; 1 avoids sunlit paths
+     * by day (vanilla restrict-sun, ground navigation only) and walks into the shade. Not with AIDisabled.
+     */
+    private void addShelterGoals() {
+        if (ai.isAiDisabled()) {
+            return;
+        }
+        if (ai.getFindShelter() == 0) {
+            goalSelector.addGoal(6, new NpcShelterGoal(this, true));
+        } else if (ai.getFindShelter() == 1) {
+            if (getNavigation() instanceof GroundPathNavigation) {
+                goalSelector.addGoal(6, new RestrictSunGoal(this));
+            }
+            goalSelector.addGoal(6, new NpcShelterGoal(this, false));
+        }
+    }
+
+    /**
+     * 1.12.2 {@code getBlockPathWeight}: a swimming NPC (MovementType 2) values water (10) over anything
+     * else (0); the others value light (brightness - 0.5, +10 on an opaque block). Below 0 counts as a dark
+     * spot for the shelter goals; random walk targets prefer the highest value, as in 1.12.2.
+     */
+    @Override
+    public float getWalkTargetValue(BlockPos pos, LevelReader level) {
+        if (ai != null && ai.getMovementType() == 2) {
+            return level.getFluidState(pos).is(FluidTags.WATER) ? 10.0f : 0.0f;
+        }
+        float weight = level.getPathfindingCostFromLightLevels(pos);
+        if (level.getBlockState(pos).isSolidRender()) {
+            weight += 10.0f;
+        }
+        return weight;
     }
 
     /**

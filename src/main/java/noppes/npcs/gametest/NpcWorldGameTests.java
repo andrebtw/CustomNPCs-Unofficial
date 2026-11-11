@@ -21,6 +21,8 @@ import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
+import noppes.npcs.ai.movement.NpcShelterGoal;
+import net.minecraft.world.entity.ai.goal.Goal;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.registry.NpcEntities;
 
@@ -36,6 +38,14 @@ public final class NpcWorldGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> NO_GRIEFING =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /** The arena at noon, at midnight, and at noon in rain (each its own environment). */
+    static final DeferredRegister<Consumer<GameTestHelper>> NOON =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+    static final DeferredRegister<Consumer<GameTestHelper>> MIDNIGHT =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+    static final DeferredRegister<Consumer<GameTestHelper>> RAIN =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     static {
         FUNCTIONS.register("can_swim_off_sinks", () -> NpcWorldGameTests::canSwimOffSinks);
         FUNCTIONS.register("can_swim_on_floats", () -> NpcWorldGameTests::canSwimOnFloats);
@@ -49,6 +59,14 @@ public final class NpcWorldGameTests {
         FUNCTIONS.register("open_door_is_passed_without_door_interact", () -> NpcWorldGameTests::openDoorIsPassedWithoutDoorInteract);
         FUNCTIONS.register("door_interact_change_updates_navigation", () -> NpcWorldGameTests::doorInteractChangeUpdatesNavigation);
         FUNCTIONS.register("rebuild_in_doorway_does_not_trap_npc", () -> NpcWorldGameTests::rebuildInDoorwayDoesNotTrapNpc);
+        MIDNIGHT.register("night_shelter_seeker_walks_under_cover", () -> NpcWorldGameTests::nightShelterSeekerWalksUnderCover);
+        RAIN.register("rain_shelter_seeker_walks_under_cover", () -> NpcWorldGameTests::rainShelterSeekerWalksUnderCover);
+        NOON.register("day_shelter_seeker_finds_shade", () -> NpcWorldGameTests::dayShelterSeekerFindsShade);
+        NOON.register("day_shelter_npc_avoids_sunlit_path", () -> NpcWorldGameTests::dayShelterNpcAvoidsSunlitPath);
+        MIDNIGHT.register("night_shelter_npc_does_not_return_to_exposed_home", () -> NpcWorldGameTests::nightShelterNpcDoesNotReturnToExposedHome);
+        NOON.register("night_shelter_npc_returns_by_day", () -> NpcWorldGameTests::nightShelterNpcReturnsByDay);
+        MIDNIGHT.register("no_shelter_in_reach_stays", () -> NpcWorldGameTests::noShelterInReachStays);
+        MIDNIGHT.register("ai_disabled_npc_seeks_no_shelter", () -> NpcWorldGameTests::aiDisabledNpcSeeksNoShelter);
     }
 
     private NpcWorldGameTests() {}
@@ -317,5 +335,136 @@ public final class NpcWorldGameTests {
             h.assertTrue(toggled[0], "the rebuild happened in the doorway");
             h.assertTrue(horizontalTo(npc, outside) < 1.5, "walked out after the rebuild");
         });
+    }
+
+    // ---- shelter ----
+
+    /**
+     * A stone tunnel along +x: interior 3 wide (dz -1..1) and 2 high (feet layers 0-1) from dx 3 to dx 10,
+     * walls at dz +-2, roof on layer 2, back closed at dx 11, mouth open at dx 3. Interior cells 4 or more
+     * blocks deep get sky light 11 or less: dark (1.12.2 getBlockPathWeight below 0) even by day.
+     */
+    static void tunnel(GameTestHelper h) {
+        for (int dx = 3; dx <= 11; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                h.setBlock(feet(dx, dz).above(2), Blocks.STONE);
+                for (int y = 0; y < 2; y++) {
+                    if (Math.abs(dz) == 2 || dx == 11) {
+                        h.setBlock(feet(dx, dz).above(y), Blocks.STONE);
+                    }
+                }
+            }
+        }
+    }
+
+    static EntityCustomNpc shelterNpc(GameTestHelper h, int findShelter) {
+        var npc = npc(h, 0, 0);
+        npc.ai.setFindShelter(findShelter);
+        return npc;
+    }
+
+    static boolean underCover(GameTestHelper h, EntityCustomNpc npc) {
+        return !h.getLevel().canSeeSky(npc.blockPosition());
+    }
+
+    static boolean shelterRunning(EntityCustomNpc npc) {
+        return npc.goalSelector.getAvailableGoals().stream().anyMatch(w -> w.getGoal() instanceof NpcShelterGoal && w.isRunning());
+    }
+
+    static boolean hasGoal(EntityCustomNpc npc, Class<? extends Goal> type) {
+        return npc.goalSelector.getAvailableGoals().stream().anyMatch(w -> type.isInstance(w.getGoal()));
+    }
+
+    private static void nightShelterSeekerWalksUnderCover(GameTestHelper h) {
+        tunnel(h);
+        var npc = shelterNpc(h, 0);
+        h.succeedWhen(() -> h.assertTrue(underCover(h, npc), "under cover at night: " + npc.blockPosition()));
+    }
+
+    private static void rainShelterSeekerWalksUnderCover(GameTestHelper h) {
+        tunnel(h);
+        var npc = shelterNpc(h, 0);
+        h.succeedWhen(() -> h.assertTrue(underCover(h, npc), "under cover in rain: " + npc.blockPosition()));
+    }
+
+    private static void dayShelterSeekerFindsShade(GameTestHelper h) {
+        tunnel(h);
+        var npc = shelterNpc(h, 1);
+        h.succeedWhen(() -> h.assertTrue(underCover(h, npc) && npc.getWalkTargetValue(npc.blockPosition()) < 0,
+                "in a dark covered spot by day: " + npc.blockPosition() + " weight " + npc.getWalkTargetValue(npc.blockPosition())));
+    }
+
+    private static void dayShelterNpcAvoidsSunlitPath(GameTestHelper h) {
+        tunnel(h);
+        var npc = pathNpc(h, 0, feet(8, 0), feet(-4, 0));
+        npc.ai.setFindShelter(1);
+        npc.ai.setReturnToStart(false);
+        boolean[] exposed = {false};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            if (++tick[0] >= 40) {
+                exposed[0] |= !underCover(h, npc);
+            }
+        });
+        h.runAfterDelay(380, () -> {
+            h.assertFalse(exposed[0], "never stepped into the sun");
+            h.succeed();
+        });
+    }
+
+    private static void nightShelterNpcDoesNotReturnToExposedHome(GameTestHelper h) {
+        var npc = shelterNpc(h, 0);
+        boolean[] ran = {false};
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    NpcMovementGameTests.displace(h, npc, 4, 0);
+                    h.onEachTick(() -> ran[0] |= NpcMovementGameTests.running(npc, npc.returnGoal));
+                })
+                .thenIdle(100)
+                .thenExecute(() -> h.assertFalse(ran[0], "no return to an exposed home at night"))
+                .thenSucceed();
+    }
+
+    private static void nightShelterNpcReturnsByDay(GameTestHelper h) {
+        var npc = shelterNpc(h, 0);
+        boolean[] sheltered = {false};
+        h.startSequence()
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    NpcMovementGameTests.displace(h, npc, 4, 0);
+                    h.onEachTick(() -> sheltered[0] |= shelterRunning(npc));
+                })
+                .thenWaitUntil(() -> h.assertTrue(npc.isVeryNearAssignedPlace(), "walked home by day"))
+                .thenExecute(() -> h.assertFalse(sheltered[0], "no shelter by clear day"))
+                .thenSucceed();
+    }
+
+    private static void noShelterInReachStays(GameTestHelper h) {
+        var npc = shelterNpc(h, 0);
+        stays(h, npc);
+    }
+
+    /** Asserts the NPC stays within 0.5 of its home over ticks 20-200. */
+    static void stays(GameTestHelper h, EntityCustomNpc npc) {
+        double[] far = {0};
+        int[] tick = {0};
+        h.onEachTick(() -> {
+            if (++tick[0] >= 20) {
+                far[0] = Math.max(far[0], npc.position().distanceTo(npc.getHomePoint()));
+            }
+        });
+        h.runAfterDelay(200, () -> {
+            h.assertTrue(far[0] <= 0.5, "stayed home: went " + far[0] + " away");
+            h.succeed();
+        });
+    }
+
+    private static void aiDisabledNpcSeeksNoShelter(GameTestHelper h) {
+        tunnel(h);
+        var npc = shelterNpc(h, 0);
+        npc.ai.setAiDisabled(true);
+        h.runAfterDelay(5, () -> h.assertFalse(hasGoal(npc, NpcShelterGoal.class), "AIDisabled: no shelter goal"));
+        stays(h, npc);
     }
 }
