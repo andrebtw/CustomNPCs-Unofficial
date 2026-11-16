@@ -95,8 +95,8 @@ public final class NpcWanderGoal extends Goal {
         x = target.x;
         // 1.12.2 EntityAIWander: a flying NPC picks a random height above home, up to 0.75 x WalkingRange
         y = npc.ai.getMovementType() == 1
-                ? capBelowRoof(npc.level(), target.x, target.y, target.z, npc.getBbHeight(),
-                        flyingY(npc.getStartYPos(), npc.getRandom().nextFloat(), npc.ai.getWalkingRange()))
+                ? flyingWanderY(npc.level(), target, npc.getStartYPos(), npc.getBbHeight(), npc.getRandom().nextFloat(),
+                        npc.ai.getWalkingRange())
                 : target.y;
         z = target.z;
         return true;
@@ -105,6 +105,11 @@ public final class NpcWanderGoal extends Goal {
     /** The height a flying NPC wanders to: {@code roll} (0..1) of 0.75 x WalkingRange above home. */
     static double flyingY(double homeY, float roll, int walkingRange) {
         return homeY + roll * 0.75 * walkingRange;
+    }
+
+    /** The height a flying NPC walks to for {@code target}: {@link #flyingY} kept below any roof. */
+    static double flyingWanderY(Level level, Vec3 target, double homeY, float height, float roll, int walkingRange) {
+        return capBelowRoof(level, target.x, target.y, target.z, height, flyingY(homeY, roll, walkingRange));
     }
 
     /**
