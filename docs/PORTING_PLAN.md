@@ -293,15 +293,16 @@ combat/shelter steering and a plain dismount are untested).
 `NpcFlyingNavigation`, vanilla water-bound navigation); the navigation is replaced only when its kind changes, so a
 path in progress survives unrelated changes. Flyers hover (no gravity), glide at the normal speed, take no fall damage,
 land on their home spot when returning and wander at a random height up to 0.75 x `WalkingRange` above home (7.5 at
-the default 10), capped below the first block above the target (review fix; `WalkingRange` 0 wanders at home height,
-as 1.12.2); a flyer switched to ground falls and lands. Swimmers breathe underwater, ignore
+the default 10). Review fix: the target column is scanned from home height, skipping ground and hills, and the height
+is capped below the first block above it; targets above the roof of the flyer's own home column are refused
+(`WalkingRange` 0 wanders at home height, as 1.12.2); a flyer switched to ground falls and lands. Swimmers breathe underwater, ignore
 currents, swim through water only, sink at a constant 0.15 a tick out of water and stay put on land. Flyers and
 swimmers get no water, door or restrict-sun goal and keep the shelter goal. `canFly()` is true for both types
 (1.12.2).
 User rulings (2026-11-16, all five proposed rulings approved): the navigation is swapped only when its kind changes
-(1.12.2 built a new one on every `updateTasks`, each settings change, dropping the path); `NpcFlyingNavigation` counts any non-solid block as a stable
-destination, since vanilla's flying navigation wants a block to stand on and found no random target; `canBreatheUnderwater`
-is true for swimmers or with `CanDrown` off; swimmers get water malus 0 while ground and flying NPCs keep the 2c-3
+(1.12.2 built a new one on every `updateTasks`, each settings change, dropping the path); `NpcFlyingNavigation`
+counts any non-solid block as a stable destination, since vanilla's flying navigation wants a block to stand on and
+found no random target; `canBreatheUnderwater` is true for swimmers or with `CanDrown` off; swimmers get water malus 0 while ground and flying NPCs keep the 2c-3
 `AvoidsWater` rule; kept as 1.12.2: no NPC climbs ladders or vines, ground NPCs included (1.12.2 `isOnLadder` was false
 for every NPC; vanilla would let them), flyers ignore the speed modifier (returning at x2, sprinting and panicking fly
 at the normal pace; the unused `FLYING_SPEED` attribute is not ported), swimmers also take no fall damage and do not
@@ -317,17 +318,21 @@ Review fixes (2c-4): (F1) a flyer's wander height is capped below the first bloc
 column, because an uncapped height above a roof made the pathfinder route out of the room and over it (this explains
 the 11.4-block excursion of a range-8 flyer under a +3 ceiling seen earlier). Round 2: the scan starts at the NPC's
 home height, not at the target (a random target can lie on top of the roof), skips ground and hills in the column,
-and caps below the first block above it; a column solid up to the wanted height keeps the target's height. The
+and caps below the first block above it; a column solid up to the wanted height keeps the target's height. Round 3:
+a wall column is solid up to the roof, so a target on top of it counted as a hill; the home column is now scanned
+too, and a target whose height would reach above the first block over home is refused (`canUse` returns false and the
+goal re-rolls later). Side effects: outdoor flyers stay under tree canopies and overhangs over open columns, and a
+flyer homed under a roof, awning or tree never wanders above it; a home with nothing above is unaffected. The
 deterministic `flying_wander_height_*` tests go through `NpcWanderGoal.flyingWanderY`;
 `flying_wanderer_stays_inside_low_room` is only a guard (the barrier lid and its +-11 roof already bound it);
-(F2) a killed flyer or swimmer falls to the floor
-(`canFly()` is false while killed; 1.12.2 left it hanging); (F3) swimmers ignore only water currents, lava still
-pushes them (1.12.2 overrode `isPushedByWater` only); (F4) `swimmer_swims_to_point_in_water` now fails after 400 ticks.
+(F2) a killed flyer or swimmer falls to the floor (`canFly()` is false while killed; 1.12.2 left it hanging); (F3)
+swimmers ignore only water currents, lava still pushes them (1.12.2 overrode `isPushedByWater` only); (F4) `swimmer_swims_to_point_in_water` now fails after 400 ticks.
 Deferred minors from 2c-4: `NpcFlyingMoveControl.tick()` is covered only through the flight tests;
 `flyer_flies_to_mid_air_point` needs a 2-point path; `pathNpc` lifts point 1 by `.above()` and the swimmer spawn
 offsets duplicate `feet(-3, -3)`; `type_switch_mid_walk_keeps_walking` passes without the
 `navigation.stop()` before the swap (the old navigation is discarded and the new one starts empty, so the stop is only
-tidiness); minor test readability and import order nits. Known flakes (one-off, passed on rerun):
+tidiness); on a slab-floor home the floor is found 0.5 above home, so in a 2-high slab room the head can overlap the
+roof; minor test readability and import order nits. Known flakes (one-off, passed on rerun):
 `pausing_wanderer_starts_at_1122_pace` (126 > 125 once) and `exit_ranged_npc_shoots_then_switches_to_melee`.
 **Stage 2c ✅.** Left for later stages: scripted movement and the API (stage 5+), the NPC edit GUIs for the AI
 settings (stage 4), the client-side model and animation parts (stage 4), and the open manual `runClient` checks

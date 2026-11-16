@@ -50,6 +50,8 @@ public final class NpcFlightGameTests {
         FUNCTIONS.register("flying_wander_height_below_roof_for_target_on_top", () -> NpcFlightGameTests::flyingWanderHeightBelowRoofForTargetOnTop);
         FUNCTIONS.register("flying_wander_height_below_roof_for_target_inside", () -> NpcFlightGameTests::flyingWanderHeightBelowRoofForTargetInside);
         FUNCTIONS.register("flying_wander_height_kept_in_open_sky", () -> NpcFlightGameTests::flyingWanderHeightKeptInOpenSky);
+        FUNCTIONS.register("flying_wander_target_on_wall_top_is_refused", () -> NpcFlightGameTests::flyingWanderTargetOnWallTopIsRefused);
+        FUNCTIONS.register("flying_wander_height_floor_above_wanted_wins", () -> NpcFlightGameTests::flyingWanderHeightFloorAboveWantedWins);
         FUNCTIONS.register("flying_wander_height_clears_hill", () -> NpcFlightGameTests::flyingWanderHeightClearsHill);
         LONG.register("flying_wanderer_stays_inside_low_room", () -> NpcFlightGameTests::flyingWandererStaysInsideLowRoom);
         FUNCTIONS.register("killed_flyer_falls_and_respawn_flies_again", () -> NpcFlightGameTests::killedFlyerFallsAndRespawnFliesAgain);
@@ -434,9 +436,9 @@ public final class NpcFlightGameTests {
     }
 
     /**
-     * Guard only (the barrier lid and a +-11 roof already bound it; the deterministic wander-height tests above
-     * are the ones that catch the roof scan). A 3-high room (ceiling at feet layer 3, |dx|, |dz| up to 11, open sides) around a WalkingRange 8 wanderer
-     * (targets and overshoot stay inside it): it must not path out and over the roof for a height above it.
+     * Guard only (the barrier lid and a +-11 roof already bound it; the deterministic wander-height tests
+     * above are the ones that catch the roof scan). A 3-high room (ceiling at feet layer 3, |dx|, |dz| up to 11,
+     * open sides) around a WalkingRange 8 wanderer (targets and overshoot stay inside it): it must not path out and over the roof for a height above it.
      */
     private static void flyingWandererStaysInsideLowRoom(GameTestHelper h) {
         for (int dx = -11; dx <= 11; dx++) {
@@ -468,12 +470,13 @@ public final class NpcFlightGameTests {
         h.runAfterDelay(1401, h::succeed);
     }
 
-    /** The flying wander height of a target in the column at (dx, 0), home at feet height, bbHeight 1.8. */
+    /** The flying wander height (NaN: refused) of a target in the column at (dx, 0), home at the centre, bbHeight 1.8. */
     private static double wanderY(GameTestHelper h, int dx, double targetRelY, float roll, int range) {
         var base = h.absolutePos(feet(dx, 0));
+        var home = h.absolutePos(feet(0, 0));
         var target = new net.minecraft.world.phys.Vec3(base.getX() + 0.5, base.getY() + targetRelY, base.getZ() + 0.5);
-        return noppes.npcs.ai.movement.NpcWanderGoal.flyingWanderY(h.getLevel(), target, base.getY(), 1.8f, roll, range)
-                - base.getY();
+        return noppes.npcs.ai.movement.NpcWanderGoal.flyingWanderY(h.getLevel(), target, home.getX() + 0.5,
+                home.getY(), home.getZ() + 0.5, 1.8f, roll, range) - base.getY();
     }
 
     /** Round 2: a target ON TOP of a roof still gets a height below it (the scan starts at home, not the target). */
@@ -498,6 +501,42 @@ public final class NpcFlightGameTests {
      */
     private static void flyingWanderHeightKeptInOpenSky(GameTestHelper h) {
         h.assertValueEqual(3.0, wanderY(h, 0, 0, 0.5f, 8), "open sky: home + 3");
+        h.succeed();
+    }
+
+    /** A room (stone roof at layer 3 over |d| <= 3, walls at |d| = 3, layers 0-2) around the centre home. */
+    private static void room(GameTestHelper h) {
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
+                h.setBlock(feet(dx, dz).above(3), Blocks.STONE);
+                if (Math.abs(dx) == 3 || Math.abs(dz) == 3) {
+                    for (int y = 0; y < 3; y++) {
+                        h.setBlock(feet(dx, dz).above(y), Blocks.STONE);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Round 3: a target on top of a wall column (solid to the roof) is refused, never on or above the roof. */
+    private static void flyingWanderTargetOnWallTopIsRefused(GameTestHelper h) {
+        room(h);
+        for (float roll : new float[] {0f, 1f}) {
+            double y = wanderY(h, 3, 4, roll, 10);
+            h.assertTrue(Double.isNaN(y) || y + 1.8 <= 3 + 1.0e-4, "refused or under the roof (roll " + roll + "): " + y);
+        }
+        h.assertTrue(Double.isNaN(wanderY(h, 3, 4, 0f, 10)), "refused at roll 0");
+        h.assertTrue(Double.isNaN(wanderY(h, 3, 4, 1f, 10)), "refused at roll 1");
+        // guard: a target inside the room is still capped under the roof, not refused
+        double inside = wanderY(h, 1, 1, 1f, 10);
+        h.assertTrue(inside <= 3 - 1.8 + 1.0e-4 && inside >= 0, "inside the room: rel " + inside);
+        h.succeed();
+    }
+
+    /** A hill taller than the rolled height and no roof: the floor wins (max(floor, wanted)). */
+    private static void flyingWanderHeightFloorAboveWantedWins(GameTestHelper h) {
+        h.setBlock(feet(2, 0), Blocks.STONE);
+        h.assertValueEqual(1.0, wanderY(h, 2, 1, 0f, 10), "on top of the 1-high hill");
         h.succeed();
     }
 

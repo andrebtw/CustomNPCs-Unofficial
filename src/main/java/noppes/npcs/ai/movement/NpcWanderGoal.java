@@ -95,9 +95,12 @@ public final class NpcWanderGoal extends Goal {
         x = target.x;
         // 1.12.2 EntityAIWander: a flying NPC picks a random height above home, up to 0.75 x WalkingRange
         y = npc.ai.getMovementType() == 1
-                ? flyingWanderY(npc.level(), target, npc.getStartYPos(), npc.getBbHeight(), npc.getRandom().nextFloat(),
-                        npc.ai.getWalkingRange())
+                ? flyingWanderY(npc.level(), target, npc.getStartXPos(), npc.getStartYPos(), npc.getStartZPos(),
+                        npc.getBbHeight(), npc.getRandom().nextFloat(), npc.ai.getWalkingRange())
                 : target.y;
+        if (Double.isNaN(y)) { // flyer homed under a roof: this target is above it, try again on a later check
+            return false;
+        }
         z = target.z;
         return true;
     }
@@ -107,9 +110,33 @@ public final class NpcWanderGoal extends Goal {
         return homeY + roll * 0.75 * walkingRange;
     }
 
-    /** The height a flying NPC walks to for {@code target}: {@link #flyingY} kept below any roof. */
-    public static double flyingWanderY(Level level, Vec3 target, double homeY, float height, float roll, int walkingRange) {
-        return capBelowRoof(level, target.x, target.y, target.z, height, homeY, flyingY(homeY, roll, walkingRange));
+    /**
+     * The height a flying NPC walks to for {@code target}: {@link #flyingY} kept below any roof over the target's
+     * column, or NaN (refused) when it would put the flyer's head into or above the first block over its own home
+     * column (a flyer homed under a roof, awning or tree never wanders above it; a wall column is solid up to the
+     * roof, so a target on top of it is refused this way). A home with nothing above refuses nothing.
+     */
+    public static double flyingWanderY(Level level, Vec3 target, double homeX, double homeY, double homeZ, float height,
+            float roll, int walkingRange) {
+        double wantedY = flyingY(homeY, roll, walkingRange);
+        double y = capBelowRoof(level, target.x, target.y, target.z, height, homeY, wantedY);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(Mth.floor(homeX), Mth.floor(homeY), Mth.floor(homeZ));
+        int roofY = roofAbove(level, pos, Mth.floor(Math.max(wantedY, y) + height));
+        return roofY != Integer.MIN_VALUE && y + height > roofY + 1.0e-6 ? Double.NaN : y;
+    }
+
+    /** The first collision cell above the ground in {@code pos}'s column (from its Y up to {@code top}), else MIN_VALUE. */
+    private static int roofAbove(Level level, BlockPos.MutableBlockPos pos, int top) {
+        int by = pos.getY();
+        while (by <= top && hasCollision(level, pos.setY(by))) {
+            by++;
+        }
+        for (; by <= top; by++) {
+            if (hasCollision(level, pos.setY(by))) {
+                return by;
+            }
+        }
+        return Integer.MIN_VALUE;
     }
 
     /**
