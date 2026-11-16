@@ -108,28 +108,40 @@ public final class NpcWanderGoal extends Goal {
     }
 
     /** The height a flying NPC walks to for {@code target}: {@link #flyingY} kept below any roof. */
-    static double flyingWanderY(Level level, Vec3 target, double homeY, float height, float roll, int walkingRange) {
-        return capBelowRoof(level, target.x, target.y, target.z, height, flyingY(homeY, roll, walkingRange));
+    public static double flyingWanderY(Level level, Vec3 target, double homeY, float height, float roll, int walkingRange) {
+        return capBelowRoof(level, target.x, target.y, target.z, height, homeY, flyingY(homeY, roll, walkingRange));
     }
 
     /**
      * Review fix (player-friendly, 1.12.2 had no cap): a flying wander height stays below the first block with a
-     * collision shape above the target, so a flyer in a room does not path out and over the roof. Never lower
-     * than {@code targetY}. Scans up from the target's block to {@code wantedY}.
+     * collision shape above the ground of the target's column, so a flyer in a room does not path out and over
+     * the roof, even when the random target itself lies above that roof. Scans the column from the NPC's home
+     * height: cells with a collision shape (ground, a hill) are skipped up to {@code wantedY + height}; the first
+     * empty cell is the floor, and the first solid cell above it is the roof. A column solid up to there keeps
+     * {@code targetY} (the navigation accepted that point). Never lower than the floor.
      */
-    public static double capBelowRoof(Level level, double x, double targetY, double z, float height, double wantedY) {
-        if (wantedY <= targetY) {
-            return wantedY;
-        }
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(Mth.floor(x), Mth.floor(targetY), Mth.floor(z));
+    public static double capBelowRoof(Level level, double x, double targetY, double z, float height, double homeY,
+            double wantedY) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(Mth.floor(x), Mth.floor(homeY), Mth.floor(z));
         int top = Mth.floor(wantedY + height);
-        for (int by = pos.getY(); by <= top; by++) {
-            pos.setY(by);
-            if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) {
-                return Math.max(targetY, Math.min(wantedY, by - height));
+        int by = pos.getY();
+        while (by <= top && hasCollision(level, pos.setY(by))) {
+            by++;
+        }
+        if (by > top) {
+            return targetY;
+        }
+        double floorY = by;
+        for (; by <= top; by++) {
+            if (hasCollision(level, pos.setY(by))) {
+                return Math.max(floorY, Math.min(wantedY, by - height));
             }
         }
-        return wantedY;
+        return Math.max(floorY, wantedY);
+    }
+
+    private static boolean hasCollision(Level level, BlockPos pos) {
+        return !level.getBlockState(pos).getCollisionShape(level, pos).isEmpty();
     }
 
     /** 1.12.2 {@code getNearbyNPC}: a random NPC it may meet, within WalkingRange (7 up and down at most). */

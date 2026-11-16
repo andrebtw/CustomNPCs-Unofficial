@@ -313,16 +313,22 @@ seen (NPC health regenerates); `flyer_flies_to_mid_air_point` uses a 2-point pat
 past the target) and runs with `MovingPause` off (with it on, 2-3 wanders could all roll low); the low-ceiling test
 allows +-12 blocks (it was 7 in the plan, then 10).
 Fixed 1.12.2 bugs: none found.
-Review fixes (2c-4): (F1) a flyer's wander height is capped below the first block above the target, because an
-uncapped height above a roof made the pathfinder route out of the room and over it (this explains the 11.4-block
-excursion of a range-8 flyer under a +3 ceiling seen earlier); (F2) a killed flyer or swimmer falls to the floor
+Review fixes (2c-4): (F1) a flyer's wander height is capped below the first block above the ground of the target
+column, because an uncapped height above a roof made the pathfinder route out of the room and over it (this explains
+the 11.4-block excursion of a range-8 flyer under a +3 ceiling seen earlier). Round 2: the scan starts at the NPC's
+home height, not at the target (a random target can lie on top of the roof), skips ground and hills in the column,
+and caps below the first block above it; a column solid up to the wanted height keeps the target's height. The
+deterministic `flying_wander_height_*` tests go through `NpcWanderGoal.flyingWanderY`;
+`flying_wanderer_stays_inside_low_room` is only a guard (the barrier lid and its +-11 roof already bound it);
+(F2) a killed flyer or swimmer falls to the floor
 (`canFly()` is false while killed; 1.12.2 left it hanging); (F3) swimmers ignore only water currents, lava still
 pushes them (1.12.2 overrode `isPushedByWater` only); (F4) `swimmer_swims_to_point_in_water` now fails after 400 ticks.
 Deferred minors from 2c-4: `NpcFlyingMoveControl.tick()` is covered only through the flight tests;
 `flyer_flies_to_mid_air_point` needs a 2-point path; `pathNpc` lifts point 1 by `.above()` and the swimmer spawn
-offsets duplicate `feet(-3, -3)`; `type_switch_mid_walk_keeps_walking` passes without the `navigation.stop()` before the swap (the old
-navigation is discarded and the new one starts empty, so the stop is only tidiness); minor test readability and import
-order nits. Known flake: `pausing_wanderer_starts_at_1122_pace` (126 > 125 once, passed on rerun).
+offsets duplicate `feet(-3, -3)`; `type_switch_mid_walk_keeps_walking` passes without the
+`navigation.stop()` before the swap (the old navigation is discarded and the new one starts empty, so the stop is only
+tidiness); minor test readability and import order nits. Known flakes (one-off, passed on rerun):
+`pausing_wanderer_starts_at_1122_pace` (126 > 125 once) and `exit_ranged_npc_shoots_then_switches_to_melee`.
 **Stage 2c ✅.** Left for later stages: scripted movement and the API (stage 5+), the NPC edit GUIs for the AI
 settings (stage 4), the client-side model and animation parts (stage 4), and the open manual `runClient` checks
 below.

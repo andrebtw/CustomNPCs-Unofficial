@@ -47,7 +47,10 @@ public final class NpcFlightGameTests {
         FUNCTIONS.register("swimmer_on_land_stays_put", () -> NpcFlightGameTests::swimmerOnLandStaysPut);
         LONG.register("flyer_flies_to_mid_air_point", () -> NpcFlightGameTests::flyerFliesToMidAirPoint);
         LONG.register("flying_wanderer_stays_aloft_within_range", () -> NpcFlightGameTests::flyingWandererStaysAloftWithinRange);
-        FUNCTIONS.register("flying_wander_height_stops_below_roof", () -> NpcFlightGameTests::flyingWanderHeightStopsBelowRoof);
+        FUNCTIONS.register("flying_wander_height_below_roof_for_target_on_top", () -> NpcFlightGameTests::flyingWanderHeightBelowRoofForTargetOnTop);
+        FUNCTIONS.register("flying_wander_height_below_roof_for_target_inside", () -> NpcFlightGameTests::flyingWanderHeightBelowRoofForTargetInside);
+        FUNCTIONS.register("flying_wander_height_kept_in_open_sky", () -> NpcFlightGameTests::flyingWanderHeightKeptInOpenSky);
+        FUNCTIONS.register("flying_wander_height_clears_hill", () -> NpcFlightGameTests::flyingWanderHeightClearsHill);
         LONG.register("flying_wanderer_stays_inside_low_room", () -> NpcFlightGameTests::flyingWandererStaysInsideLowRoom);
         FUNCTIONS.register("killed_flyer_falls_and_respawn_flies_again", () -> NpcFlightGameTests::killedFlyerFallsAndRespawnFliesAgain);
         LONG.register("flying_wanderer_under_low_ceiling_is_unharmed", () -> NpcFlightGameTests::flyingWandererUnderLowCeilingIsUnharmed);
@@ -431,7 +434,8 @@ public final class NpcFlightGameTests {
     }
 
     /**
-     * A 3-high room (ceiling at feet layer 3, |dx|, |dz| up to 11, open sides) around a WalkingRange 8 wanderer
+     * Guard only (the barrier lid and a +-11 roof already bound it; the deterministic wander-height tests above
+     * are the ones that catch the roof scan). A 3-high room (ceiling at feet layer 3, |dx|, |dz| up to 11, open sides) around a WalkingRange 8 wanderer
      * (targets and overshoot stay inside it): it must not path out and over the roof for a height above it.
      */
     private static void flyingWandererStaysInsideLowRoom(GameTestHelper h) {
@@ -464,19 +468,49 @@ public final class NpcFlightGameTests {
         h.runAfterDelay(1401, h::succeed);
     }
 
-    /** The wander height is capped below the first block above the target (stone at feet layer 3, bbHeight 1.8). */
-    private static void flyingWanderHeightStopsBelowRoof(GameTestHelper h) {
+    /** The flying wander height of a target in the column at (dx, 0), home at feet height, bbHeight 1.8. */
+    private static double wanderY(GameTestHelper h, int dx, double targetRelY, float roll, int range) {
+        var base = h.absolutePos(feet(dx, 0));
+        var target = new net.minecraft.world.phys.Vec3(base.getX() + 0.5, base.getY() + targetRelY, base.getZ() + 0.5);
+        return noppes.npcs.ai.movement.NpcWanderGoal.flyingWanderY(h.getLevel(), target, base.getY(), 1.8f, roll, range)
+                - base.getY();
+    }
+
+    /** Round 2: a target ON TOP of a roof still gets a height below it (the scan starts at home, not the target). */
+    private static void flyingWanderHeightBelowRoofForTargetOnTop(GameTestHelper h) {
         h.setBlock(feet(0, 0).above(3), Blocks.STONE);
-        var level = h.getLevel();
-        var base = h.absolutePos(feet(0, 0));
-        double x = base.getX() + 0.5;
-        double z = base.getZ() + 0.5;
-        double floor = base.getY();
-        double capped = noppes.npcs.ai.movement.NpcWanderGoal.capBelowRoof(level, x, floor, z, 1.8f, floor + 5);
-        h.assertTrue(capped <= floor + 3 - 1.8 + 1.0e-4 && capped >= floor, "capped under the roof: " + (capped - floor));
-        h.assertValueEqual(floor + 1.0, noppes.npcs.ai.movement.NpcWanderGoal.capBelowRoof(level, x, floor, z, 1.8f, floor + 1.0), "a low height is kept");
-        h.assertValueEqual(floor + 3, noppes.npcs.ai.movement.NpcWanderGoal.capBelowRoof(level, x + 3, floor, z, 1.8f, floor + 3), "no roof: kept");
-        h.assertValueEqual(floor, noppes.npcs.ai.movement.NpcWanderGoal.capBelowRoof(level, x, floor, z, 3.5f, floor + 5), "never below the target");
+        double y = wanderY(h, 0, 4, 1f, 10);
+        h.assertTrue(y <= 3 - 1.8 + 1.0e-4 && y >= 0, "capped below the roof: rel " + y);
+        h.succeed();
+    }
+
+    /** Guard: a target inside the room is capped below the roof (the pre-round-2 behaviour). */
+    private static void flyingWanderHeightBelowRoofForTargetInside(GameTestHelper h) {
+        h.setBlock(feet(0, 0).above(3), Blocks.STONE);
+        double y = wanderY(h, 0, 1, 1f, 10);
+        h.assertTrue(y <= 3 - 1.8 + 1.0e-4 && y >= 0, "capped below the roof: rel " + y);
+        h.succeed();
+    }
+
+    /**
+     * Open sky is kept as rolled. The arena's barrier lid (rel y 6) would cap a height of 6 (top = floor(6 + 1.8)),
+     * so the roll is 0.5 x range 8 = rel 3, whose scan top (rel 4) stays under it.
+     */
+    private static void flyingWanderHeightKeptInOpenSky(GameTestHelper h) {
+        h.assertValueEqual(3.0, wanderY(h, 0, 0, 0.5f, 8), "open sky: home + 3");
+        h.succeed();
+    }
+
+    /** A 2-high hill in the target column: the height is on top of it, and a roof above it still caps. */
+    private static void flyingWanderHeightClearsHill(GameTestHelper h) {
+        for (int y = 0; y < 2; y++) {
+            h.setBlock(feet(2, 0).above(y), Blocks.STONE);
+        }
+        double low = wanderY(h, 2, 2, 0f, 10);
+        h.assertTrue(low >= 2, "on top of the hill, not inside it: rel " + low);
+        h.setBlock(feet(2, 0).above(5), Blocks.STONE);
+        double high = wanderY(h, 2, 2, 1f, 10);
+        h.assertTrue(high <= 5 - 1.8 + 1.0e-4 && high >= 2, "between the hill and the roof: rel " + high);
         h.succeed();
     }
 
