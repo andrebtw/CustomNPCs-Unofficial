@@ -212,8 +212,8 @@ the target, round trip of a stuck shot).
   rain; a `FindShelter` 1 NPC stays in the shade at noon; a zombie riding a `MountControl` NPC steers it smoothly with
   no client jitter; a player riding an NPC does not steer it; a killed rider falls off); 2c-4 (a flying NPC glides smoothly with no client jitter and faces where it flies; it
   hovers in place when idle; it lands on its home spot; a swimming NPC moves smoothly underwater and does not bob up;
-  a swimmer on land sinks slowly to the ground; an NPC pressed against a ladder does not climb it; a flying NPC killed
-  in mid-air: check whether it hangs in the air, as 1.12.2 kept flying travel while dead).
+  a swimmer on land sinks slowly to the ground; an NPC pressed against a ladder does not climb it; a flying NPC
+  killed in mid-air: check whether it hangs in the air, as 1.12.2 kept flying travel while dead).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -296,24 +296,27 @@ wanders at home height, as 1.12.2); a flyer switched to ground falls and lands. 
 currents, swim through water only, sink at a constant 0.15 a tick out of water and stay put on land. Flyers and
 swimmers get no water, door or restrict-sun goal and keep the shelter goal. `canFly()` is true for both types
 (1.12.2).
-User rulings (2026-11-16, all five proposed rulings approved): no NPC climbs ladders or vines, ground NPCs included
-(1.12.2 `isOnLadder` was false for every NPC; vanilla would let them); flyers ignore the speed modifier (returning at
-x2, sprinting and panicking fly at the normal pace; the unused `FLYING_SPEED` attribute is not ported); swimmers also
-take no fall damage and do not trample farmland; a flyer's home is on the ground under its start block; swimmers get
-water malus 0 while ground and flying NPCs keep the 2c-3 `AvoidsWater` rule; `canBreatheUnderwater` is true for
-swimmers or with `CanDrown` off.
-Controller rulings: the navigation is swapped only when its kind changes (1.12.2 built a new one every tick, dropping
-the path); `NpcFlyingNavigation` counts any non-solid block as a stable destination, since vanilla's flying
-navigation wants a block to stand on and found no random target; `canFly`, `canBreatheUnderwater` and
-`isPushedByFluid` are null-safe because the `Entity` constructor calls them before the NPC's data exists;
-`flying_wanderer_stays_aloft_within_range` bounds the horizontal distance at `WalkingRange` + 2 (flyers carry
-momentum past the target); the low-ceiling test allows +-12 blocks.
+User rulings (2026-11-16, all five proposed rulings approved): the navigation is swapped only when its kind changes
+(1.12.2 built a new one every tick, dropping the path); `NpcFlyingNavigation` counts any non-solid block as a stable
+destination, since vanilla's flying navigation wants a block to stand on and found no random target; `canBreatheUnderwater`
+is true for swimmers or with `CanDrown` off; swimmers get water malus 0 while ground and flying NPCs keep the 2c-3
+`AvoidsWater` rule; kept as 1.12.2: no NPC climbs ladders or vines, ground NPCs included (1.12.2 `isOnLadder` was false
+for every NPC; vanilla would let them), flyers ignore the speed modifier (returning at x2, sprinting and panicking fly
+at the normal pace; the unused `FLYING_SPEED` attribute is not ported), swimmers also take no fall damage and do not
+trample farmland, a flyer's home is on the ground under its start block.
+Controller rulings (execution): `canFly`, `canBreatheUnderwater` and `isPushedByFluid` are null-safe, because the
+`Entity` constructor calls them before the NPC's data exists; `flyer_takes_no_fall_damage` tracks the lowest health
+seen (NPC health regenerates); `flyer_flies_to_mid_air_point` uses a 2-point path (a 1-point path is ignored);
+`flying_wanderer_stays_aloft_within_range` bounds the horizontal distance at `WalkingRange` + 2 (flyers carry momentum
+past the target) and runs with `MovingPause` off (with it on, 2-3 wanders could all roll low); the low-ceiling test
+allows +-12 blocks (it was 7 in the plan, then 10).
 Fixed 1.12.2 bugs: none found.
 Deferred minors from 2c-4: a flyer killed mid-air keeps flying travel (no gravity) and may hang in the air, as in
 1.12.2; `NpcFlyingMoveControl.tick()` is covered only through the flight tests; a range-8 flyer under a +3 ceiling
 once ended 11.4 blocks from home (unexplained, `flyingY` can target inside stone; the test ceiling hides range
 enforcement there); `swimmer_swims_to_point_in_water` does not enforce its 400-tick deadline;
-`flyer_flies_to_mid_air_point` needs a 2-point path; `flying_wanderer_under_low_ceiling_is_unharmed` passes if the NPC
+`flyer_flies_to_mid_air_point` needs a 2-point path; `pathNpc` lifts point 1 by `.above()` and the swimmer spawn
+offsets duplicate `feet(-3, -3)`; `flying_wanderer_under_low_ceiling_is_unharmed` passes if the NPC
 never moves; `type_switch_mid_walk_keeps_walking` passes without the `navigation.stop()` before the swap (the old
 navigation is discarded and the new one starts empty, so the stop is only tidiness); minor test readability and import
 order nits. Known flake: `pausing_wanderer_starts_at_1122_pace` (126 > 125 once, passed on rerun).
