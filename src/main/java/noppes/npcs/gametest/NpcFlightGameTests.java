@@ -35,6 +35,12 @@ public final class NpcFlightGameTests {
         FUNCTIONS.register("navigation_survives_unrelated_rebuild", () -> NpcFlightGameTests::navigationSurvivesUnrelatedRebuild);
         FUNCTIONS.register("flyer_and_swimmer_get_no_ground_goals", () -> NpcFlightGameTests::flyerAndSwimmerGetNoGroundGoals);
         FUNCTIONS.register("swimmer_breathes_and_ignores_currents", () -> NpcFlightGameTests::swimmerBreathesAndIgnoresCurrents);
+        FUNCTIONS.register("flyer_hovers", () -> NpcFlightGameTests::flyerHovers);
+        FUNCTIONS.register("swimmer_sinks_slowly_out_of_water", () -> NpcFlightGameTests::swimmerSinksSlowlyOutOfWater);
+        FUNCTIONS.register("flyer_takes_no_fall_damage", () -> NpcFlightGameTests::flyerTakesNoFallDamage);
+        FUNCTIONS.register("flying_npc_loaded_keeps_hovering", () -> NpcFlightGameTests::flyingNpcLoadedKeepsHovering);
+        FUNCTIONS.register("npc_does_not_climb_ladder", () -> NpcFlightGameTests::npcDoesNotClimbLadder);
+        LONG.register("flyer_flies_to_mid_air_point", () -> NpcFlightGameTests::flyerFliesToMidAirPoint);
     }
 
     /** An NPC with MovementType 1 (ReturnToStart off) with its feet at relative {@code relY}. */
@@ -151,5 +157,108 @@ public final class NpcFlightGameTests {
                     h.assertValueEqual(PathType.WATER.getMalus(), walker.getPathfindingMalus(PathType.WATER), "walker water malus");
                 })
                 .thenSucceed();
+    }
+
+    private static void flyerHovers(GameTestHelper h) {
+        var npc = flyer(h, 4);
+        for (int t = 20; t <= 200; t += 5) {
+            int tick = t;
+            h.runAfterDelay(t, () -> h.assertTrue(NpcWorldGameTests.relY(h, npc) >= 3.5,
+                    "hovering at tick " + tick + ": y " + NpcWorldGameTests.relY(h, npc)));
+        }
+        h.runAfterDelay(201, h::succeed);
+    }
+
+    private static void swimmerSinksSlowlyOutOfWater(GameTestHelper h) {
+        var npc = npcAtY(h, 4);
+        npc.ai.setMovementType(2);
+        npc.ai.setReturnToStart(false);
+        double[] y5 = new double[1];
+        h.runAfterDelay(5, () -> y5[0] = NpcWorldGameTests.relY(h, npc));
+        h.runAfterDelay(10, () -> {
+            double drop = y5[0] - NpcWorldGameTests.relY(h, npc);
+            h.assertTrue(Math.abs(drop - 0.75) <= 0.05, "drop over 5 ticks " + drop);
+        });
+        h.runAfterDelay(40, () -> {
+            h.assertTrue(NpcWorldGameTests.relY(h, npc) <= 0.1, "on the floor: y " + NpcWorldGameTests.relY(h, npc));
+            h.succeed();
+        });
+    }
+
+    private static void flyerTakesNoFallDamage(GameTestHelper h) {
+        var flying = flyer(h, 12);
+        var control = npcAtY(h, 12);
+        control.setPos(control.getX() + 4, control.getY(), control.getZ());
+        control.ai.setReturnToStart(false);
+        // health regenerates, so the lowest value seen is what counts
+        float[] lowest = {Float.MAX_VALUE, Float.MAX_VALUE};
+        double[] farthest = {0};
+        h.onEachTick(() -> {
+            var npcs = new EntityCustomNpc[] {flying, control};
+            for (int i = 0; i < 2; i++) {
+                var npc = npcs[i];
+                lowest[i] = Math.min(lowest[i], npc.getHealth());
+                if (!npc.onGround()) {
+                    npc.setDeltaMovement(npc.getDeltaMovement().x, -1.5, npc.getDeltaMovement().z);
+                }
+            }
+            farthest[0] = Math.max(farthest[0], flying.fallDistance);
+        });
+        h.runAfterDelay(60, () -> {
+            h.assertTrue(lowest[0] >= flying.getMaxHealth(), "flyer never hurt: " + lowest[0]);
+            h.assertValueEqual(0.0, farthest[0], "flyer fall distance");
+            h.assertTrue(lowest[1] < control.getMaxHealth(), "control hurt: " + lowest[1]);
+            h.succeed();
+        });
+    }
+
+    private static void flyingNpcLoadedKeepsHovering(GameTestHelper h) {
+        var tag = new net.minecraft.nbt.CompoundTag();
+        tag.putInt("MovementType", 1);
+        tag.putBoolean("ReturnToStart", false);
+        var npc = NpcGameTests.loadNpc(h, tag);
+        npc.setPos(h.absoluteVec(new net.minecraft.world.phys.Vec3(CENTER.getX() + 0.5, 4, CENTER.getZ() + 0.5)));
+        h.getLevel().addFreshEntity(npc);
+        npc.setPersistenceRequired();
+        for (int t = 1; t <= 60; t++) {
+            int tick = t;
+            h.runAfterDelay(t, () -> {
+                h.assertTrue(NpcWorldGameTests.relY(h, npc) >= 3.5,
+                        "hovering at tick " + tick + ": y " + NpcWorldGameTests.relY(h, npc));
+                if (tick >= 3) {
+                    h.assertTrue(npc.getNavigation() instanceof NpcFlyingNavigation, "flying navigation at tick " + tick);
+                }
+            });
+        }
+        h.runAfterDelay(61, h::succeed);
+    }
+
+    private static void flyerFliesToMidAirPoint(GameTestHelper h) {
+        var target = feet(4, 0).above(3);
+        var npc = NpcMovementGameTests.pathNpc(h, 0, feet(-4, 0), target);
+        npc.ai.setMovementType(1);
+        npc.ai.setReturnToStart(false);
+        var goal = NpcMovementGameTests.centre(h, target);
+        h.onEachTick(() -> {
+            if (npc.position().distanceTo(goal) <= 1.5) {
+                h.succeed();
+            }
+        });
+    }
+
+    private static void npcDoesNotClimbLadder(GameTestHelper h) {
+        for (int y = 0; y < 4; y++) {
+            h.setBlock(feet(3, 0).above(y), Blocks.STONE);
+            h.setBlock(feet(2, 0).above(y), Blocks.LADDER.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.LadderBlock.FACING, net.minecraft.core.Direction.WEST));
+        }
+        var npc = NpcMovementGameTests.pathNpc(h, 0, feet(0, 0), feet(3, 0).above(4));
+        npc.ai.setReturnToStart(false);
+        for (int t = 5; t <= 300; t += 5) {
+            int tick = t;
+            h.runAfterDelay(t, () -> h.assertTrue(NpcWorldGameTests.relY(h, npc) < 1.5,
+                    "stayed low at tick " + tick + ": y " + NpcWorldGameTests.relY(h, npc)));
+        }
+        h.runAfterDelay(301, h::succeed);
     }
 }

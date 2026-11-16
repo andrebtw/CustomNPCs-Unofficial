@@ -19,6 +19,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -1752,8 +1753,63 @@ public class EntityCustomNpc extends PathfinderMob {
         return (ai == null || ai.getMovementType() != 2) && super.isPushedByFluid();
     }
 
+    /**
+     * 1.12.2 {@code EntityNPCFlying.travel}: flyers and swimmers apply no gravity. A swimmer out of water sinks at
+     * a constant 0.15; a flyer in water or lava is slowed as vanilla flying mobs are; otherwise air friction.
+     * A default NPC goes straight to vanilla.
+     */
+    @Override
+    public void travel(Vec3 input) {
+        if (!canFly()) {
+            super.travel(input);
+            return;
+        }
+        boolean inWater = isInWater();
+        if (!inWater && ai.getMovementType() == 2) {
+            Vec3 d = getDeltaMovement();
+            setDeltaMovement(d.x, -0.15, d.z);
+        }
+        if (inWater && ai.getMovementType() == 1) {
+            moveRelative(0.02f, input);
+            move(MoverType.SELF, getDeltaMovement());
+            setDeltaMovement(getDeltaMovement().scale(0.8));
+        } else if (isInLava()) {
+            moveRelative(0.02f, input);
+            move(MoverType.SELF, getDeltaMovement());
+            setDeltaMovement(getDeltaMovement().scale(0.5));
+        } else {
+            float f = 0.91f;
+            if (onGround()) {
+                BlockPos below = getBlockPosBelowThatAffectsMyMovement();
+                f = level().getBlockState(below).getFriction(level(), below, this) * 0.91f;
+            }
+            moveRelative(onGround() ? 0.1f * 0.16277136f / (f * f * f) : 0.02f, input);
+            move(MoverType.SELF, getDeltaMovement());
+            setDeltaMovement(getDeltaMovement().scale(f));
+        }
+    }
+
+    /** 1.12.2 skipped {@code updateFallState} for flyers and swimmers: no fall distance builds up. */
+    @Override
+    protected void checkFallDamage(double y, boolean onGround, BlockState state, BlockPos pos) {
+        if (canFly()) {
+            resetFallDistance();
+            return;
+        }
+        super.checkFallDamage(y, onGround, state, pos);
+    }
+
+    /** 1.12.2 {@code EntityNPCFlying.isOnLadder}: no NPC climbs, ground NPCs included. */
+    @Override
+    public boolean onClimbable() {
+        return false;
+    }
+
     @Override
     public boolean causeFallDamage(double fallDistance, float damageMultiplier, DamageSource damageSource) {
+        if (canFly()) {
+            return false;
+        }
         if (stats.isNoFallDamage()) {
             return false;
         }
