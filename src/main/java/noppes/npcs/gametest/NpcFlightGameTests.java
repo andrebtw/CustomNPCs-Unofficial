@@ -371,7 +371,8 @@ public final class NpcFlightGameTests {
             h.runAfterDelay(t, () -> {
                 double dx = npc.getX() - start.x;
                 double dz = npc.getZ() - start.z;
-                h.assertTrue(Math.sqrt(dx * dx + dz * dz) <= 7, "within range at tick " + tick + ": rel " + h.relativeVec(npc.position()) + " start " + h.relativeVec(start) + " horiz " + Math.sqrt(dx * dx + dz * dz));
+                // flyers carry momentum past their target (impulse + 0.91 air friction)
+                h.assertTrue(Math.sqrt(dx * dx + dz * dz) <= 6 + 2, "within range at tick " + tick + ": rel " + h.relativeVec(npc.position()) + " start " + h.relativeVec(start) + " horiz " + Math.sqrt(dx * dx + dz * dz));
                 h.assertTrue(NpcWorldGameTests.relY(h, npc) <= homeY + 4.5 + 1.5,
                         "not too high at tick " + tick + ": y " + NpcWorldGameTests.relY(h, npc));
                 h.assertTrue(lowest[0] >= npc.getMaxHealth(), "full health at tick " + tick + ": " + lowest[0]);
@@ -428,9 +429,9 @@ public final class NpcFlightGameTests {
     }
 
     private static void flyingNpcHitsGroundTarget(GameTestHelper h) {
-        var npc = npcAtY(h, 4);
-        npc.advanced.setFactionId(2);
+        var npc = NpcCombatGameTests.aggressive(h, 0, 0);
         npc.ai.setMovementType(1);
+        npc.setPos(npc.getX(), npc.getY() + 3, npc.getZ()); // rel y 4, before its first tick
         var pig = NpcRangedGameTests.pig(h, 4, 0);
         h.onEachTick(() -> {
             if (npc.getTarget() == null && npc.isAlive()) {
