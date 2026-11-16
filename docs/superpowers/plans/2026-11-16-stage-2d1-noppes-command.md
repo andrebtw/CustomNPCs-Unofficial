@@ -41,7 +41,7 @@
   - `static CommandRun run(GameTestHelper h, Vec3 rel, String command)` runs as the server source at `h.absoluteVec(rel)` in `h.getLevel()` with the gamemaster permission set. It captures the messages through a recording `CommandSource` and executes with `server.getCommands().getDispatcher().execute(command, source)`. A `CommandSyntaxException` is caught into `error` (its `getRawMessage().getString()`), with `result` -1.
   - `static CommandRun run(GameTestHelper h, Vec3 rel, String command, PermissionSet permissions)` does the same with the given permissions.
 
-## Proposed rulings (need the user's OK before execution)
+## Proposed rulings (approved by the user 2026-11-16, all eight; execution: subagent-driven)
 
 1. **Permissions** (merge). Every subcommand except `help` requires gamemaster level 2, the same check as the wand. In 1.12.2 a creative-mode player counted as level 2, or 4 in singleplayer, so any creative player on a server could run `/noppes slay`; the port drops that and uses vanilla op levels only. 1.12.2's `NoppesCommandOpOnly` config (level 4) is not ported until the config port. Cost if wrong: creative non-op builders lose the commands.
 2. **NPC lookup** (fix). `<name>` is a Brigadier `string()`, so it is one word or a quoted name. Case is ignored, and `_` or `%` in the argument also matches a space. The nearest matching NPC within 80 blocks of the source position, in the source's level, is used. The 1.12.2 bugs fixed: `create` turned `%` into a space while the lookup only accepted `_`, so `Bob%Smith` was never found again; and a `selectedNpc` field kept a stale NPC after a failed call. Cost if wrong: none.
