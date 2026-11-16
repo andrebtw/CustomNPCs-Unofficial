@@ -358,6 +358,7 @@ public final class NpcFlightGameTests {
         npc.ai.setMovementType(1);
         npc.ai.setMovingType(1);
         npc.ai.setWalkingRange(6);
+        npc.ai.setMovingPause(false); // with pauses it wanders only 2-3 times in 1400 ticks: too few rolls to rely on
         var start = npc.position();
         double homeY = NpcWorldGameTests.relY(h, npc);
         double[] highest = {-Double.MAX_VALUE};
@@ -386,8 +387,8 @@ public final class NpcFlightGameTests {
 
     private static void flyingWandererUnderLowCeilingIsUnharmed(GameTestHelper h) {
         // wider than WalkingRange 8 plus overshoot, so the NPC cannot fly out from under it
-        for (int dx = -10; dx <= 10; dx++) {
-            for (int dz = -10; dz <= 10; dz++) {
+        for (int dx = -12; dx <= 12; dx++) {
+            for (int dz = -12; dz <= 12; dz++) {
                 h.setBlock(feet(dx, dz).above(3), Blocks.STONE);
             }
         }
