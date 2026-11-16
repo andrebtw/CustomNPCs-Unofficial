@@ -40,6 +40,10 @@ public final class NpcFlightGameTests {
         FUNCTIONS.register("flyer_takes_no_fall_damage", () -> NpcFlightGameTests::flyerTakesNoFallDamage);
         FUNCTIONS.register("flying_npc_loaded_keeps_hovering", () -> NpcFlightGameTests::flyingNpcLoadedKeepsHovering);
         FUNCTIONS.register("npc_does_not_climb_ladder", () -> NpcFlightGameTests::npcDoesNotClimbLadder);
+        LONG.register("swimmer_breathes_underwater", () -> NpcFlightGameTests::swimmerBreathesUnderwater);
+        LONG.register("swimmer_swims_to_point_in_water", () -> NpcFlightGameTests::swimmerSwimsToPointInWater);
+        LONG.register("swimmer_wanderer_stays_in_water", () -> NpcFlightGameTests::swimmerWandererStaysInWater);
+        FUNCTIONS.register("swimmer_on_land_stays_put", () -> NpcFlightGameTests::swimmerOnLandStaysPut);
         LONG.register("flyer_flies_to_mid_air_point", () -> NpcFlightGameTests::flyerFliesToMidAirPoint);
     }
 
@@ -258,6 +262,89 @@ public final class NpcFlightGameTests {
             int tick = t;
             h.runAfterDelay(t, () -> h.assertTrue(NpcWorldGameTests.relY(h, npc) < 1.5,
                     "stayed low at tick " + tick + ": y " + NpcWorldGameTests.relY(h, npc)));
+        }
+        h.runAfterDelay(301, h::succeed);
+    }
+
+    private static void swimmerBreathesUnderwater(GameTestHelper h) {
+        lake(h);
+        var swimmer = npcAtY(h, 0);
+        swimmer.ai.setMovementType(2);
+        swimmer.ai.setReturnToStart(false);
+        var ground = npcAtY(h, 0);
+        ground.setPos(ground.getX() + 3, ground.getY(), ground.getZ());
+        ground.ai.setCanSwim(false);
+        ground.ai.setReturnToStart(false);
+        // health regenerates, so the lowest value seen is what counts
+        float[] lowest = {Float.MAX_VALUE};
+        h.onEachTick(() -> lowest[0] = Math.min(lowest[0], swimmer.getHealth()));
+        h.runAfterDelay(400, () -> {
+            h.assertTrue(swimmer.isUnderWater(), "swimmer is under water");
+            h.assertValueEqual(swimmer.getMaxAirSupply(), swimmer.getAirSupply(), "swimmer air supply");
+            h.assertTrue(lowest[0] >= swimmer.getMaxHealth(), "swimmer never hurt: " + lowest[0]);
+            h.assertTrue(ground.getAirSupply() < ground.getMaxAirSupply(), "ground NPC air supply " + ground.getAirSupply());
+            h.succeed();
+        });
+    }
+
+    private static void swimmerSwimsToPointInWater(GameTestHelper h) {
+        lake(h);
+        var target = feet(3, 3).above(1);
+        var swimmer = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(),
+                new net.minecraft.world.phys.Vec3(CENTER.getX() + 0.5 - 3, 1, CENTER.getZ() + 0.5 - 3));
+        swimmer.stats.setChanceBlockDamage(0f);
+        swimmer.ai.setMovementType(2);
+        swimmer.ai.setReturnToStart(false);
+        // two points: NpcMovingPathGoal ignores a one-point path
+        NpcMovementGameTests.pathNpc(h, swimmer, 0, feet(-3, -3).above(1), target);
+        var goal = NpcMovementGameTests.centre(h, target);
+        h.onEachTick(() -> {
+            if (swimmer.position().distanceTo(goal) <= 1.5) {
+                h.succeed();
+            }
+        });
+    }
+
+    private static void swimmerWandererStaysInWater(GameTestHelper h) {
+        lake(h);
+        var swimmer = npcAtY(h, 1);
+        swimmer.ai.setMovementType(2);
+        swimmer.ai.setMovingType(1);
+        swimmer.ai.setWalkingRange(4);
+        var start = swimmer.position();
+        boolean[] moved = {false};
+        for (int t = 40; t <= 1400; t += 20) {
+            int tick = t;
+            h.runAfterDelay(t, () -> {
+                h.assertTrue(swimmer.isInWater(), "in water at tick " + tick + ": " + swimmer.position());
+                double dx = swimmer.getX() - start.x;
+                double dz = swimmer.getZ() - start.z;
+                if (Math.sqrt(dx * dx + dz * dz) > 1) {
+                    moved[0] = true;
+                }
+            });
+        }
+        h.runAfterDelay(1401, () -> {
+            h.assertTrue(moved[0], "wandered more than 1 block from spawn");
+            h.succeed();
+        });
+    }
+
+    private static void swimmerOnLandStaysPut(GameTestHelper h) {
+        var swimmer = npcAtY(h, 0);
+        swimmer.ai.setMovementType(2);
+        var start = swimmer.position();
+        float[] lowest = {Float.MAX_VALUE};
+        h.onEachTick(() -> lowest[0] = Math.min(lowest[0], swimmer.getHealth()));
+        for (int t = 20; t <= 300; t += 20) {
+            int tick = t;
+            h.runAfterDelay(t, () -> {
+                double dx = swimmer.getX() - start.x;
+                double dz = swimmer.getZ() - start.z;
+                h.assertTrue(Math.sqrt(dx * dx + dz * dz) <= 0.5, "stayed put at tick " + tick);
+                h.assertTrue(NpcWorldGameTests.relY(h, swimmer) <= 0.1, "on the floor at tick " + tick);
+                h.assertTrue(lowest[0] >= swimmer.getMaxHealth(), "health full at tick " + tick + ": " + lowest[0]);
+            });
         }
         h.runAfterDelay(301, h::succeed);
     }
