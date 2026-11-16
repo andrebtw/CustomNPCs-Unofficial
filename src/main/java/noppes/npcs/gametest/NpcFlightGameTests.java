@@ -5,6 +5,7 @@ import static noppes.npcs.gametest.NpcMovementGameTests.feet;
 import static noppes.npcs.gametest.NpcWorldGameTests.npcAtY;
 
 import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.ai.control.MoveControl;
@@ -49,6 +50,9 @@ public final class NpcFlightGameTests {
         LONG.register("flying_wanderer_under_low_ceiling_is_unharmed", () -> NpcFlightGameTests::flyingWandererUnderLowCeilingIsUnharmed);
         FUNCTIONS.register("flying_npc_returns_home", () -> NpcFlightGameTests::flyingNpcReturnsHome);
         FUNCTIONS.register("flying_npc_hits_ground_target", () -> NpcFlightGameTests::flyingNpcHitsGroundTarget);
+        FUNCTIONS.register("switching_flyer_to_ground_lands", () -> NpcFlightGameTests::switchingFlyerToGroundLands);
+        LONG.register("type_switch_mid_walk_keeps_walking", () -> NpcFlightGameTests::typeSwitchMidWalkKeepsWalking);
+        FUNCTIONS.register("exit_default_npc_stays_grounded", () -> NpcFlightGameTests::exitDefaultNpcStaysGrounded);
     }
 
     /** An NPC with MovementType 1 (ReturnToStart off) with its feet at relative {@code relY}. */
@@ -443,5 +447,71 @@ public final class NpcFlightGameTests {
             }
         });
         h.runAfterDelay(300, () -> h.fail("pig never hurt; npc at " + npc.position() + ", target " + npc.getTarget()));
+    }
+
+    private static void switchingFlyerToGroundLands(GameTestHelper h) {
+        var npc = flyer(h, 4);
+        h.runAfterDelay(40, () -> {
+            h.assertTrue(NpcWorldGameTests.relY(h, npc) >= 3.5, "still hovering before the switch");
+            npc.ai.setMovementType(0);
+        });
+        h.runAfterDelay(80, () -> {
+            h.assertTrue(NpcWorldGameTests.relY(h, npc) <= 0.1, "landed: y " + NpcWorldGameTests.relY(h, npc));
+            h.assertTrue(npc.getNavigation() instanceof GroundPathNavigation, "ground navigation");
+            h.succeed();
+        });
+    }
+
+    private static void typeSwitchMidWalkKeepsWalking(GameTestHelper h) {
+        var npc = NpcMovementGameTests.pathNpc(h, 0, NpcMovementGameTests.TRIANGLE);
+        npc.ai.setReturnToStart(false);
+        int[] atSwitch = new int[1];
+        int[] advances = new int[1];
+        int[] last = new int[1];
+        h.onEachTick(() -> {
+            int pos = npc.ai.getMovingPos();
+            if (h.getTick() >= 100 && pos != last[0]) {
+                advances[0]++;
+            }
+            last[0] = pos;
+        });
+        h.runAfterDelay(100, () -> {
+            atSwitch[0] = npc.ai.getMovingPos();
+            advances[0] = 0;
+            npc.ai.setMovementType(1);
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getTick() > 100 && advances[0] >= 2,
+                    "moving pos advanced " + advances[0] + " times since " + atSwitch[0]);
+            h.assertTrue(npc.getNavigation() instanceof NpcFlyingNavigation, "flying navigation");
+        });
+    }
+
+    private static void exitDefaultNpcStaysGrounded(GameTestHelper h) {
+        var npc = npcAtY(h, 4);
+        npc.ai.setReturnToStart(false);
+        // health regenerates, so the lowest value seen after the dive is what counts
+        float[] lowest = {Float.MAX_VALUE};
+        h.onEachTick(() -> {
+            if (h.getTick() > 20) {
+                lowest[0] = Math.min(lowest[0], npc.getHealth());
+                if (!npc.onGround()) {
+                    npc.setDeltaMovement(npc.getDeltaMovement().x, -1.5, npc.getDeltaMovement().z);
+                }
+            }
+        });
+        h.runAfterDelay(20, () -> {
+            h.assertTrue(NpcWorldGameTests.relY(h, npc) <= 0.1, "on the floor: y " + NpcWorldGameTests.relY(h, npc));
+            h.assertTrue(npc.getNavigation() instanceof GroundPathNavigation, "ground navigation");
+            h.assertTrue(npc.getMoveControl().getClass() == MoveControl.class, "plain move control");
+            h.assertFalse(npc.canBreatheUnderwater(), "cannot breathe underwater");
+            h.assertFalse(npc.canFly(), "cannot fly");
+            npc.setPos(npc.getX(), h.absolutePos(BlockPos.ZERO).getY() + 12, npc.getZ());
+            npc.setDeltaMovement(0, 0, 0);
+        });
+        h.runAfterDelay(80, () -> {
+            h.assertTrue(lowest[0] < npc.getMaxHealth(), "fall hurt the ground NPC: " + lowest[0]);
+            h.succeed();
+        });
     }
 }
