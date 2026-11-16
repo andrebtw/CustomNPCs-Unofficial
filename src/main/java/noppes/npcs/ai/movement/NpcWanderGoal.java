@@ -4,9 +4,11 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.function.IntSupplier;
 import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.util.DefaultRandomPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.faction.Faction;
@@ -93,7 +95,8 @@ public final class NpcWanderGoal extends Goal {
         x = target.x;
         // 1.12.2 EntityAIWander: a flying NPC picks a random height above home, up to 0.75 x WalkingRange
         y = npc.ai.getMovementType() == 1
-                ? flyingY(npc.getStartYPos(), npc.getRandom().nextFloat(), npc.ai.getWalkingRange())
+                ? capBelowRoof(npc.level(), target.x, target.y, target.z, npc.getBbHeight(),
+                        flyingY(npc.getStartYPos(), npc.getRandom().nextFloat(), npc.ai.getWalkingRange()))
                 : target.y;
         z = target.z;
         return true;
@@ -102,6 +105,26 @@ public final class NpcWanderGoal extends Goal {
     /** The height a flying NPC wanders to: {@code roll} (0..1) of 0.75 x WalkingRange above home. */
     static double flyingY(double homeY, float roll, int walkingRange) {
         return homeY + roll * 0.75 * walkingRange;
+    }
+
+    /**
+     * Review fix (player-friendly, 1.12.2 had no cap): a flying wander height stays below the first block with a
+     * collision shape above the target, so a flyer in a room does not path out and over the roof. Never lower
+     * than {@code targetY}. Scans up from the target's block to {@code wantedY}.
+     */
+    public static double capBelowRoof(Level level, double x, double targetY, double z, float height, double wantedY) {
+        if (wantedY <= targetY) {
+            return wantedY;
+        }
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(Mth.floor(x), Mth.floor(targetY), Mth.floor(z));
+        int top = Mth.floor(wantedY + height);
+        for (int by = pos.getY(); by <= top; by++) {
+            pos.setY(by);
+            if (!level.getBlockState(pos).getCollisionShape(level, pos).isEmpty()) {
+                return Math.max(targetY, Math.min(wantedY, by - height));
+            }
+        }
+        return wantedY;
     }
 
     /** 1.12.2 {@code getNearbyNPC}: a random NPC it may meet, within WalkingRange (7 up and down at most). */

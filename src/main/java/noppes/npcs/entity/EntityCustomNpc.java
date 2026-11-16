@@ -122,8 +122,10 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.neoforged.neoforge.common.NeoForgeMod;
 import net.neoforged.neoforge.common.CommonHooks;
 import net.neoforged.neoforge.event.entity.living.LivingUseTotemEvent;
+import net.neoforged.neoforge.fluids.FluidType;
 import noppes.npcs.util.NpcNames;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.core.particles.ParticleTypes;
@@ -339,9 +341,12 @@ public class EntityCustomNpc extends PathfinderMob {
         }
     }
 
-    /** 1.12.2 {@code canFly()}: MovementType above 0, swimmers included. Null-safe: the constructor may call it. */
+    /**
+     * 1.12.2 {@code canFly()}: MovementType above 0, swimmers included. Null-safe: the constructor may call it.
+     * Review fix: false while killed, so a body falls to the floor (killed NPCs take no damage).
+     */
     public boolean canFly() {
-        return ai != null && ai.getMovementType() > 0;
+        return ai != null && ai.getMovementType() > 0 && !isKilled();
     }
 
     /**
@@ -1747,10 +1752,13 @@ public class EntityCustomNpc extends PathfinderMob {
         return (ai != null && ai.getMovementType() == 2) || (stats != null && !stats.canDrown());
     }
 
-    /** Swimmers ignore currents (1.12.2 isPushedByWater). Null-safe: the constructor calls it. */
+    /** Swimmers ignore water currents only (1.12.2 isPushedByWater), lava still pushes them. */
     @Override
-    public boolean isPushedByFluid() {
-        return (ai == null || ai.getMovementType() != 2) && super.isPushedByFluid();
+    public boolean isPushedByFluid(FluidType type) {
+        if (type == NeoForgeMod.WATER_TYPE.value() && ai != null && ai.getMovementType() == 2) {
+            return false;
+        }
+        return super.isPushedByFluid(type);
     }
 
     /**

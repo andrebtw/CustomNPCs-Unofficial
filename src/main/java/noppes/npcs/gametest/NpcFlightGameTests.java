@@ -47,6 +47,9 @@ public final class NpcFlightGameTests {
         FUNCTIONS.register("swimmer_on_land_stays_put", () -> NpcFlightGameTests::swimmerOnLandStaysPut);
         LONG.register("flyer_flies_to_mid_air_point", () -> NpcFlightGameTests::flyerFliesToMidAirPoint);
         LONG.register("flying_wanderer_stays_aloft_within_range", () -> NpcFlightGameTests::flyingWandererStaysAloftWithinRange);
+        FUNCTIONS.register("flying_wander_height_stops_below_roof", () -> NpcFlightGameTests::flyingWanderHeightStopsBelowRoof);
+        LONG.register("flying_wanderer_stays_inside_low_room", () -> NpcFlightGameTests::flyingWandererStaysInsideLowRoom);
+        FUNCTIONS.register("killed_flyer_falls_and_respawn_flies_again", () -> NpcFlightGameTests::killedFlyerFallsAndRespawnFliesAgain);
         LONG.register("flying_wanderer_under_low_ceiling_is_unharmed", () -> NpcFlightGameTests::flyingWandererUnderLowCeilingIsUnharmed);
         FUNCTIONS.register("flying_npc_returns_home", () -> NpcFlightGameTests::flyingNpcReturnsHome);
         FUNCTIONS.register("flying_npc_hits_ground_target", () -> NpcFlightGameTests::flyingNpcHitsGroundTarget);
@@ -162,10 +165,11 @@ public final class NpcFlightGameTests {
                 .thenIdle(4)
                 .thenExecute(() -> {
                     h.assertTrue(swimmer.canBreatheUnderwater(), "swimmer breathes");
-                    h.assertFalse(swimmer.isPushedByFluid(), "swimmer ignores currents");
                     h.assertValueEqual(0.0f, swimmer.getPathfindingMalus(PathType.WATER), "swimmer water malus");
                     h.assertFalse(walker.canBreatheUnderwater(), "walker drowns");
                     h.assertTrue(walker.isPushedByFluid(), "walker is pushed");
+                    h.assertTrue(swimmer.isPushedByFluid(net.neoforged.neoforge.common.NeoForgeMod.LAVA_TYPE.value()), "swimmer is pushed by lava");
+                    h.assertFalse(swimmer.isPushedByFluid(net.neoforged.neoforge.common.NeoForgeMod.WATER_TYPE.value()), "swimmer ignores water currents");
                     h.assertValueEqual(PathType.WATER.getMalus(), walker.getPathfindingMalus(PathType.WATER), "walker water malus");
                 })
                 .thenSucceed();
@@ -309,6 +313,8 @@ public final class NpcFlightGameTests {
         h.onEachTick(() -> {
             if (swimmer.position().distanceTo(goal) <= 1.5) {
                 h.succeed();
+            } else if (h.getTick() >= 400) {
+                h.fail("swimmer not at the point by tick 400: " + h.relativeVec(swimmer.position()));
             }
         });
     }
@@ -401,16 +407,94 @@ public final class NpcFlightGameTests {
         npc.ai.setMovingType(1);
         npc.ai.setWalkingRange(8);
         float[] lowest = {Float.MAX_VALUE};
-        h.onEachTick(() -> lowest[0] = Math.min(lowest[0], npc.getHealth()));
+        var start = npc.position();
+        boolean[] moved = {false};
+        h.onEachTick(() -> {
+            lowest[0] = Math.min(lowest[0], npc.getHealth());
+            moved[0] |= npc.position().distanceTo(start) > 1;
+        });
         for (int t = 40; t <= 1400; t += 10) {
             int tick = t;
             h.runAfterDelay(t, () -> {
+                double dx = npc.getX() - start.x;
+                double dz = npc.getZ() - start.z;
+                h.assertTrue(Math.sqrt(dx * dx + dz * dz) <= 8 + 2, "within range at tick " + tick + ": rel " + h.relativeVec(npc.position()));
                 h.assertTrue(lowest[0] >= npc.getMaxHealth(), "full health at tick " + tick + ": " + lowest[0]);
                 h.assertFalse(npc.isInWall(), "not in a wall at tick " + tick);
                 h.assertTrue(NpcWorldGameTests.relY(h, npc) < 3, "below the ceiling at tick " + tick + ": rel " + h.relativeVec(npc.position()));
             });
         }
+        h.runAfterDelay(1401, () -> {
+            h.assertTrue(moved[0], "moved more than 1 block from spawn");
+            h.succeed();
+        });
+    }
+
+    /**
+     * A 3-high room (ceiling at feet layer 3, |dx|, |dz| up to 11, open sides) around a WalkingRange 8 wanderer
+     * (targets and overshoot stay inside it): it must not path out and over the roof for a height above it.
+     */
+    private static void flyingWandererStaysInsideLowRoom(GameTestHelper h) {
+        for (int dx = -11; dx <= 11; dx++) {
+            for (int dz = -11; dz <= 11; dz++) {
+                h.setBlock(feet(dx, dz).above(3), Blocks.STONE);
+            }
+        }
+        var npc = npcAtY(h, 0);
+        npc.ai.setMovementType(1);
+        npc.ai.setMovingType(1);
+        npc.ai.setMovingPause(false);
+        npc.ai.setWalkingRange(8);
+        var start = npc.position();
+        float[] lowest = {Float.MAX_VALUE};
+        h.onEachTick(() -> {
+            lowest[0] = Math.min(lowest[0], npc.getHealth());
+            if (h.getTick() < 40) {
+                return;
+            }
+            double dx = npc.getX() - start.x;
+            double dz = npc.getZ() - start.z;
+            if (Math.abs(dx) <= 11 && Math.abs(dz) <= 11) {
+                h.assertTrue(NpcWorldGameTests.relY(h, npc) < 3,
+                        "under the roof at tick " + h.getTick() + ": rel " + h.relativeVec(npc.position()));
+            }
+            h.assertTrue(Math.sqrt(dx * dx + dz * dz) <= 13, "near home at tick " + h.getTick() + ": rel " + h.relativeVec(npc.position()));
+            h.assertTrue(lowest[0] >= npc.getMaxHealth(), "full health at tick " + h.getTick() + ": " + lowest[0]);
+        });
         h.runAfterDelay(1401, h::succeed);
+    }
+
+    /** The wander height is capped below the first block above the target (stone at feet layer 3, bbHeight 1.8). */
+    private static void flyingWanderHeightStopsBelowRoof(GameTestHelper h) {
+        h.setBlock(feet(0, 0).above(3), Blocks.STONE);
+        var level = h.getLevel();
+        var base = h.absolutePos(feet(0, 0));
+        double x = base.getX() + 0.5;
+        double z = base.getZ() + 0.5;
+        double floor = base.getY();
+        double capped = noppes.npcs.ai.movement.NpcWanderGoal.capBelowRoof(level, x, floor, z, 1.8f, floor + 5);
+        h.assertTrue(capped <= floor + 3 - 1.8 + 1.0e-4 && capped >= floor, "capped under the roof: " + (capped - floor));
+        h.assertValueEqual(floor + 1.0, noppes.npcs.ai.movement.NpcWanderGoal.capBelowRoof(level, x, floor, z, 1.8f, floor + 1.0), "a low height is kept");
+        h.assertValueEqual(floor + 3, noppes.npcs.ai.movement.NpcWanderGoal.capBelowRoof(level, x + 3, floor, z, 1.8f, floor + 3), "no roof: kept");
+        h.assertValueEqual(floor, noppes.npcs.ai.movement.NpcWanderGoal.capBelowRoof(level, x, floor, z, 3.5f, floor + 5), "never below the target");
+        h.succeed();
+    }
+
+    private static void killedFlyerFallsAndRespawnFliesAgain(GameTestHelper h) {
+        var npc = flyer(h, 4);
+        npc.stats.setRespawnTime(1000); // the body must not respawn on its own; reset() below does it
+        h.runAfterDelay(2, () -> NpcDeathGameTests.kill(h, npc));
+        h.runAfterDelay(62, () -> {
+            h.assertTrue(npc.isKilled(), "still a body");
+            h.assertTrue(NpcWorldGameTests.relY(h, npc) <= 0.1, "body on the floor: rel y " + NpcWorldGameTests.relY(h, npc));
+            h.assertFalse(npc.canFly(), "a body cannot fly");
+        });
+        h.runAfterDelay(63, () -> {
+            npc.reset();
+            h.assertFalse(npc.isKilled(), "respawned");
+            h.assertTrue(npc.canFly(), "flies again after respawn");
+            h.succeed();
+        });
     }
 
     private static void flyingNpcReturnsHome(GameTestHelper h) {
