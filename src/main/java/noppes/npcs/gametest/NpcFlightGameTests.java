@@ -45,6 +45,10 @@ public final class NpcFlightGameTests {
         LONG.register("swimmer_wanderer_stays_in_water", () -> NpcFlightGameTests::swimmerWandererStaysInWater);
         FUNCTIONS.register("swimmer_on_land_stays_put", () -> NpcFlightGameTests::swimmerOnLandStaysPut);
         LONG.register("flyer_flies_to_mid_air_point", () -> NpcFlightGameTests::flyerFliesToMidAirPoint);
+        LONG.register("flying_wanderer_stays_aloft_within_range", () -> NpcFlightGameTests::flyingWandererStaysAloftWithinRange);
+        LONG.register("flying_wanderer_under_low_ceiling_is_unharmed", () -> NpcFlightGameTests::flyingWandererUnderLowCeilingIsUnharmed);
+        FUNCTIONS.register("flying_npc_returns_home", () -> NpcFlightGameTests::flyingNpcReturnsHome);
+        FUNCTIONS.register("flying_npc_hits_ground_target", () -> NpcFlightGameTests::flyingNpcHitsGroundTarget);
     }
 
     /** An NPC with MovementType 1 (ReturnToStart off) with its feet at relative {@code relY}. */
@@ -347,5 +351,95 @@ public final class NpcFlightGameTests {
             });
         }
         h.runAfterDelay(301, h::succeed);
+    }
+
+    private static void flyingWandererStaysAloftWithinRange(GameTestHelper h) {
+        var npc = npcAtY(h, 0);
+        npc.ai.setMovementType(1);
+        npc.ai.setMovingType(1);
+        npc.ai.setWalkingRange(6);
+        var start = npc.position();
+        double homeY = NpcWorldGameTests.relY(h, npc);
+        double[] highest = {-Double.MAX_VALUE};
+        float[] lowest = {Float.MAX_VALUE};
+        h.onEachTick(() -> {
+            lowest[0] = Math.min(lowest[0], npc.getHealth());
+            highest[0] = Math.max(highest[0], NpcWorldGameTests.relY(h, npc));
+        });
+        for (int t = 40; t <= 1400; t += 10) {
+            int tick = t;
+            h.runAfterDelay(t, () -> {
+                double dx = npc.getX() - start.x;
+                double dz = npc.getZ() - start.z;
+                h.assertTrue(Math.sqrt(dx * dx + dz * dz) <= 7, "within range at tick " + tick + ": rel " + h.relativeVec(npc.position()) + " start " + h.relativeVec(start) + " horiz " + Math.sqrt(dx * dx + dz * dz));
+                h.assertTrue(NpcWorldGameTests.relY(h, npc) <= homeY + 4.5 + 1.5,
+                        "not too high at tick " + tick + ": y " + NpcWorldGameTests.relY(h, npc));
+                h.assertTrue(lowest[0] >= npc.getMaxHealth(), "full health at tick " + tick + ": " + lowest[0]);
+            });
+        }
+        h.runAfterDelay(1401, () -> {
+            h.assertTrue(highest[0] >= homeY + 1.5, "rose to at least 1.5 above home: " + highest[0]);
+            h.succeed();
+        });
+    }
+
+    private static void flyingWandererUnderLowCeilingIsUnharmed(GameTestHelper h) {
+        // wider than WalkingRange 8 plus overshoot, so the NPC cannot fly out from under it
+        for (int dx = -10; dx <= 10; dx++) {
+            for (int dz = -10; dz <= 10; dz++) {
+                h.setBlock(feet(dx, dz).above(3), Blocks.STONE);
+            }
+        }
+        var npc = npcAtY(h, 0);
+        npc.ai.setMovementType(1);
+        npc.ai.setMovingType(1);
+        npc.ai.setWalkingRange(8);
+        float[] lowest = {Float.MAX_VALUE};
+        h.onEachTick(() -> lowest[0] = Math.min(lowest[0], npc.getHealth()));
+        for (int t = 40; t <= 1400; t += 10) {
+            int tick = t;
+            h.runAfterDelay(t, () -> {
+                h.assertTrue(lowest[0] >= npc.getMaxHealth(), "full health at tick " + tick + ": " + lowest[0]);
+                h.assertFalse(npc.isInWall(), "not in a wall at tick " + tick);
+                h.assertTrue(NpcWorldGameTests.relY(h, npc) < 3, "below the ceiling at tick " + tick + ": rel " + h.relativeVec(npc.position()));
+            });
+        }
+        h.runAfterDelay(1401, h::succeed);
+    }
+
+    private static void flyingNpcReturnsHome(GameTestHelper h) {
+        var npc = npcAtY(h, 0);
+        npc.ai.setMovementType(1);
+        h.runAfterDelay(10, () -> npc.setPos(h.absoluteVec(
+                new net.minecraft.world.phys.Vec3(CENTER.getX() + 0.5 + 6, 3, CENTER.getZ() + 0.5))));
+        int[] home = {-1};
+        h.onEachTick(() -> {
+            if (home[0] < 0 && h.getTick() > 10 && npc.isVeryNearAssignedPlace()) {
+                home[0] = (int) h.getTick();
+            }
+            if (home[0] >= 0 && h.getTick() >= home[0] + 40) {
+                h.assertTrue(npc.isVeryNearAssignedPlace(), "still home: " + npc.position());
+                h.succeed();
+            }
+            if (h.getTick() > 310) {
+                h.fail("never got home: " + npc.position());
+            }
+        });
+    }
+
+    private static void flyingNpcHitsGroundTarget(GameTestHelper h) {
+        var npc = npcAtY(h, 4);
+        npc.advanced.setFactionId(2);
+        npc.ai.setMovementType(1);
+        var pig = NpcRangedGameTests.pig(h, 4, 0);
+        h.onEachTick(() -> {
+            if (npc.getTarget() == null && npc.isAlive()) {
+                npc.setTarget(pig);
+            }
+            if (pig.getHealth() < pig.getMaxHealth() || !pig.isAlive()) {
+                h.succeed();
+            }
+        });
+        h.runAfterDelay(300, () -> h.fail("pig never hurt; npc at " + npc.position() + ", target " + npc.getTarget()));
     }
 }

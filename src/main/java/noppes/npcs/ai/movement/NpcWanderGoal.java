@@ -91,9 +91,17 @@ public final class NpcWanderGoal extends Goal {
             return false;
         }
         x = target.x;
-        y = target.y; // flying NPCs (MovementType 1) pick a height in 2c-4
+        // 1.12.2 EntityAIWander: a flying NPC picks a random height above home, up to 0.75 x WalkingRange
+        y = npc.ai.getMovementType() == 1
+                ? flyingY(npc.getStartYPos(), npc.getRandom().nextFloat(), npc.ai.getWalkingRange())
+                : target.y;
         z = target.z;
         return true;
+    }
+
+    /** The height a flying NPC wanders to: {@code roll} (0..1) of 0.75 x WalkingRange above home. */
+    static double flyingY(double homeY, float roll, int walkingRange) {
+        return homeY + roll * 0.75 * walkingRange;
     }
 
     /** 1.12.2 {@code getNearbyNPC}: a random NPC it may meet, within WalkingRange (7 up and down at most). */
