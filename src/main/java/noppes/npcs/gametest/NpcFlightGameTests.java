@@ -1,0 +1,155 @@
+package noppes.npcs.gametest;
+
+import static noppes.npcs.gametest.NpcCombatGameTests.CENTER;
+import static noppes.npcs.gametest.NpcMovementGameTests.feet;
+import static noppes.npcs.gametest.NpcWorldGameTests.npcAtY;
+
+import java.util.function.Consumer;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.ai.control.MoveControl;
+import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.world.entity.ai.goal.RestrictSunGoal;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.entity.ai.navigation.WaterBoundPathNavigation;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.pathfinder.PathType;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import noppes.npcs.CustomNpcs;
+import noppes.npcs.ai.control.NpcFlyingMoveControl;
+import noppes.npcs.ai.control.NpcFlyingNavigation;
+import noppes.npcs.ai.movement.NpcShelterGoal;
+import noppes.npcs.ai.movement.NpcWaterNavGoal;
+import noppes.npcs.entity.EntityCustomNpc;
+
+/** Flying and swimming GameTests (stage 2c-4), in the combat arena. */
+public final class NpcFlightGameTests {
+
+    static final DeferredRegister<Consumer<GameTestHelper>> FUNCTIONS =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+    static final DeferredRegister<Consumer<GameTestHelper>> LONG =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
+    static {
+        FUNCTIONS.register("movement_type_swaps_navigation", () -> NpcFlightGameTests::movementTypeSwapsNavigation);
+        FUNCTIONS.register("navigation_survives_unrelated_rebuild", () -> NpcFlightGameTests::navigationSurvivesUnrelatedRebuild);
+        FUNCTIONS.register("flyer_and_swimmer_get_no_ground_goals", () -> NpcFlightGameTests::flyerAndSwimmerGetNoGroundGoals);
+        FUNCTIONS.register("swimmer_breathes_and_ignores_currents", () -> NpcFlightGameTests::swimmerBreathesAndIgnoresCurrents);
+    }
+
+    /** An NPC with MovementType 1 (ReturnToStart off) with its feet at relative {@code relY}. */
+    static EntityCustomNpc flyer(GameTestHelper h, double relY) {
+        var npc = npcAtY(h, relY);
+        npc.ai.setMovementType(1);
+        npc.ai.setReturnToStart(false);
+        return npc;
+    }
+
+    /** Water source blocks at feet layers 0-2 for |dx|, |dz| up to 4, stone walls at 5. */
+    static void lake(GameTestHelper h) {
+        for (int y = 0; y < 3; y++) {
+            for (int dx = -5; dx <= 5; dx++) {
+                for (int dz = -5; dz <= 5; dz++) {
+                    boolean wall = Math.abs(dx) == 5 || Math.abs(dz) == 5;
+                    h.setBlock(feet(dx, dz).above(y), wall ? Blocks.STONE : Blocks.WATER);
+                }
+            }
+        }
+    }
+
+    private static void movementTypeSwapsNavigation(GameTestHelper h) {
+        var npc = npcAtY(h, 0);
+        npc.ai.setReturnToStart(false);
+        h.startSequence()
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getNavigation() instanceof GroundPathNavigation, "ground navigation");
+                    h.assertTrue(npc.getMoveControl().getClass() == MoveControl.class, "plain move control");
+                    npc.setPos(h.absoluteVec(new net.minecraft.world.phys.Vec3(1.5, 0, 16.5)));
+                    var path = npc.getNavigation().createPath(h.absolutePos(feet(0, 0)).offset(20, 0, 0).west(15), 0);
+                    h.assertTrue(path != null && path.canReach(), "ground path 20 blocks away");
+                    npc.ai.setMovementType(1);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getNavigation() instanceof NpcFlyingNavigation, "flying navigation");
+                    h.assertTrue(npc.getMoveControl().getClass() == NpcFlyingMoveControl.class, "flying move control");
+                    npc.setPos(h.absoluteVec(new net.minecraft.world.phys.Vec3(1.5, 3, 16.5)));
+                    var path = npc.getNavigation().createPath(h.absolutePos(feet(0, 0)).offset(20, 3, 0).west(15), 0);
+                    h.assertTrue(path != null && path.canReach(), "flying path 20 blocks away");
+                    npc.ai.setMovementType(2);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getNavigation() instanceof WaterBoundPathNavigation, "water navigation");
+                    h.assertTrue(npc.getMoveControl().getClass() == NpcFlyingMoveControl.class, "swimmer move control");
+                    npc.ai.setMovementType(0);
+                })
+                .thenIdle(3)
+                .thenExecute(() -> {
+                    h.assertTrue(npc.getNavigation() instanceof GroundPathNavigation, "ground navigation again");
+                    h.assertTrue(npc.getMoveControl().getClass() == MoveControl.class, "plain move control again");
+                })
+                .thenSucceed();
+    }
+
+    private static void navigationSurvivesUnrelatedRebuild(GameTestHelper h) {
+        var npc = flyer(h, 3);
+        var nav = new net.minecraft.world.entity.ai.navigation.PathNavigation[1];
+        h.startSequence()
+                .thenIdle(4)
+                .thenExecute(() -> {
+                    nav[0] = npc.getNavigation();
+                    h.assertTrue(nav[0] instanceof NpcFlyingNavigation, "flying navigation");
+                    npc.ai.setWalkingRange(7);
+                })
+                .thenIdle(4)
+                .thenExecute(() -> h.assertTrue(npc.getNavigation() == nav[0], "same navigation instance"))
+                .thenSucceed();
+    }
+
+    private static void flyerAndSwimmerGetNoGroundGoals(GameTestHelper h) {
+        var flying = flyer(h, 3);
+        var swimming = npcAtY(h, 3);
+        swimming.ai.setReturnToStart(false);
+        swimming.ai.setMovementType(2);
+        for (var npc : new EntityCustomNpc[] {flying, swimming}) {
+            npc.ai.setDoorInteract(1);
+            npc.ai.setFindShelter(1);
+        }
+        h.startSequence()
+                .thenIdle(4)
+                .thenExecute(() -> {
+                    for (var npc : new EntityCustomNpc[] {flying, swimming}) {
+                        var goals = npc.goalSelector.getAvailableGoals();
+                        h.assertFalse(goals.stream().anyMatch(g -> g.getGoal() instanceof NpcWaterNavGoal), "no water goal");
+                        h.assertFalse(goals.stream().anyMatch(g -> g.getGoal() instanceof OpenDoorGoal), "no door goal");
+                        h.assertFalse(goals.stream().anyMatch(g -> g.getGoal() instanceof RestrictSunGoal), "no restrict-sun goal");
+                        h.assertValueEqual(1L, goals.stream().filter(g -> g.getGoal() instanceof NpcShelterGoal).count(),
+                                "one shelter goal");
+                    }
+                })
+                .thenSucceed();
+    }
+
+    private static void swimmerBreathesAndIgnoresCurrents(GameTestHelper h) {
+        var swimmer = npcAtY(h, 3);
+        swimmer.ai.setMovementType(2);
+        swimmer.ai.setAvoidsWater(true);
+        swimmer.stats.setCanDrown(true);
+        var walker = npcAtY(h, 0);
+        walker.ai.setAvoidsWater(true);
+        walker.stats.setCanDrown(true);
+        h.startSequence()
+                .thenIdle(4)
+                .thenExecute(() -> {
+                    h.assertTrue(swimmer.canBreatheUnderwater(), "swimmer breathes");
+                    h.assertFalse(swimmer.isPushedByFluid(), "swimmer ignores currents");
+                    h.assertValueEqual(0.0f, swimmer.getPathfindingMalus(PathType.WATER), "swimmer water malus");
+                    h.assertFalse(walker.canBreatheUnderwater(), "walker drowns");
+                    h.assertTrue(walker.isPushedByFluid(), "walker is pushed");
+                    h.assertValueEqual(PathType.WATER.getMalus(), walker.getPathfindingMalus(PathType.WATER), "walker water malus");
+                })
+                .thenSucceed();
+    }
+}

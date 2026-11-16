@@ -26,7 +26,11 @@ import net.minecraft.world.entity.ai.goal.BreakDoorGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
 import net.minecraft.world.entity.ai.goal.RestrictSunGoal;
+import net.minecraft.world.entity.ai.control.MoveControl;
 import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.entity.ai.navigation.WaterBoundPathNavigation;
+import noppes.npcs.ai.control.NpcFlyingMoveControl;
+import noppes.npcs.ai.control.NpcFlyingNavigation;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.LevelReader;
@@ -265,10 +269,16 @@ public class EntityCustomNpc extends PathfinderMob {
         if (isKilled()) { // 1.12.2 updateTasks: a killed NPC gets no goals at all
             return;
         }
+        swapNavigation();
         // 1.12.2 order: water, return, (follow), watch-closest, look, then the combat response.
-        goalSelector.addGoal(0, new NpcWaterNavGoal(this));
+        int movementType = ai.getMovementType();
+        if (movementType == 0) {
+            goalSelector.addGoal(0, new NpcWaterNavGoal(this));
+        }
         // 1.12.2 DataAI.setAvoidsWater: on keeps the vanilla water malus, off walks through water freely.
-        setPathfindingMalus(PathType.WATER, ai.isAvoidsWater() ? PathType.WATER.getMalus() : 0.0f);
+        // Swimmers path only through water (vanilla WaterAnimal sets 0 as well).
+        setPathfindingMalus(PathType.WATER,
+                movementType != 2 && ai.isAvoidsWater() ? PathType.WATER.getMalus() : 0.0f);
         returnGoal = new NpcReturnGoal(this);
         goalSelector.addGoal(1, returnGoal);
         int standing = ai.getStandingType();
@@ -294,6 +304,43 @@ public class EntityCustomNpc extends PathfinderMob {
         if (movingGoal != null) {
             goalSelector.addGoal(10, movingGoal);
         }
+    }
+
+    /**
+     * 1.12.2 {@code updateTasks()} navigator swap: MovementType 0 walks, 1 flies, 2 swims. The navigation is
+     * replaced only when its kind changes, so a path in progress survives unrelated rebuilds. Sets the NPC's
+     * own {@code navigation} field, never {@code getNavigation()} (the mount's while this NPC steers it).
+     */
+    private void swapNavigation() {
+        int type = ai.getMovementType();
+        boolean right = switch (type) {
+            case 1 -> navigation instanceof NpcFlyingNavigation;
+            case 2 -> navigation instanceof WaterBoundPathNavigation;
+            default -> navigation instanceof GroundPathNavigation;
+        };
+        if (right) {
+            return;
+        }
+        navigation.stop();
+        switch (type) {
+            case 1 -> {
+                navigation = new NpcFlyingNavigation(this, level());
+                moveControl = new NpcFlyingMoveControl(this);
+            }
+            case 2 -> {
+                navigation = new WaterBoundPathNavigation(this, level());
+                moveControl = new NpcFlyingMoveControl(this);
+            }
+            default -> {
+                navigation = new GroundPathNavigation(this, level());
+                moveControl = new MoveControl(this);
+            }
+        }
+    }
+
+    /** 1.12.2 {@code canFly()}: MovementType above 0, swimmers included. Null-safe: the constructor may call it. */
+    public boolean canFly() {
+        return ai != null && ai.getMovementType() > 0;
     }
 
     /**
@@ -1696,7 +1743,13 @@ public class EntityCustomNpc extends PathfinderMob {
 
     @Override
     public boolean canBreatheUnderwater() {
-        return stats != null && !stats.canDrown();
+        return (ai != null && ai.getMovementType() == 2) || (stats != null && !stats.canDrown());
+    }
+
+    /** Swimmers ignore currents (1.12.2 isPushedByWater). Null-safe: the constructor calls it. */
+    @Override
+    public boolean isPushedByFluid() {
+        return (ai == null || ai.getMovementType() != 2) && super.isPushedByFluid();
     }
 
     @Override

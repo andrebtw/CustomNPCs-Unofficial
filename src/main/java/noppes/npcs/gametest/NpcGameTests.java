@@ -107,6 +107,8 @@ public final class NpcGameTests {
         NpcMovementGameTests.LONG.register(modBus);
         NpcMovementGameTests.SLOW.register(modBus);
         NpcWorldGameTests.FUNCTIONS.register(modBus);
+        NpcFlightGameTests.FUNCTIONS.register(modBus);
+        NpcFlightGameTests.LONG.register(modBus);
         NpcWorldGameTests.LONG.register(modBus);
         NpcWorldGameTests.NO_GRIEFING.register(modBus);
         NpcWorldGameTests.NOON.register(modBus);
@@ -135,6 +137,9 @@ public final class NpcGameTests {
         registerAll(event, NpcMovementGameTests.SLOW,
                 new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.SLOW_TICKS, 0, true));
         registerAll(event, NpcWorldGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcFlightGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcFlightGameTests.LONG,
+                new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
         registerAll(event, NpcWorldGameTests.LONG,
                 new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
         Holder<TestEnvironmentDefinition> noGriefing = event.registerEnvironment(
