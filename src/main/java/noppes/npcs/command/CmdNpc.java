@@ -1,7 +1,5 @@
 package noppes.npcs.command;
 
-import com.mojang.brigadier.StringReader;
-import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -27,34 +25,19 @@ public final class CmdNpc {
     private static final DynamicCommandExceptionType NOT_FOUND =
             new DynamicCommandExceptionType(name -> Component.literal("Npc \"" + name + "\" was not found"));
 
-    /**
-     * One word up to the next space, or a quoted name. Unlike Brigadier's {@code string()} an unquoted
-     * word may hold any character, so {@code Bob%Smith} (the {@code %} spelling of a space) works.
-     */
-    private static final ArgumentType<String> NAME = reader -> {
-        if (reader.canRead() && StringReader.isQuotedStringStart(reader.peek())) {
-            return reader.readQuotedString();
-        }
-        int start = reader.getCursor();
-        while (reader.canRead() && reader.peek() != ' ') {
-            reader.skip();
-        }
-        return reader.getString().substring(start, reader.getCursor());
-    };
-
     private CmdNpc() {}
 
     public static LiteralArgumentBuilder<CommandSourceStack> build() {
         return Commands.literal("npc")
                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
-                .then(Commands.argument("name", NAME)
+                .then(Commands.argument("name", NpcNameArgument.npcName())
                         .then(Commands.literal("create").executes(c -> create(c.getSource(), name(c))))
                         .then(Commands.literal("delete").executes(c -> delete(c.getSource(), name(c))))
                         .then(Commands.literal("reset").executes(c -> reset(c.getSource(), name(c)))));
     }
 
     private static String name(CommandContext<CommandSourceStack> context) {
-        return context.getArgument("name", String.class);
+        return NpcNameArgument.getName(context, "name");
     }
 
     /** The NPC's name equals {@code arg} ignoring case, with {@code _} and {@code %} in {@code arg} meaning a space. */

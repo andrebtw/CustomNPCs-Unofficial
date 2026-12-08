@@ -32,6 +32,7 @@ public final class CustomNpcs {
         NpcItems.init();
         NpcAttachments.init();
         NpcRegistries.register(modBus);
+        noppes.npcs.command.NpcNameArgument.register(modBus);
         modBus.addListener(NpcEntities::registerAttributes);
         if (GameTestHooks.isGametestEnabled()) {
             NpcGameTests.register(modBus);

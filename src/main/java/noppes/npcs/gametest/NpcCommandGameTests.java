@@ -38,6 +38,7 @@ public final class NpcCommandGameTests {
         FUNCTIONS.register("npc_unknown_name_fails", () -> NpcCommandGameTests::npcUnknownNameFails);
         FUNCTIONS.register("npc_reset_restores_health", () -> NpcCommandGameTests::npcResetRestoresHealth);
         FUNCTIONS.register("npc_command_needs_gamemaster", () -> NpcCommandGameTests::npcCommandNeedsGamemaster);
+        FUNCTIONS.register("command_tree_can_be_synced_to_clients", () -> NpcCommandGameTests::commandTreeCanBeSyncedToClients);
         FUNCTIONS.register("help_lists_npc_subcommands", () -> NpcCommandGameTests::helpListsNpcSubcommands);
     }
 
@@ -158,6 +159,32 @@ public final class NpcCommandGameTests {
         h.assertTrue(gm.messages().contains("npc: NPC operation"), "npc line at gamemaster: " + gm.messages());
         npc.discard();
         h.succeed();
+    }
+
+    /**
+     * {@code Commands.sendCommands} packs every argument node with {@code ArgumentTypeInfos.unpack}, which
+     * throws for an argument type nobody registered. Mock players never get the packet, so check the tree.
+     */
+    private static void commandTreeCanBeSyncedToClients(GameTestHelper h) {
+        var root = h.getLevel().getServer().getCommands().getDispatcher().getRoot();
+        List<String> bad = new ArrayList<>();
+        collectUnsyncable(root.getChild("noppes"), bad);
+        h.assertTrue(root.getChild("noppes") != null, "/noppes is registered");
+        h.assertTrue(bad.isEmpty(), "argument types the client cannot be told about: " + bad);
+        h.succeed();
+    }
+
+    private static void collectUnsyncable(com.mojang.brigadier.tree.CommandNode<CommandSourceStack> node, List<String> bad) {
+        if (node instanceof com.mojang.brigadier.tree.ArgumentCommandNode<CommandSourceStack, ?> arg) {
+            try {
+                net.minecraft.commands.synchronization.ArgumentTypeInfos.unpack(arg.getType());
+            } catch (IllegalArgumentException e) {
+                bad.add(arg.getName() + " " + arg.getType().getClass());
+            }
+        }
+        for (var child : node.getChildren()) {
+            collectUnsyncable(child, bad);
+        }
     }
 
     private static void helpListsNpcSubcommands(GameTestHelper h) {
