@@ -326,23 +326,36 @@ public final class NpcCommandGameTests {
         h.succeed();
     }
 
+    /**
+     * Like {@code GameTestHelper.makeMockServerPlayerInLevel}, whose player is hardwired to creative (and
+     * so is never aggressed by a faction); this one is a survival player.
+     */
+    private static ServerPlayer survivalServerPlayer(GameTestHelper h) {
+        var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "test-survival-player"), false);
+        var player = new ServerPlayer(h.getLevel().getServer(), h.getLevel(), cookie.gameProfile(), cookie.clientInformation()) {
+            @Override
+            public net.minecraft.world.level.GameType gameMode() {
+                return net.minecraft.world.level.GameType.SURVIVAL;
+            }
+        };
+        var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
+        new io.netty.channel.embedded.EmbeddedChannel(connection);
+        h.getLevel().getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
+        return player;
+    }
+
     private static void factionPointsChangeNpcAttitude(GameTestHelper h) {
         var npc = NpcCombatGameTests.npc(h, 3, 0);
-        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        ServerPlayer player = survivalServerPlayer(h);
         try {
-            // The mock server player is always creative, and creative players are never aggressed
-            // (FactionChecks.isAggressiveToPlayer), so the attitude is read through the non-gated checks.
             npc.advanced.setFactionId(1);
             var id = target(player, "FacC");
             var set = run(h, source(), "noppes faction " + id + " 1 set 0");
             h.assertValueEqual(1, set.result(), "set result: " + set.error());
-            h.assertFalse(FactionChecks.isNeutralToPlayer(npc.getFaction(), player), "not neutral at 0 points");
-            h.assertTrue(npc.getFaction().isAggressiveAt(player.getData(NpcAttachments.FACTION_POINTS).get(npc.getFaction())),
-                    "aggressive at 0 points");
+            h.assertTrue(FactionChecks.isAggressiveToPlayer(npc.getFaction(), player), "aggressive at 0 points");
             run(h, source(), "noppes faction " + id + " 1 reset");
-            h.assertTrue(FactionChecks.isNeutralToPlayer(npc.getFaction(), player), "neutral again at the default");
-            h.assertFalse(npc.getFaction().isAggressiveAt(player.getData(NpcAttachments.FACTION_POINTS).get(npc.getFaction())),
-                    "not aggressive at the default");
+            h.assertFalse(FactionChecks.isAggressiveToPlayer(npc.getFaction(), player), "not aggressive at the default");
         } finally {
             npc.discard();
             h.getLevel().getServer().getPlayerList().remove(player);
