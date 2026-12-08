@@ -52,6 +52,12 @@ public final class NpcCommandGameTests {
         FUNCTIONS.register("faction_add_subtract_set_reset_drop", () -> NpcCommandGameTests::factionAddSubtractSetResetDrop);
         FUNCTIONS.register("faction_by_id_or_name", () -> NpcCommandGameTests::factionByIdOrName);
         FUNCTIONS.register("faction_points_change_npc_attitude", () -> NpcCommandGameTests::factionPointsChangeNpcAttitude);
+        FUNCTIONS.register("slay_mobs_spares_animals_players_npcs", () -> NpcCommandGameTests::slayMobsSparesAnimalsPlayersNpcs);
+        FUNCTIONS.register("slay_animals_spares_tame_and_horses", () -> NpcCommandGameTests::slayAnimalsSparesTameAndHorses);
+        FUNCTIONS.register("slay_npcs_and_type_ids", () -> NpcCommandGameTests::slayNpcsAndTypeIds);
+        FUNCTIONS.register("slay_items_and_orbs", () -> NpcCommandGameTests::slayItemsAndOrbs);
+        FUNCTIONS.register("slay_unknown_type_removes_nothing", () -> NpcCommandGameTests::slayUnknownTypeRemovesNothing);
+        FUNCTIONS.register("slay_spares_entities_outside_range", () -> NpcCommandGameTests::slaySparesEntitiesOutsideRange);
     }
 
     private NpcCommandGameTests() {}
@@ -360,6 +366,102 @@ public final class NpcCommandGameTests {
             npc.discard();
             h.getLevel().getServer().getPlayerList().remove(player);
         }
+        h.succeed();
+    }
+
+    // ---- slay: entities sit within 4 blocks of the centre; the range is 6 to 8 (at most 12) so tests in
+    // the shared level never reach each other's entities.
+
+    private static <T extends net.minecraft.world.entity.Entity> T spawnAt(GameTestHelper h, EntityType<T> type, double dx, double dy, double dz) {
+        return h.spawn(type, NpcCombatGameTests.offset(dx, dz).add(0, dy, 0));
+    }
+
+    private static void slayMobsSparesAnimalsPlayersNpcs(GameTestHelper h) {
+        var zombie = spawnAt(h, EntityType.ZOMBIE, 3, 0, 0);
+        var ghast = spawnAt(h, EntityType.GHAST, -4, 2, 0);
+        var pig = spawnAt(h, EntityType.PIG, 2, 0, 0);
+        var npc = NpcCombatGameTests.npc(h, -2, 0);
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        player.setPos(h.absoluteVec(NpcCombatGameTests.offset(0, 3)));
+        try {
+            var run = run(h, source(), "noppes slay mobs 8");
+            h.assertValueEqual(2, run.result(), "result: " + run.error());
+            h.assertValueEqual(List.of("2 entities deleted"), run.messages(), "messages");
+            h.assertTrue(zombie.isRemoved(), "zombie removed");
+            h.assertTrue(ghast.isRemoved(), "ghast removed");
+            h.assertFalse(pig.isRemoved(), "pig stays");
+            h.assertFalse(npc.isRemoved(), "npc stays");
+            h.assertFalse(player.isRemoved(), "player stays");
+        } finally {
+            pig.discard();
+            npc.discard();
+            h.getLevel().getServer().getPlayerList().remove(player);
+        }
+        h.succeed();
+    }
+
+    private static void slayAnimalsSparesTameAndHorses(GameTestHelper h) {
+        var pig = spawnAt(h, EntityType.PIG, 2, 0, 0);
+        var wolf = spawnAt(h, EntityType.WOLF, -2, 0, 0);
+        var horse = spawnAt(h, EntityType.HORSE, 0, 0, 3);
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        try {
+            wolf.tame(player);
+            var run = run(h, source(), "noppes slay animals 8");
+            h.assertValueEqual(1, run.result(), "result: " + run.error());
+            h.assertTrue(pig.isRemoved(), "pig removed");
+            h.assertFalse(wolf.isRemoved(), "tame wolf stays");
+            h.assertFalse(horse.isRemoved(), "horse stays");
+        } finally {
+            wolf.discard();
+            horse.discard();
+            h.getLevel().getServer().getPlayerList().remove(player);
+        }
+        h.succeed();
+    }
+
+    private static void slayNpcsAndTypeIds(GameTestHelper h) {
+        var a = NpcCombatGameTests.npc(h, 2, 0);
+        var b = NpcCombatGameTests.npc(h, 4, 0);
+        var cow = spawnAt(h, EntityType.COW, -2, 0, 0);
+        var byId = run(h, source(), "noppes slay cow 8");
+        h.assertValueEqual(1, byId.result(), "cow result: " + byId.error());
+        h.assertTrue(cow.isRemoved(), "cow removed");
+        h.assertFalse(a.isRemoved() || b.isRemoved(), "npcs stay without 'npcs'");
+        var npcs = run(h, source(), "noppes slay npcs 8");
+        h.assertValueEqual(2, npcs.result(), "npcs result: " + npcs.error());
+        h.assertTrue(a.isRemoved() && b.isRemoved(), "both npcs removed");
+        h.succeed();
+    }
+
+    private static void slayItemsAndOrbs(GameTestHelper h) {
+        var item = spawnAt(h, EntityType.ITEM, 2, 0, 0);
+        item.setItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE));
+        var orb = spawnAt(h, EntityType.EXPERIENCE_ORB, 2, 0, 1);
+        var run = run(h, source(), "noppes slay items xporbs 8");
+        h.assertValueEqual(2, run.result(), "result: " + run.error());
+        h.assertTrue(item.isRemoved(), "item removed");
+        h.assertTrue(orb.isRemoved(), "orb removed");
+        h.succeed();
+    }
+
+    private static void slayUnknownTypeRemovesNothing(GameTestHelper h) {
+        var zombie = spawnAt(h, EntityType.ZOMBIE, 2, 0, 0);
+        var run = run(h, source(), "noppes slay zombi 8");
+        h.assertValueEqual("Unknown type zombi", run.error(), "error");
+        h.assertFalse(zombie.isRemoved(), "zombie stays");
+        zombie.discard();
+        h.succeed();
+    }
+
+    private static void slaySparesEntitiesOutsideRange(GameTestHelper h) {
+        var near = spawnAt(h, EntityType.ZOMBIE, 3, 0, 0);
+        var far = spawnAt(h, EntityType.ZOMBIE, 12, 0, 0);
+        var run = run(h, source(), "noppes slay zombie 6");
+        h.assertValueEqual(1, run.result(), "result: " + run.error());
+        h.assertTrue(near.isRemoved(), "near removed");
+        h.assertFalse(far.isRemoved(), "far stays");
+        far.discard();
         h.succeed();
     }
 }

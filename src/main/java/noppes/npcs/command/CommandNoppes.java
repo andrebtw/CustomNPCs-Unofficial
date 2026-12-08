@@ -35,7 +35,9 @@ public final class CommandNoppes {
                     new String[] {"subtract", "Subtract points"},
                     new String[] {"set", "Set points"},
                     new String[] {"reset", "Reset points to default"},
-                    new String[] {"drop", "Drop relationship"}))));
+                    new String[] {"drop", "Drop relationship"})),
+            new HelpEntry("slay", "Kills given entity within range. Also has all, mobs, animal options. Can have multiple types",
+                    List.of())));
 
     private static final DynamicCommandExceptionType UNKNOWN =
             new DynamicCommandExceptionType(name -> Component.literal("Unknown command " + name));
@@ -55,7 +57,8 @@ public final class CommandNoppes {
                         .executes(CommandNoppes::help)
                         .then(Commands.argument("command", StringArgumentType.word()).executes(CommandNoppes::helpFor)))
                 .then(CmdNpc.build())
-                .then(CmdFaction.build()));
+                .then(CmdFaction.build())
+                .then(CmdSlay.build()));
     }
 
     private static boolean allowed(CommandSourceStack source) {
