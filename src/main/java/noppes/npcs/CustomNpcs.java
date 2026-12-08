@@ -27,6 +27,9 @@ public final class CustomNpcs {
     public static final String MODID = "customnpcs";
     public static final Logger LOGGER = LogUtils.getLogger();
 
+    /** 1.12.2 {@code freezeNPCs}: while true, NPCs neither think nor take damage. Not saved; cleared on server start. */
+    public static volatile boolean freezeNpcs = false;
+
     public CustomNpcs(IEventBus modBus, ModContainer container) {
         NpcEntities.init();
         NpcItems.init();
@@ -51,6 +54,7 @@ public final class CustomNpcs {
 
     @SubscribeEvent
     public void onServerStarting(ServerStartingEvent event) {
+        freezeNpcs = false; // not saved: a singleplayer session can open several worlds
         LOGGER.info("Custom NPCs: server starting");
     }
 }

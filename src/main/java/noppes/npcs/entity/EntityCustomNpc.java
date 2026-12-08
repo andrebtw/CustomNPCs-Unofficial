@@ -1264,6 +1264,9 @@ public class EntityCustomNpc extends PathfinderMob {
             dead = false;
         }
         if (!level().isClientSide()) {
+            if (noppes.npcs.CustomNpcs.freezeNpcs) {
+                return; // 1.12.2 onLivingUpdate: frozen NPCs do nothing at all (no goals, movement, gravity, regen)
+            }
             // 1.12.2 onLivingUpdate: health 0 enters the killed state; health back above 0 resets
             if (getHealth() <= 0.0f && !isKilled()) {
                 removeAllEffects();
@@ -1308,6 +1311,9 @@ public class EntityCustomNpc extends PathfinderMob {
      */
     @Override
     public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+        if (noppes.npcs.CustomNpcs.freezeNpcs && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            return false; // 1.12.2: frozen NPCs refuse damage (ruling 7: except void and /kill)
+        }
         if (tacticRefusesDamage()) {
             return false;
         }

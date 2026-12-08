@@ -102,6 +102,7 @@ public final class NpcGameTests {
         FUNCTIONS.register(modBus);
         NpcCombatGameTests.FUNCTIONS.register(modBus);
         NpcCommandGameTests.FUNCTIONS.register(modBus);
+        NpcCommandGameTests.FROZEN.register(modBus);
         NpcDeathGameTests.FUNCTIONS.register(modBus);
         NpcRangedGameTests.FUNCTIONS.register(modBus);
         NpcMovementGameTests.FUNCTIONS.register(modBus);
@@ -156,6 +157,11 @@ public final class NpcGameTests {
         registerAll(event, NpcDeathGameTests.MIDNIGHT, midnight);
         registerAll(event, NpcWorldGameTests.NOON, noon);
         registerAll(event, NpcWorldGameTests.MIDNIGHT, midnight);
+        // The freeze flag is server-wide: its own environment is its own batch, run alone.
+        registerAll(event, NpcCommandGameTests.FROZEN, new TestData<>(
+                event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "frozen"),
+                        new TestEnvironmentDefinition.AllOf()),
+                NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
         registerAll(event, NpcWorldGameTests.RAIN, arenaAt(event, "rain", 6000, TestEnvironmentDefinition.Weather.Type.RAIN));
     }
 

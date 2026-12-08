@@ -37,7 +37,12 @@ public final class NpcCommandGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> FUNCTIONS =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /** Tests that set the server-wide freeze flag: they run in their own environment, so no other test runs meanwhile. */
+    static final DeferredRegister<Consumer<GameTestHelper>> FROZEN =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     static {
+        FROZEN.register("freeze_stops_ai_and_damage", () -> NpcCommandGameTests::freezeStopsAiAndDamage);
         FUNCTIONS.register("npc_create_spawns_named_npc_centred", () -> NpcCommandGameTests::npcCreateSpawnsNamedNpcCentred);
         FUNCTIONS.register("npc_lookup_picks_nearest", () -> NpcCommandGameTests::npcLookupPicksNearest);
         FUNCTIONS.register("npc_unknown_name_fails", () -> NpcCommandGameTests::npcUnknownNameFails);
@@ -463,5 +468,63 @@ public final class NpcCommandGameTests {
         h.assertFalse(far.isRemoved(), "far stays");
         far.discard();
         h.succeed();
+    }
+
+    private static boolean moved(EntityCustomNpc npc, Vec3 from) {
+        return npc.position().distanceTo(from) > 0.01;
+    }
+
+    /**
+     * The freeze flag is server-wide and this test is alone in its batch. Every result is computed first and
+     * the flag is cleared before anything is asserted, so a failure cannot leave NPCs frozen.
+     */
+    private static void freezeStopsAiAndDamage(GameTestHelper h) {
+        var wanderer = NpcMovementGameTests.wanderer(h, 0, 0, 6);
+        var high = h.spawn(NpcEntities.CUSTOM_NPC.get(), NpcCombatGameTests.offset(4, 0).add(0, 3, 0));
+        high.ai.setReturnToStart(false);
+        var freeze = new CommandRun[1];
+        var wandererAt = new Vec3[1];
+        var highAt = new Vec3[1];
+        var results = new Object[5];
+        h.runAfterDelay(5, () -> {
+            freeze[0] = run(h, source(), "noppes config freezenpcs true");
+            wandererAt[0] = wanderer.position();
+            highAt[0] = high.position();
+        });
+        h.runAfterDelay(60, () -> {
+            try {
+                results[0] = moved(wanderer, wandererAt[0]);
+                results[1] = moved(high, highAt[0]);
+                results[2] = wanderer.hurtServer(h.getLevel(), h.getLevel().damageSources().generic(), 5);
+            } finally {
+                results[3] = run(h, source(), "noppes config freezenpcs false");
+            }
+            results[4] = run(h, source(), "noppes config freezenpcs");
+        });
+        var fell = new Object[2];
+        h.runAfterDelay(61, () -> {
+            run(h, source(), "noppes config freezenpcs true");
+            try {
+                fell[0] = high.hurtServer(h.getLevel(), h.getLevel().damageSources().fellOutOfWorld(), 5);
+            } finally {
+                run(h, source(), "noppes config freezenpcs false");
+            }
+        });
+        h.runAfterDelay(100, () -> {
+            CustomNpcs.freezeNpcs = false; // never leave the flag set, whatever failed above
+            double feet = high.getY() - h.absoluteVec(NpcCombatGameTests.offset(4, 0)).y;
+            wanderer.discard();
+            high.discard();
+            h.assertValueEqual(1, freeze[0].result(), "freeze result: " + freeze[0].error());
+            h.assertValueEqual("FrozenNPCs is now true", freeze[0].messages().get(0), "freeze reply");
+            h.assertValueEqual(false, results[0], "wanderer moved while frozen");
+            h.assertValueEqual(false, results[1], "high NPC moved while frozen");
+            h.assertValueEqual(false, results[2], "generic damage while frozen");
+            h.assertValueEqual("FrozenNPCs is now false", ((CommandRun) results[3]).messages().get(0), "unfreeze reply");
+            h.assertValueEqual("Frozen NPCs: false", ((CommandRun) results[4]).messages().get(0), "query reply");
+            h.assertValueEqual(true, fell[0], "void damage while frozen");
+            h.assertTrue(feet <= 0.1, "the high NPC fell after unfreezing, feet at rel " + feet);
+            h.succeed();
+        });
     }
 }
