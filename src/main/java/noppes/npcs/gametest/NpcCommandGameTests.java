@@ -41,7 +41,17 @@ public final class NpcCommandGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> FROZEN =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /** Tests that need more than the arena's 400 ticks. */
+    static final DeferredRegister<Consumer<GameTestHelper>> LONG =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     static {
+        LONG.register("data_merge_moving_state_wanders", () -> NpcCommandGameTests::dataMergeMovingStateWanders);
+        FUNCTIONS.register("data_merge_movement_type_flies", () -> NpcCommandGameTests::dataMergeMovementTypeFlies);
+        FUNCTIONS.register("summon_with_ai_nbt_flies", () -> NpcCommandGameTests::summonWithAiNbtFlies);
+        FUNCTIONS.register("data_merge_keeps_health_and_home", () -> NpcCommandGameTests::dataMergeKeepsHealthAndHome);
+        FUNCTIONS.register("exit_configured_npc_fights", () -> NpcCommandGameTests::exitConfiguredNpcFights);
+        FUNCTIONS.register("exit_configured_npc_round_trip", () -> NpcCommandGameTests::exitConfiguredNpcRoundTrip);
         FROZEN.register("freeze_stops_ai_and_damage", () -> NpcCommandGameTests::freezeStopsAiAndDamage);
         FUNCTIONS.register("npc_create_spawns_named_npc_centred", () -> NpcCommandGameTests::npcCreateSpawnsNamedNpcCentred);
         FUNCTIONS.register("npc_lookup_picks_nearest", () -> NpcCommandGameTests::npcLookupPicksNearest);
@@ -526,5 +536,122 @@ public final class NpcCommandGameTests {
             h.assertTrue(feet <= 0.1, "the high NPC fell after unfreezing, feet at rel " + feet);
             h.succeed();
         });
+    }
+
+    // ---- Stage 2 exit: an NPC placed like the wand does, configured by command and by NBT.
+
+    /** An NPC placed the way the wand places it: standing on the block under the arena centre. */
+    private static EntityCustomNpc wandNpc(GameTestHelper h) {
+        return noppes.npcs.entity.NpcSpawner.spawnAt(h.getLevel(), h.absolutePos(CENTER).below(), 0f);
+    }
+
+    private static CommandRun merge(GameTestHelper h, EntityCustomNpc npc, String nbt) {
+        var run = run(h, h.relativeVec(npc.position()), "data merge entity " + npc.getStringUUID() + " " + nbt);
+        h.assertTrue(run.error() == null, "data merge " + nbt + ": " + run.error());
+        return run;
+    }
+
+    private static void dataMergeMovingStateWanders(GameTestHelper h) {
+        var npc = wandNpc(h);
+        Vec3 start = npc.position();
+        double[] max = {0};
+        h.onEachTick(() -> {
+            long tick = h.getTick();
+            if (tick == 5) {
+                merge(h, npc, "{MovingState:1,WalkingRange:5,MovingPause:0b}");
+            }
+            if (tick >= 10) {
+                double dx = npc.getX() - start.x;
+                double dz = npc.getZ() - start.z;
+                double d = Math.sqrt(dx * dx + dz * dz);
+                max[0] = Math.max(max[0], d);
+                h.assertTrue(d <= 6.5, "stays within 6.5 blocks of its start: " + d);
+            }
+        });
+        h.runAfterDelay(1200, () -> {
+            npc.discard();
+            h.assertTrue(max[0] > 1.5, "wandered off its spot: " + max[0]);
+            h.succeed();
+        });
+    }
+
+    private static void dataMergeMovementTypeFlies(GameTestHelper h) {
+        var npc = wandNpc(h);
+        h.runAfterDelay(5, () -> merge(h, npc, "{MovementType:1}"));
+        h.runAfterDelay(8, () -> {
+            boolean flies = npc.getNavigation() instanceof noppes.npcs.ai.control.NpcFlyingNavigation;
+            npc.discard();
+            h.assertTrue(flies, "flying navigation after the merge");
+            h.succeed();
+        });
+    }
+
+    private static void summonWithAiNbtFlies(GameTestHelper h) {
+        var run = run(h, source(), "summon customnpcs:customnpc ~ ~3 ~ {MovementType:1,ReturnToStart:0b}");
+        h.assertValueEqual(1, run.result(), "summon result: " + run.error());
+        var found = h.getLevel().getEntitiesOfClass(EntityCustomNpc.class, AABB.ofSize(h.absoluteVec(source()), 6, 12, 6));
+        h.assertValueEqual(1, found.size(), "one summoned NPC");
+        var npc = found.get(0);
+        double baseY = h.absoluteVec(source()).y;
+        for (int t = 20; t <= 100; t++) {
+            int tick = t;
+            h.runAfterDelay(t, () -> h.assertTrue(npc.getY() - baseY >= 2.5, "still airborne at tick " + tick + ": rel y " + (npc.getY() - baseY)));
+        }
+        h.runAfterDelay(101, () -> {
+            npc.discard();
+            h.succeed();
+        });
+    }
+
+    private static void dataMergeKeepsHealthAndHome(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 0, 0);
+        var home = h.absolutePos(CENTER.east(3));
+        npc.ai.setStartPos(home);
+        npc.setHealth(8f);
+        h.assertValueEqual(20f, npc.getMaxHealth(), "max health");
+        merge(h, npc, "{AggroRange:20}");
+        float health = npc.getHealth();
+        var start = npc.ai.getStartPos();
+        int aggro = npc.stats.getAggroRange();
+        npc.discard();
+        h.assertValueEqual(8f, health, "health kept");
+        h.assertValueEqual(home, start, "start pos kept");
+        h.assertValueEqual(20, aggro, "aggro range merged");
+        h.succeed();
+    }
+
+    /** The configuration both exit tests use: renamed, homed, and made hostile by command and by NBT. */
+    private static EntityCustomNpc configureExitNpc(GameTestHelper h, String name) {
+        var npc = wandNpc(h);
+        String old = npc.display.getName().replace(' ', '_');
+        Vec3 at = h.relativeVec(npc.position());
+        h.assertValueEqual(1, run(h, at, "noppes npc " + old + " name " + name).result(), "rename");
+        h.assertValueEqual(1, run(h, at, "noppes npc " + name + " home ~ ~ ~").result(), "home");
+        merge(h, npc, "{FactionID:2,ChanceBlockDamage:0f}");
+        return npc;
+    }
+
+    private static void exitConfiguredNpcFights(GameTestHelper h) {
+        var npc = configureExitNpc(h, "ExitGuardFight");
+        var player = TestPlayer.spawn(h, net.minecraft.world.level.GameType.SURVIVAL, NpcCombatGameTests.offset(4, 0));
+        h.succeedWhen(() -> {
+            h.assertFalse(player.hits.isEmpty(), "the configured NPC hurt the survival player");
+            player.discard();
+            npc.discard();
+        });
+    }
+
+    private static void exitConfiguredNpcRoundTrip(GameTestHelper h) {
+        var npc = configureExitNpc(h, "ExitGuardTrip");
+        merge(h, npc, "{MovingState:1}");
+        var copy = NpcGameTests.loadNpc(h, NpcGameTests.saveNpc(h, npc));
+        var start = npc.ai.getStartPos();
+        npc.discard();
+        h.assertValueEqual("ExitGuardTrip", copy.display.getName(), "name");
+        h.assertTrue(start != null, "the home command set a start pos");
+        h.assertValueEqual(start, copy.ai.getStartPos(), "start pos");
+        h.assertValueEqual(1, copy.ai.getMovingType(), "MovingState");
+        h.assertValueEqual(2, copy.advanced.getFactionId(), "faction");
+        h.succeed();
     }
 }

@@ -214,7 +214,10 @@ the target, round trip of a stuck shot).
   smoothly with no client jitter and faces where it flies; it hovers in place when idle; it lands on its home spot; a
   swimming NPC moves smoothly underwater and does not bob up; a swimmer on land sinks slowly to the ground; an NPC
   pressed against a ladder does not climb it; a flying NPC in a 3-high room stays inside while wandering; a flyer
-  clicked mid-flight drifts 1-3 blocks before stopping (1.12.2, kept)).
+  clicked mid-flight drifts 1-3 blocks before stopping (1.12.2, kept)); 2d-1 (`/noppes` tab-completes its
+  subcommands, NPC names, faction ids and names, and slay types; an NPC made with `/noppes npc Bob create` appears
+  centred on your block; `/noppes config freezenpcs true` stops NPCs in place with no client jitter; a frozen NPC
+  shows no visual glitch in its limbs or animation, since the frozen `aiStep` skips the limb animation update).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -338,19 +341,80 @@ roof; minor test readability and import order nits. Known flakes (one-off, passe
 settings (stage 4), the client-side model and animation parts (stage 4), and the open manual `runClient` checks
 below.
 
-1. Copy bucket A (`constants`, `markovnames`).
-2. `EntityCustomNpc extends PathfinderMob`, entity type, attributes, spawn egg.
+**2d-1 ✅ (plan `docs/superpowers/plans/2026-11-16-stage-2d1-noppes-command.md`):** the `/noppes` command in
+`noppes.npcs.command`. `help [command]` lists the ported subcommands the sender may use. `npc <name> create | delete |
+reset | home [pos] | name <text>` finds NPCs through the registered `NpcNameArgument` (`string()` rejects `%`).
+`faction <players> <faction> add | subtract | set | reset | drop [points]` edits the points of online players.
+`slay <types...> [range]` removes entities without drops. `config freezenpcs [true|false]` freezes every NPC. The
+wand and the command share `NpcSpawner.spawnAt`. Not ported: `npc owner` (needs roles), `npc visible` (needs the stage 4
+renderer), `clone` (2d-2), `dialog`, `quest`, `script`, `scene`, `schematics`, `mark`, `players`, `dimensions`,
+`heapanalyzer`, and every `config` subcommand except `freezenpcs`.
+User rulings (2026-11-16, all eight approved): (1) every subcommand except `help` needs gamemaster level 2, as the wand
+does; 1.12.2 let any creative player count as level 2, and the `NoppesCommandOpOnly` config waits for the config port;
+(2) `<name>` is one word or a quoted name, matched ignoring case, with `_` or `%` standing for a space; the nearest match
+within 80 blocks in the source's level is used; (3) `npc create` centres the NPC on the source's block (1.12.2 used the
+block corner) with yaw 0 and spawn reason `COMMAND`, and turns `%` into a space; (4) `npc home` also sets the home
+dimension to the NPC's level, so an NPC whose `HomeDimension` points elsewhere does not teleport to coordinates meant
+for this dimension; (5) faction `add` and `subtract` apply the signed amount and clamp the total at 0, `set` clamps at
+0, `reset` stores the faction default, `drop` removes the entry, `<faction>` is an id first and then a name, players are
+online players only (selectors work), and each subcommand replies once per player; (6) `slay` takes type words
+(`all`, `mobs`, `animals`, `items`, `xporbs`, `npcs`, or an entity type id) and an optional range (default 120),
+never removes players or tamed pets, spares horses with `animals`, removes NPCs only with `npcs`, and errors on an
+unknown type; (7) `freezenpcs` is not saved and is cleared on `ServerStartingEvent`; a frozen NPC runs no `aiStep`
+(no goals, movement, gravity, regen or respawn) and refuses damage except `#minecraft:bypasses_invulnerability`
+(void, `/kill`); (8) the commands in the list above are left out.
+Fixed 1.12.2 bugs: `create` turned `%` into a space but the lookup accepted only `_`, so `Bob%Smith` was never found
+again; a stale `selectedNpc` field kept an NPC after a failed call; faction `subtract` did nothing and `add -5` was a
+no-op because the amount was clamped to 0 or more; a faction total of 0 or less removed the entry, so it read back as
+the default; only `add` and `drop` replied; `slay` ignored typos silently and logged a stack trace when the last word
+was not a number; the freeze flag survived between singleplayer worlds in one session
+and froze even void damage, so `/kill` could not remove a frozen NPC.
+Controller rulings (execution): `NpcNameArgument` is registered through a `DeferredRegister<ArgumentTypeInfo>`, because an
+unregistered argument type makes `ClientboundCommandsPacket` throw for ops and the singleplayer host; faction tests
+select the mock player with a unique `@a[tag=...]` selector, since `EntityArgument.players()` rejects UUID selectors;
+`faction_points_change_npc_attitude` uses a survival player, because the mock player from
+`makeMockServerPlayerInLevel` is creative and never aggressed. The exit tests give each NPC its own name
+(`ExitGuardFight`, `ExitGuardTrip`) because tests share one level, and `exit_configured_npc_fights` renames the NPC
+through its random name with spaces written as `_`.
+Review fixes (2d-1): (T1) the registered `NpcNameArgument` and a command-tree sync test; (T3) the attitude test asserts
+`FactionChecks.isAggressiveToPlayer` with a survival player; (T5) `FreezeResetEnvironment` clears the freeze flag in
+setup and teardown, so an aborted freeze test cannot leave NPCs frozen for later batches.
+Exit tests: `data_merge_moving_state_wanders`, `data_merge_movement_type_flies`, `summon_with_ai_nbt_flies`,
+`data_merge_keeps_health_and_home`, `exit_configured_npc_fights`, `exit_configured_npc_round_trip`. All six passed on
+their first run, so they are guards over 2b/2c behaviour. Mutation checks: skipping the `MovingState` load fails the
+wander and round-trip tests, and skipping the `FactionID` load fails the fight and round-trip tests. Skipping
+`applyAi()` in `readAdditionalSaveData` fails nothing, because every `DataAI` setter that changes a value already
+triggers the rebuild.
+Deferred minors from 2d-1: quoted empty name `""` creates a nameless NPC; `NpcNameArgument` has no `getExamples()`;
+`HELP` is a public mutable static; `npc home` and `name` have no not-found, `~ ~ ~` or reply tests; the denied-permission
+test asserts only that an error occurred; no gamemaster/help GameTest for `faction`; `faction` accepts `+1` as an id;
+`lastId` is not lowered on `remove`; `getsAttackedFactionDrawsMonsters` registers faction 77 and never removes it; no
+`slay all` GameTest (players, tame pets and NPCs spared), tame-horse or default-range test; `slay` suggestions
+complete only the first word of the greedy string and rebuild the registry list per request, and a typed non-living
+id is accepted and matches nothing; some tests leave entities behind when an assertion fails early; the tick-61
+re-freeze run result is unchecked; `survivalServerPlayer` copies the `makeMockServerPlayerInLevel` construction and
+may drift on NeoForge updates; fully-qualified names and import order nits. Known flakes while building 2d-1, green
+on re-run: `exit_kill_loot_xp_respawn` and `flying_wanderer_under_low_ceiling_is_unharmed`.
+Next slices: **2d-2** clones (`ServerCloneController`, `/noppes clone`, reading 1.12.2 clone files); **2d-3** dialogs
+and quests (controllers, `SavedData`, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`); **2d-4**
+transport, bank and mail. Items and blocks that only open a GUI move to stages 3/4; the pather's block click, the
+soulstones and the mounter may join a 2d slice.
+**Stage 2 exit criterion met** (wand placement, save/load, fighting, AI settings by command and by NBT); stage 2d
+continues with the slices above.
+
+1. ✅ Copy bucket A (`constants`, `markovnames`).
+2. ✅ `EntityCustomNpc extends PathfinderMob`, entity type, attributes, spawn egg.
    Port `entity/data` (DataDisplay, DataStats, DataInventory, DataAI) with `ValueInput/ValueOutput`
    save/load. Copy the save format so old clone/NBT exports can be read.
-3. Port `ai/**` goals.
-4. Minimal renderer: humanoid model + skin texture from `DataDisplay` (no custom parts yet).
+3. ✅ Port `ai/**` goals.
+4. ✅ Minimal renderer: humanoid model + skin texture from `DataDisplay` (no custom parts yet).
 5. Items: NPC wand, mob cloner, scripter, mounter, teleporter. Data components for their state.
 6. Blocks: the simple ones first (border, waypoint, redstone, mailbox, carpentry bench).
-7. Brigadier `/noppes` command skeleton, enough to spawn/inspect NPCs.
+7. ✅ Brigadier `/noppes` command skeleton, enough to spawn/inspect NPCs (2d-1).
 8. Server-side controllers in dependency order: Factions → Dialogs → Quests → Transport/Bank/Mail.
    `SavedData` + JSON import of the 1.12.2 `customnpcs/` world folder.
 - **Exit:** an NPC can be placed with the wand, saves/loads, fights, and follows AI settings
-  set by command or NBT.
+  set by command or NBT. **Met in 2d-1** (items 1-4 and 7 done; 5, 6 and 8 continue in 2d and stages 3/4).
 
 ### Stage 3: networking
 - Payload base: one `record XPayload(...) implements CustomPacketPayload` + `StreamCodec` per packet.
