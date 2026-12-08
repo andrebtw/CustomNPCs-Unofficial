@@ -1,5 +1,6 @@
 package noppes.npcs.command;
 
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -8,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -16,7 +18,7 @@ import net.minecraft.world.phys.Vec3;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.entity.NpcSpawner;
 
-/** {@code /noppes npc <name> <create|delete|reset>} (1.12.2 {@code CmdNPC}). */
+/** {@code /noppes npc <name> <create|delete|reset|home|name>} (1.12.2 {@code CmdNPC}). */
 public final class CmdNpc {
 
     /** How far from the source an NPC is looked up (1.12.2 inflated the source block by 80). */
@@ -33,7 +35,14 @@ public final class CmdNpc {
                 .then(Commands.argument("name", NpcNameArgument.npcName())
                         .then(Commands.literal("create").executes(c -> create(c.getSource(), name(c))))
                         .then(Commands.literal("delete").executes(c -> delete(c.getSource(), name(c))))
-                        .then(Commands.literal("reset").executes(c -> reset(c.getSource(), name(c)))));
+                        .then(Commands.literal("reset").executes(c -> reset(c.getSource(), name(c))))
+                        .then(Commands.literal("home")
+                                .executes(c -> home(c.getSource(), name(c), BlockPos.containing(c.getSource().getPosition())))
+                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                        .executes(c -> home(c.getSource(), name(c), BlockPosArgument.getBlockPos(c, "pos")))))
+                        .then(Commands.literal("name")
+                                .then(Commands.argument("newName", StringArgumentType.greedyString())
+                                        .executes(c -> rename(c.getSource(), name(c), StringArgumentType.getString(c, "newName"))))));
     }
 
     private static String name(CommandContext<CommandSourceStack> context) {
@@ -76,6 +85,23 @@ public final class CmdNpc {
         EntityCustomNpc npc = find(source, name);
         npc.reset();
         source.sendSuccess(() -> Component.literal("Reset NPC " + npc.display.getName()), false);
+        return 1;
+    }
+
+    /** Sets the home block and, so the NPC does not walk to another dimension's coordinates, its home dimension. */
+    private static int home(CommandSourceStack source, String name, BlockPos pos) throws CommandSyntaxException {
+        EntityCustomNpc npc = find(source, name);
+        npc.ai.setStartPos(pos);
+        npc.setHomeDimension(npc.level().dimension().identifier().toString());
+        source.sendSuccess(() -> Component.literal("Home set to " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
+                + " for " + npc.display.getName()), false);
+        return 1;
+    }
+
+    private static int rename(CommandSourceStack source, String name, String newName) throws CommandSyntaxException {
+        EntityCustomNpc npc = find(source, name);
+        npc.display.setName(newName);
+        source.sendSuccess(() -> Component.literal("Renamed NPC to " + newName), false);
         return 1;
     }
 }

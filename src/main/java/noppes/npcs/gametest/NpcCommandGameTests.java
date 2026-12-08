@@ -40,6 +40,10 @@ public final class NpcCommandGameTests {
         FUNCTIONS.register("npc_command_needs_gamemaster", () -> NpcCommandGameTests::npcCommandNeedsGamemaster);
         FUNCTIONS.register("command_tree_can_be_synced_to_clients", () -> NpcCommandGameTests::commandTreeCanBeSyncedToClients);
         FUNCTIONS.register("help_lists_npc_subcommands", () -> NpcCommandGameTests::helpListsNpcSubcommands);
+        FUNCTIONS.register("npc_home_sets_start_pos", () -> NpcCommandGameTests::npcHomeSetsStartPos);
+        FUNCTIONS.register("npc_home_moves_npc_home", () -> NpcCommandGameTests::npcHomeMovesNpcHome);
+        FUNCTIONS.register("npc_home_replaces_foreign_home_dimension", () -> NpcCommandGameTests::npcHomeReplacesForeignHomeDimension);
+        FUNCTIONS.register("npc_name_sets_display_name", () -> NpcCommandGameTests::npcNameSetsDisplayName);
     }
 
     private NpcCommandGameTests() {}
@@ -190,11 +194,63 @@ public final class NpcCommandGameTests {
     private static void helpListsNpcSubcommands(GameTestHelper h) {
         var run = run(h, source(), "noppes help npc");
         h.assertValueEqual(1, run.result(), "result");
-        for (String line : List.of("create: Creates an NPC", "delete: Delete an NPC", "reset: Resets the npc")) {
+        for (String line : List.of("create: Creates an NPC", "delete: Delete an NPC", "reset: Resets the npc",
+                "home: Set Home (respawn place)", "name: Set NPC name")) {
             h.assertTrue(run.messages().contains(line), "help npc lists '" + line + "': " + run.messages());
         }
         var unknown = run(h, source(), "noppes help nope");
         h.assertValueEqual("Unknown command nope", unknown.error(), "error");
+        h.succeed();
+    }
+
+    private static void npcHomeSetsStartPos(GameTestHelper h) {
+        var npc = spawnNamed(h, "CmdHomeA", 0);
+        var target = h.absolutePos(CENTER.east(5));
+        var run = run(h, source(), "noppes npc CmdHomeA home " + target.getX() + " " + target.getY() + " " + target.getZ());
+        h.assertValueEqual(1, run.result(), "result");
+        h.assertValueEqual(target, npc.ai.getStartPos(), "start pos from coordinates");
+        h.assertValueEqual("minecraft:overworld", npc.getHomeDimension(), "home dimension");
+
+        var from = run(h, NpcCombatGameTests.offset(-3, 0), "noppes npc CmdHomeA home");
+        h.assertValueEqual(1, from.result(), "result without coordinates");
+        h.assertValueEqual(h.absolutePos(CENTER.west(3)), npc.ai.getStartPos(), "start pos is the source's block");
+        npc.discard();
+        h.succeed();
+    }
+
+    private static void npcHomeMovesNpcHome(GameTestHelper h) {
+        var npc = spawnNamed(h, "CmdHomeB", 0);
+        var target = h.absolutePos(CENTER.east(6));
+        var run = run(h, source(), "noppes npc CmdHomeB home " + target.getX() + " " + target.getY() + " " + target.getZ());
+        h.assertValueEqual(1, run.result(), "result");
+        h.succeedWhen(() -> {
+            h.assertTrue(npc.isVeryNearAssignedPlace(), "walked to the new home: " + npc.position());
+            npc.discard();
+        });
+    }
+
+    private static void npcHomeReplacesForeignHomeDimension(GameTestHelper h) {
+        var npc = spawnNamed(h, "CmdHomeC", 0);
+        npc.setHomeDimension("minecraft:the_nether");
+        var run = run(h, source(), "noppes npc CmdHomeC home");
+        h.assertValueEqual(1, run.result(), "result");
+        h.assertValueEqual("minecraft:overworld", npc.getHomeDimension(), "home dimension replaced");
+        h.runAfterDelay(40, () -> {
+            h.assertTrue(!npc.isRemoved() && npc.level() == h.getLevel(), "still in the test level");
+            npc.discard();
+            h.succeed();
+        });
+    }
+
+    private static void npcNameSetsDisplayName(GameTestHelper h) {
+        var npc = spawnNamed(h, "CmdName", 0);
+        var run = run(h, source(), "noppes npc CmdName name Gate Guard");
+        h.assertValueEqual(1, run.result(), "result");
+        h.assertValueEqual("Gate Guard", npc.display.getName(), "display name keeps the space");
+        var again = run(h, source(), "noppes npc Gate_Guard name CmdName2");
+        h.assertValueEqual(1, again.result(), "renamed through the new name");
+        h.assertValueEqual("CmdName2", npc.display.getName(), "second name");
+        npc.discard();
         h.succeed();
     }
 }

@@ -27,7 +27,9 @@ public final class CommandNoppes {
             new HelpEntry("npc", "NPC operation", List.of(
                     new String[] {"create", "Creates an NPC"},
                     new String[] {"delete", "Delete an NPC"},
-                    new String[] {"reset", "Resets the npc"}))));
+                    new String[] {"reset", "Resets the npc"},
+                    new String[] {"home", "Set Home (respawn place)"},
+                    new String[] {"name", "Set NPC name"}))));
 
     private static final DynamicCommandExceptionType UNKNOWN =
             new DynamicCommandExceptionType(name -> Component.literal("Unknown command " + name));
