@@ -101,6 +101,7 @@ public final class NpcGameTests {
     public static void register(IEventBus modBus) {
         FUNCTIONS.register(modBus);
         NpcCombatGameTests.FUNCTIONS.register(modBus);
+        NpcCommandGameTests.FUNCTIONS.register(modBus);
         NpcDeathGameTests.FUNCTIONS.register(modBus);
         NpcRangedGameTests.FUNCTIONS.register(modBus);
         NpcMovementGameTests.FUNCTIONS.register(modBus);
@@ -129,6 +130,7 @@ public final class NpcGameTests {
         TestData<Holder<TestEnvironmentDefinition>> arena =
                 new TestData<>(env, NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true);
         registerAll(event, NpcCombatGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcCommandGameTests.FUNCTIONS, arena);
         registerAll(event, NpcDeathGameTests.FUNCTIONS, arena);
         registerAll(event, NpcRangedGameTests.FUNCTIONS, arena);
         registerAll(event, NpcMovementGameTests.FUNCTIONS, arena);

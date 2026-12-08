@@ -41,6 +41,7 @@ public final class CustomNpcs {
 
         NeoForge.EVENT_BUS.register(this);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.entity.EntityCustomNpc::onUseTotem);
+        NeoForge.EVENT_BUS.addListener(noppes.npcs.command.CommandNoppes::register);
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {

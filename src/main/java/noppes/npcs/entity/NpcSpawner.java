@@ -12,7 +12,12 @@ public final class NpcSpawner {
 
     /** Spawns a fresh NPC standing on {@code ground} (centred on the block above it), facing {@code yaw}. */
     public static EntityCustomNpc spawnAt(ServerLevel level, BlockPos ground, float yaw) {
-        EntityCustomNpc npc = NpcEntities.CUSTOM_NPC.get().create(level, EntitySpawnReason.SPAWN_ITEM_USE);
+        return spawnAt(level, ground, yaw, EntitySpawnReason.SPAWN_ITEM_USE);
+    }
+
+    /** As {@link #spawnAt(ServerLevel, BlockPos, float)}, with the given spawn reason. */
+    public static EntityCustomNpc spawnAt(ServerLevel level, BlockPos ground, float yaw, EntitySpawnReason reason) {
+        EntityCustomNpc npc = NpcEntities.CUSTOM_NPC.get().create(level, reason);
         if (npc == null) {
             throw new IllegalStateException("customnpcs:customnpc is disabled in this world");
         }
