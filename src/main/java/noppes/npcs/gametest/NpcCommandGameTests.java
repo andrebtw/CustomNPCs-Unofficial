@@ -77,6 +77,7 @@ public final class NpcCommandGameTests {
         FUNCTIONS.register("slay_items_and_orbs", () -> NpcCommandGameTests::slayItemsAndOrbs);
         FUNCTIONS.register("slay_unknown_type_removes_nothing", () -> NpcCommandGameTests::slayUnknownTypeRemovesNothing);
         FUNCTIONS.register("slay_spares_entities_outside_range", () -> NpcCommandGameTests::slaySparesEntitiesOutsideRange);
+        FUNCTIONS.register("slay_all_spares_armor_stands", () -> NpcCommandGameTests::slayAllSparesArmorStands);
     }
 
     private NpcCommandGameTests() {}
@@ -543,6 +544,24 @@ public final class NpcCommandGameTests {
         h.assertTrue(near.isRemoved(), "near removed");
         h.assertFalse(far.isRemoved(), "far stays");
         far.discard();
+        h.succeed();
+    }
+
+    private static void slayAllSparesArmorStands(GameTestHelper h) {
+        var stand = spawnAt(h, EntityType.ARMOR_STAND, 2, 0, 0);
+        var zombie = spawnAt(h, EntityType.ZOMBIE, -2, 0, 0);
+        try {
+            var all = run(h, source(), "noppes slay all 8");
+            h.assertValueEqual(1, all.result(), "all result: " + all.error());
+            h.assertTrue(zombie.isRemoved(), "zombie removed");
+            h.assertFalse(stand.isRemoved(), "armor stand stays under 'all'");
+            var byId = run(h, source(), "noppes slay armor_stand 8");
+            h.assertValueEqual(1, byId.result(), "id result: " + byId.error());
+            h.assertTrue(stand.isRemoved(), "armor stand removed by explicit id");
+        } finally {
+            stand.discard();
+            zombie.discard();
+        }
         h.succeed();
     }
 

@@ -22,6 +22,7 @@ import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.animal.equine.Horse;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -143,7 +144,10 @@ public final class CmdSlay {
                         || living instanceof AbstractHorse horse && horse.isTamed()) {
                     continue;
                 }
-                if (living instanceof EntityCustomNpc) {
+                if (living instanceof ArmorStand) {
+                    // Spared by "all" and every keyword; only an explicit type id removes them.
+                    match = types.contains(living.getType());
+                } else if (living instanceof EntityCustomNpc) {
                     match = npcs;
                 } else {
                     match = all

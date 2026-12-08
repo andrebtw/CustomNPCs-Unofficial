@@ -384,8 +384,9 @@ Final-review fixes (2d-1): `CmdNpc.nameMatches` now also accepts the argument as
 as `_` (quoted when `_` cannot spell the name); `slay` completes the last word of its greedy string; `help <command>`
 suggests the names the sender may use; `EntityCustomNpc.tickDeath` skips the respawn check while frozen (ruling 7),
 checked in `freeze_stops_ai_and_damage` with a wall-clock window longer than the 1 s respawn time;
-`exit_default_npc_schedules_respawn` allows a 5 s wall-clock margin. Open for the user: `slay all` also removes armor
-stands (living entities, as in 1.12.2 `EntityLivingBase`); decide whether to spare them.
+`exit_default_npc_schedules_respawn` allows a 5 s wall-clock margin. Decided by the user (2026-12-08): `slay` spares armor
+stands for `all` and every keyword, and only an explicit `armor_stand` type id removes them, a departure from 1.12.2
+(where `all` removed them as `EntityLivingBase`); checked in `slay_all_spares_armor_stands`.
 Exit tests: `data_merge_moving_state_wanders`, `data_merge_movement_type_flies`, `summon_with_ai_nbt_flies`,
 `data_merge_keeps_health_and_home`, `exit_configured_npc_fights`, `exit_configured_npc_round_trip`. All six passed on
 their first run, so they are guards over 2b/2c behaviour. Mutation checks: both load mutations (skipping the
