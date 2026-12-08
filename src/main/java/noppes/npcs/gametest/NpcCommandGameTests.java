@@ -19,7 +19,12 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
+import net.minecraft.server.level.ServerPlayer;
 import noppes.npcs.entity.EntityCustomNpc;
+import noppes.npcs.faction.Faction;
+import noppes.npcs.faction.FactionChecks;
+import noppes.npcs.faction.FactionRegistry;
+import noppes.npcs.registry.NpcAttachments;
 import noppes.npcs.registry.NpcEntities;
 import org.jspecify.annotations.Nullable;
 
@@ -44,6 +49,9 @@ public final class NpcCommandGameTests {
         FUNCTIONS.register("npc_home_moves_npc_home", () -> NpcCommandGameTests::npcHomeMovesNpcHome);
         FUNCTIONS.register("npc_home_replaces_foreign_home_dimension", () -> NpcCommandGameTests::npcHomeReplacesForeignHomeDimension);
         FUNCTIONS.register("npc_name_sets_display_name", () -> NpcCommandGameTests::npcNameSetsDisplayName);
+        FUNCTIONS.register("faction_add_subtract_set_reset_drop", () -> NpcCommandGameTests::factionAddSubtractSetResetDrop);
+        FUNCTIONS.register("faction_by_id_or_name", () -> NpcCommandGameTests::factionByIdOrName);
+        FUNCTIONS.register("faction_points_change_npc_attitude", () -> NpcCommandGameTests::factionPointsChangeNpcAttitude);
     }
 
     private NpcCommandGameTests() {}
@@ -251,6 +259,94 @@ public final class NpcCommandGameTests {
         h.assertValueEqual(1, again.result(), "renamed through the new name");
         h.assertValueEqual("CmdName2", npc.display.getName(), "second name");
         npc.discard();
+        h.succeed();
+    }
+
+    /** A selector that picks only this mock player: a UUID selector counts as entities, which players() refuses. */
+    private static String target(ServerPlayer player, String tag) {
+        player.addTag(tag);
+        return "@a[tag=" + tag + "]";
+    }
+
+    private static void factionStep(GameTestHelper h, String id, String args, int expectedPoints, Faction faction,
+                                    ServerPlayer player, String expectedMessage) {
+        var run = run(h, source(), "noppes faction " + id + " " + args);
+        h.assertValueEqual(1, run.result(), "result of '" + args + "'");
+        h.assertValueEqual(1, run.messages().size(), "one reply for '" + args + "': " + run.messages());
+        h.assertValueEqual(expectedMessage, run.messages().get(0), "reply for '" + args + "'");
+        h.assertValueEqual(expectedPoints, player.getData(NpcAttachments.FACTION_POINTS).get(faction), "points after '" + args + "'");
+    }
+
+    private static void factionAddSubtractSetResetDrop(GameTestHelper h) {
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        try {
+            var faction = FactionRegistry.get(h.getLevel().getServer()).get(1);
+            var id = target(player, "FacA");
+            String name = player.getName().getString();
+            String tail = "\" Faction ID: 1";
+            factionStep(h, id, "1 add 50", 1050, faction, player, "50 points added to player \"" + name + tail);
+            factionStep(h, id, "1 subtract 100", 950, faction, player, "100 points subtracted from player \"" + name + tail);
+            factionStep(h, id, "1 subtract 5000", 0, faction, player, "5000 points subtracted from player \"" + name + tail);
+            factionStep(h, id, "1 set 300", 300, faction, player, "Player \"" + name + tail + " set to 300");
+            factionStep(h, id, "1 set -5", 0, faction, player, "Player \"" + name + tail + " set to 0");
+            factionStep(h, id, "1 reset", 1000, faction, player, "Player \"" + name + tail + " reset to 1000");
+            run(h, source(), "noppes faction " + id + " 1 set 7");
+            h.assertValueEqual(7, player.getData(NpcAttachments.FACTION_POINTS).get(faction), "set 7");
+            var drop = run(h, source(), "noppes faction " + id + " 1 drop");
+            h.assertValueEqual(1, drop.result(), "drop result");
+            h.assertValueEqual(List.of("Player \"" + name + "\" has Faction ID: 1 removed"), drop.messages(), "drop reply");
+            h.assertValueEqual(1000, player.getData(NpcAttachments.FACTION_POINTS).get(faction), "dropped reads the default");
+        } finally {
+            h.getLevel().getServer().getPlayerList().remove(player);
+        }
+        h.succeed();
+    }
+
+    private static void factionByIdOrName(GameTestHelper h) {
+        var registry = FactionRegistry.get(h.getLevel().getServer());
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        try {
+            registry.put(new Faction(7, "2", 0, 123));
+            registry.put(new Faction(8, "Blue Guard", 0, 456));
+            var id = target(player, "FacB");
+            var byId = run(h, source(), "noppes faction " + id + " \"2\" reset");
+            h.assertValueEqual(1, byId.result(), "id result: " + byId.error());
+            h.assertTrue(byId.messages().get(0).contains("Faction ID: 2 reset to 0"), "the id wins over the name: " + byId.messages());
+            var byName = run(h, source(), "noppes faction " + id + " \"blue guard\" reset");
+            h.assertValueEqual(1, byName.result(), "name result: " + byName.error());
+            h.assertTrue(byName.messages().get(0).contains("Faction ID: 8 reset to 456"), "name ignoring case: " + byName.messages());
+            var unknown = run(h, source(), "noppes faction " + id + " nope reset");
+            h.assertValueEqual("Unknown FactionID \"nope\"", unknown.error(), "error");
+            h.assertValueEqual(-1, unknown.result(), "result");
+        } finally {
+            registry.remove(7);
+            registry.remove(8);
+            h.getLevel().getServer().getPlayerList().remove(player);
+        }
+        h.succeed();
+    }
+
+    private static void factionPointsChangeNpcAttitude(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 3, 0);
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        try {
+            // The mock server player is always creative, and creative players are never aggressed
+            // (FactionChecks.isAggressiveToPlayer), so the attitude is read through the non-gated checks.
+            npc.advanced.setFactionId(1);
+            var id = target(player, "FacC");
+            var set = run(h, source(), "noppes faction " + id + " 1 set 0");
+            h.assertValueEqual(1, set.result(), "set result: " + set.error());
+            h.assertFalse(FactionChecks.isNeutralToPlayer(npc.getFaction(), player), "not neutral at 0 points");
+            h.assertTrue(npc.getFaction().isAggressiveAt(player.getData(NpcAttachments.FACTION_POINTS).get(npc.getFaction())),
+                    "aggressive at 0 points");
+            run(h, source(), "noppes faction " + id + " 1 reset");
+            h.assertTrue(FactionChecks.isNeutralToPlayer(npc.getFaction(), player), "neutral again at the default");
+            h.assertFalse(npc.getFaction().isAggressiveAt(player.getData(NpcAttachments.FACTION_POINTS).get(npc.getFaction())),
+                    "not aggressive at the default");
+        } finally {
+            npc.discard();
+            h.getLevel().getServer().getPlayerList().remove(player);
+        }
         h.succeed();
     }
 }

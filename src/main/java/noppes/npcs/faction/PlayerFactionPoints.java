@@ -34,6 +34,17 @@ public final class PlayerFactionPoints {
         points.put(factionId, Math.max(value, 0));
     }
 
+    /** Adds a signed amount to the faction's points, saturating at {@code Integer.MAX_VALUE} and clamping at 0. */
+    public void add(Faction faction, int delta) {
+        long total = (long) get(faction) + delta;
+        set(faction.id, (int) Math.min(total, Integer.MAX_VALUE));
+    }
+
+    /** Forgets the faction's points; they read back as the faction's default. */
+    public void remove(int factionId) {
+        points.remove(factionId);
+    }
+
     private static PlayerFactionPoints fromEntries(List<Entry> entries) {
         PlayerFactionPoints p = new PlayerFactionPoints();
         for (Entry e : entries) { p.set(e.faction(), e.points()); }

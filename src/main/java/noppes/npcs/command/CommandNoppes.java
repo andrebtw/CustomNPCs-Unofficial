@@ -29,7 +29,13 @@ public final class CommandNoppes {
                     new String[] {"delete", "Delete an NPC"},
                     new String[] {"reset", "Resets the npc"},
                     new String[] {"home", "Set Home (respawn place)"},
-                    new String[] {"name", "Set NPC name"}))));
+                    new String[] {"name", "Set NPC name"})),
+            new HelpEntry("faction", "Faction operations", List.of(
+                    new String[] {"add", "Add points"},
+                    new String[] {"subtract", "Subtract points"},
+                    new String[] {"set", "Set points"},
+                    new String[] {"reset", "Reset points to default"},
+                    new String[] {"drop", "Drop relationship"}))));
 
     private static final DynamicCommandExceptionType UNKNOWN =
             new DynamicCommandExceptionType(name -> Component.literal("Unknown command " + name));
@@ -48,7 +54,8 @@ public final class CommandNoppes {
                 .then(Commands.literal("help")
                         .executes(CommandNoppes::help)
                         .then(Commands.argument("command", StringArgumentType.word()).executes(CommandNoppes::helpFor)))
-                .then(CmdNpc.build()));
+                .then(CmdNpc.build())
+                .then(CmdFaction.build()));
     }
 
     private static boolean allowed(CommandSourceStack source) {

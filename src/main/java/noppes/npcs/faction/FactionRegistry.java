@@ -87,6 +87,29 @@ public final class FactionRegistry extends SavedData {
         setDirty();
     }
 
+    /** The faction with this id, or null when the id is not used. */
+    @Nullable
+    public Faction remove(int id) {
+        Faction removed = factions.remove(id);
+        if (removed != null) { setDirty(); }
+        return removed;
+    }
+
+    /** A faction by id first, then by name ignoring case (1.12.2 command lookup); null when neither matches. */
+    @Nullable
+    public Faction find(String idOrName) {
+        try {
+            Faction byId = factions.get(Integer.parseInt(idOrName.trim()));
+            if (byId != null) { return byId; }
+        } catch (NumberFormatException ignored) {
+            // not an id, try the name
+        }
+        for (Faction faction : factions.values()) {
+            if (faction.name.equalsIgnoreCase(idOrName)) { return faction; }
+        }
+        return null;
+    }
+
     public int getLastId() {
         return lastId;
     }
