@@ -379,10 +379,18 @@ through its random name with spaces written as `_`.
 Review fixes (2d-1): (T1) the registered `NpcNameArgument` and a command-tree sync test; (T3) the attitude test asserts
 `FactionChecks.isAggressiveToPlayer` with a survival player; (T5) `FreezeResetEnvironment` clears the freeze flag in
 setup and teardown, so an aborted freeze test cannot leave NPCs frozen for later batches.
+Final-review fixes (2d-1): `CmdNpc.nameMatches` now also accepts the argument as written, so a literal `_` finds
+`Guard_1` (`_` and `%` still also match a space); `npc <name>` suggests the NPCs within 80 blocks with spaces written
+as `_` (quoted when `_` cannot spell the name); `slay` completes the last word of its greedy string; `help <command>`
+suggests the names the sender may use; `EntityCustomNpc.tickDeath` skips the respawn check while frozen (ruling 7),
+checked in `freeze_stops_ai_and_damage` with a wall-clock window longer than the 1 s respawn time;
+`exit_default_npc_schedules_respawn` allows a 5 s wall-clock margin. Open for the user: `slay all` also removes armor
+stands (living entities, as in 1.12.2 `EntityLivingBase`); decide whether to spare them.
 Exit tests: `data_merge_moving_state_wanders`, `data_merge_movement_type_flies`, `summon_with_ai_nbt_flies`,
 `data_merge_keeps_health_and_home`, `exit_configured_npc_fights`, `exit_configured_npc_round_trip`. All six passed on
-their first run, so they are guards over 2b/2c behaviour. Mutation checks: skipping the `MovingState` load fails the
-wander and round-trip tests, and skipping the `FactionID` load fails the fight and round-trip tests. Skipping
+their first run, so they are guards over 2b/2c behaviour. Mutation checks: both load mutations (skipping the
+`MovingState` load and skipping the `FactionID` load) were run together, and the per-test attribution (wander and
+round-trip for `MovingState`, fight and round-trip for `FactionID`) comes from what each test checks. Skipping
 `applyAi()` in `readAdditionalSaveData` fails nothing, because every `DataAI` setter that changes a value already
 triggers the rebuild.
 Deferred minors from 2d-1: quoted empty name `""` creates a nameless NPC; `NpcNameArgument` has no `getExamples()`;
@@ -390,7 +398,7 @@ Deferred minors from 2d-1: quoted empty name `""` creates a nameless NPC; `NpcNa
 test asserts only that an error occurred; no gamemaster/help GameTest for `faction`; `faction` accepts `+1` as an id;
 `lastId` is not lowered on `remove`; `getsAttackedFactionDrawsMonsters` registers faction 77 and never removes it; no
 `slay all` GameTest (players, tame pets and NPCs spared), tame-horse or default-range test; `slay` suggestions
-complete only the first word of the greedy string and rebuild the registry list per request, and a typed non-living
+rebuild the registry list per request, and a typed non-living
 id is accepted and matches nothing; some tests leave entities behind when an assertion fails early; the tick-61
 re-freeze run result is unchecked; `survivalServerPlayer` copies the `makeMockServerPlayerInLevel` construction and
 may drift on NeoForge updates; fully-qualified names and import order nits. Known flakes while building 2d-1, green

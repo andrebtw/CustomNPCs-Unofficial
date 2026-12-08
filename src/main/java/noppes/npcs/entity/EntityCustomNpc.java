@@ -1073,6 +1073,9 @@ public class EntityCustomNpc extends PathfinderMob {
         if (killedTime <= 0L) {
             killedTime = stats.getRespawnTime() * 1000L + System.currentTimeMillis();
         }
+        if (noppes.npcs.CustomNpcs.freezeNpcs) {
+            return; // frozen NPCs do not respawn (ruling 7); the check resumes after unfreezing
+        }
         if (NpcRespawn.shouldRespawn(cycle, killedTime, System.currentTimeMillis(), level().isBrightOutside())) {
             reset();
         }

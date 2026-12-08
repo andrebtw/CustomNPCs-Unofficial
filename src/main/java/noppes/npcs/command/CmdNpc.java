@@ -1,14 +1,17 @@
 package noppes.npcs.command;
 
+import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -33,6 +36,7 @@ public final class CmdNpc {
         return Commands.literal("npc")
                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .then(Commands.argument("name", NpcNameArgument.npcName())
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(suggestions(c.getSource()), b))
                         .then(Commands.literal("create").executes(c -> create(c.getSource(), name(c))))
                         .then(Commands.literal("delete").executes(c -> delete(c.getSource(), name(c))))
                         .then(Commands.literal("reset").executes(c -> reset(c.getSource(), name(c))))
@@ -45,13 +49,54 @@ public final class CmdNpc {
                                         .executes(c -> rename(c.getSource(), name(c), StringArgumentType.getString(c, "newName"))))));
     }
 
+    /**
+     * The names of the NPCs within lookup range, as the argument spells them: spaces written as {@code _}, or
+     * quoted when that spelling would not find the NPC again (a name holding both {@code _} and a space).
+     */
+    static List<String> suggestions(CommandSourceStack source) {
+        Vec3 pos = source.getPosition();
+        AABB box = new AABB(BlockPos.containing(pos)).inflate(LOOKUP_RANGE);
+        List<String> out = new ArrayList<>();
+        for (EntityCustomNpc npc : source.getLevel().getEntitiesOfClass(EntityCustomNpc.class, box)) {
+            String name = npc.display.getName();
+            if (name.isEmpty()) {
+                continue;
+            }
+            String word = name.replace(' ', '_');
+            if (isBareWord(word) && nameMatches(name, word)) {
+                out.add(word);
+                continue;
+            }
+            String quoted = StringArgumentType.escapeIfRequired(name);
+            if (parsesBackTo(quoted, name)) {
+                out.add(quoted);
+            }
+        }
+        return out.stream().distinct().toList();
+    }
+
+    private static boolean isBareWord(String word) {
+        return !word.isEmpty() && !StringReader.isQuotedStringStart(word.charAt(0));
+    }
+
+    private static boolean parsesBackTo(String text, String name) {
+        try {
+            return NpcNameArgument.npcName().parse(new StringReader(text)).equals(name);
+        } catch (CommandSyntaxException e) {
+            return false;
+        }
+    }
+
     private static String name(CommandContext<CommandSourceStack> context) {
         return NpcNameArgument.getName(context, "name");
     }
 
-    /** The NPC's name equals {@code arg} ignoring case, with {@code _} and {@code %} in {@code arg} meaning a space. */
+    /**
+     * The NPC's name equals {@code arg} ignoring case, where {@code _} and {@code %} in {@code arg} also
+     * match a space (a literal {@code _} still matches itself, so {@code Guard_1} is found).
+     */
     public static boolean nameMatches(String npcName, String arg) {
-        return npcName.equalsIgnoreCase(arg.replace('_', ' ').replace('%', ' '));
+        return npcName.equalsIgnoreCase(arg) || npcName.equalsIgnoreCase(arg.replace('_', ' ').replace('%', ' '));
     }
 
     /** The nearest NPC named {@code arg} within 80 blocks of the source, in the source's level. */

@@ -15,6 +15,11 @@ class CmdNpcTest {
     }
 
     @Test
+    void literalUnderscoreMatchesItself() {
+        assertTrue(CmdNpc.nameMatches("Guard_1", "guard_1"));
+    }
+
+    @Test
     void otherNamesDoNotMatch() {
         assertFalse(CmdNpc.nameMatches("Bob", "Bobby"));
         assertFalse(CmdNpc.nameMatches("Bob_Smith", "Bob Smith"));

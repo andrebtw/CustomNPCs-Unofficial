@@ -55,7 +55,9 @@ public final class CmdSlay {
         return Commands.literal("slay")
                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
                 .then(Commands.argument("types", StringArgumentType.greedyString())
-                        .suggests((c, b) -> SharedSuggestionProvider.suggest(suggestions(), b))
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(suggestions(),
+                                // The argument is greedy: complete only the last word typed.
+                                b.createOffset(b.getStart() + b.getRemaining().lastIndexOf(' ') + 1)))
                         .executes(CmdSlay::execute));
     }
 

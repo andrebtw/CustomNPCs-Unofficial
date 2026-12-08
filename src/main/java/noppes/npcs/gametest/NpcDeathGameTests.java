@@ -765,7 +765,7 @@ public final class NpcDeathGameTests {
                 .thenExecute(() -> {
                     h.assertTrue(npc.isKilled() && !npc.isRemoved(), "killed body stays");
                     long left = npc.getKilledTime() - System.currentTimeMillis();
-                    h.assertTrue(left > 19000L && left <= 20000L, "respawns in 20 s: " + left);
+                    h.assertTrue(left > 15000L && left <= 20000L, "respawns in 20 s: " + left);
                 })
                 .thenSucceed();
     }

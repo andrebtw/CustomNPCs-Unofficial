@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.permissions.Permissions;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -57,7 +58,10 @@ public final class CommandNoppes {
                 .executes(CommandNoppes::help)
                 .then(Commands.literal("help")
                         .executes(CommandNoppes::help)
-                        .then(Commands.argument("command", StringArgumentType.word()).executes(CommandNoppes::helpFor)))
+                        .then(Commands.argument("command", StringArgumentType.word())
+                                .suggests((c, b) -> SharedSuggestionProvider.suggest(
+                                        allowed(c.getSource()) ? HELP.stream().map(HelpEntry::name).toList() : List.of(), b))
+                                .executes(CommandNoppes::helpFor)))
                 .then(CmdNpc.build())
                 .then(CmdFaction.build())
                 .then(CmdSlay.build())

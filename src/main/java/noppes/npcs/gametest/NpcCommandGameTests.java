@@ -54,6 +54,10 @@ public final class NpcCommandGameTests {
         FUNCTIONS.register("exit_configured_npc_round_trip", () -> NpcCommandGameTests::exitConfiguredNpcRoundTrip);
         FROZEN.register("freeze_stops_ai_and_damage", () -> NpcCommandGameTests::freezeStopsAiAndDamage);
         FUNCTIONS.register("npc_create_spawns_named_npc_centred", () -> NpcCommandGameTests::npcCreateSpawnsNamedNpcCentred);
+        FUNCTIONS.register("npc_name_with_underscore_is_found", () -> NpcCommandGameTests::npcNameWithUnderscoreIsFound);
+        FUNCTIONS.register("npc_name_completions_use_underscores", () -> NpcCommandGameTests::npcNameCompletionsUseUnderscores);
+        FUNCTIONS.register("slay_completes_last_word", () -> NpcCommandGameTests::slayCompletesLastWord);
+        FUNCTIONS.register("help_completes_command_names", () -> NpcCommandGameTests::helpCompletesCommandNames);
         FUNCTIONS.register("npc_lookup_picks_nearest", () -> NpcCommandGameTests::npcLookupPicksNearest);
         FUNCTIONS.register("npc_unknown_name_fails", () -> NpcCommandGameTests::npcUnknownNameFails);
         FUNCTIONS.register("npc_reset_restores_health", () -> NpcCommandGameTests::npcResetRestoresHealth);
@@ -101,14 +105,27 @@ public final class NpcCommandGameTests {
             public boolean shouldInformAdmins() { return false; }
         };
         var level = h.getLevel();
-        var source = new CommandSourceStack(recorder, h.absoluteVec(rel), Vec2.ZERO, level, permissions,
-                "test", Component.literal("test"), level.getServer(), null);
+        var source = sourceStack(h, rel, permissions, recorder);
         try {
             int result = level.getServer().getCommands().getDispatcher().execute(command, source);
             return new CommandRun(result, messages, null);
         } catch (CommandSyntaxException e) {
             return new CommandRun(-1, messages, e.getRawMessage().getString());
         }
+    }
+
+    private static CommandSourceStack sourceStack(GameTestHelper h, Vec3 rel, PermissionSet permissions, CommandSource output) {
+        var level = h.getLevel();
+        return new CommandSourceStack(output, h.absoluteVec(rel), Vec2.ZERO, level, permissions,
+                "test", Component.literal("test"), level.getServer(), null);
+    }
+
+    /** The completions the dispatcher offers for {@code command} typed by a source at {@code rel}. */
+    static List<String> complete(GameTestHelper h, Vec3 rel, String command, PermissionSet permissions) {
+        var source = sourceStack(h, rel, permissions, CommandSource.NULL);
+        var dispatcher = h.getLevel().getServer().getCommands().getDispatcher();
+        return dispatcher.getCompletionSuggestions(dispatcher.parse(command, source)).join().getList().stream()
+                .map(com.mojang.brigadier.suggestion.Suggestion::getText).toList();
     }
 
     /** The source position used by these tests: the centre of the arena's middle block. */
@@ -139,6 +156,55 @@ public final class NpcCommandGameTests {
         h.assertValueEqual(0f, npc.getYRot(), "yaw");
         h.assertValueEqual(h.absolutePos(CENTER), npc.ai.getStartPos(), "start pos is the source block");
         npc.discard();
+        h.succeed();
+    }
+
+    private static void npcNameWithUnderscoreIsFound(GameTestHelper h) {
+        var created = run(h, source(), "noppes npc CmdUnd_A create");
+        h.assertValueEqual(1, created.result(), "create result: " + created.error());
+        var found = named(h, "CmdUnd_A");
+        try {
+            h.assertValueEqual(1, found.size(), "one NPC named 'CmdUnd_A'");
+            var deleted = run(h, source(), "noppes npc CmdUnd_A delete");
+            h.assertValueEqual(1, deleted.result(), "delete result: " + deleted.error());
+            h.assertTrue(found.get(0).isRemoved(), "the NPC with the underscore was deleted");
+        } finally {
+            found.forEach(EntityCustomNpc::discard);
+        }
+        h.succeed();
+    }
+
+    private static void npcNameCompletionsUseUnderscores(GameTestHelper h) {
+        var spaced = spawnNamed(h, "CmdSug Bob", 3);
+        var mixed = spawnNamed(h, "CmdSug_Al Cy", 4);
+        try {
+            var names = complete(h, source(), "noppes npc CmdSug", LevelBasedPermissionSet.GAMEMASTER);
+            h.assertTrue(names.contains("CmdSug_Bob"), "spaces written as underscores: " + names);
+            var quoted = complete(h, source(), "noppes npc \"CmdSug", LevelBasedPermissionSet.GAMEMASTER);
+            h.assertTrue(quoted.contains("\"CmdSug_Al Cy\""), "a name an underscore cannot spell is offered quoted: " + quoted);
+            h.assertFalse(names.contains("CmdSug Bob"), "never the raw spaced name: " + names);
+        } finally {
+            spaced.discard();
+            mixed.discard();
+        }
+        h.succeed();
+    }
+
+    private static void slayCompletesLastWord(GameTestHelper h) {
+        var last = complete(h, source(), "noppes slay mobs an", LevelBasedPermissionSet.GAMEMASTER);
+        h.assertTrue(last.contains("animals"), "last word completed: " + last);
+        h.assertFalse(last.contains("mobs"), "earlier words are not completed again: " + last);
+        var empty = complete(h, source(), "noppes slay mobs ", LevelBasedPermissionSet.GAMEMASTER);
+        h.assertTrue(empty.contains("animals") && empty.contains("npcs"), "types after a space: " + empty);
+        h.succeed();
+    }
+
+    private static void helpCompletesCommandNames(GameTestHelper h) {
+        var gm = complete(h, source(), "noppes help n", LevelBasedPermissionSet.GAMEMASTER);
+        h.assertTrue(gm.contains("npc"), "npc offered to a gamemaster: " + gm);
+        h.assertFalse(gm.contains("slay"), "only matching names: " + gm);
+        var player = complete(h, source(), "noppes help n", LevelBasedPermissionSet.ALL);
+        h.assertTrue(player.isEmpty(), "nothing offered below gamemaster: " + player);
         h.succeed();
     }
 
@@ -492,20 +558,36 @@ public final class NpcCommandGameTests {
         var wanderer = NpcMovementGameTests.wanderer(h, 0, 0, 6);
         var high = h.spawn(NpcEntities.CUSTOM_NPC.get(), NpcCombatGameTests.offset(4, 0).add(0, 3, 0));
         high.ai.setReturnToStart(false);
+        // Killed (1 s respawn) just before the freeze: a frozen window longer than that must not respawn it.
+        var victim = NpcCombatGameTests.npc(h, -4, 0);
+        victim.stats.setRespawnTime(1);
         var freeze = new CommandRun[1];
         var wandererAt = new Vec3[1];
         var highAt = new Vec3[1];
-        var results = new Object[5];
+        var results = new Object[6];
+        var killedAt = new long[1];
         h.runAfterDelay(5, () -> {
+            killedAt[0] = System.currentTimeMillis();
+            victim.hurtServer(h.getLevel(), victim.damageSources().generic(), 1000f);
             freeze[0] = run(h, source(), "noppes config freezenpcs true");
             wandererAt[0] = wanderer.position();
             highAt[0] = high.position();
+        });
+        h.runAfterDelay(30, () -> {
+            // Respawn time is wall-clock and the test server ticks faster than 20 per second: let the
+            // frozen window really outlast the 1 s respawn time (the 30 ticks after this still run frozen).
+            try {
+                Thread.sleep(Math.max(0L, killedAt[0] + 1200L - System.currentTimeMillis()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         });
         h.runAfterDelay(60, () -> {
             try {
                 results[0] = moved(wanderer, wandererAt[0]);
                 results[1] = moved(high, highAt[0]);
                 results[2] = wanderer.hurtServer(h.getLevel(), h.getLevel().damageSources().generic(), 5);
+                results[5] = victim.isDeadOrDying();
             } finally {
                 results[3] = run(h, source(), "noppes config freezenpcs false");
             }
@@ -523,8 +605,12 @@ public final class NpcCommandGameTests {
         h.runAfterDelay(100, () -> {
             CustomNpcs.freezeNpcs = false; // never leave the flag set, whatever failed above
             double feet = high.getY() - h.absoluteVec(NpcCombatGameTests.offset(4, 0)).y;
+            boolean respawned = !victim.isDeadOrDying() && !victim.isKilled();
             wanderer.discard();
             high.discard();
+            victim.discard();
+            h.assertValueEqual(true, results[5], "killed NPC stays dead through a frozen window longer than its respawn time");
+            h.assertTrue(respawned, "the killed NPC respawns after unfreezing");
             h.assertValueEqual(1, freeze[0].result(), "freeze result: " + freeze[0].error());
             h.assertValueEqual("FrozenNPCs is now true", freeze[0].messages().get(0), "freeze reply");
             h.assertValueEqual(false, results[0], "wanderer moved while frozen");
