@@ -217,7 +217,7 @@ the target, round trip of a stuck shot).
   clicked mid-flight drifts 1-3 blocks before stopping (1.12.2, kept)); 2d-1 (`/noppes` tab-completes its
   subcommands, NPC names, faction ids and names, and slay types; an NPC made with `/noppes npc Bob create` appears
   centred on your block; `/noppes config freezenpcs true` stops NPCs in place with no client jitter; a frozen NPC
-  shows no visual glitch in its limbs or animation, since the frozen `aiStep` skips the limb animation update).
+  shows no visual glitch in its limbs or animation, since the frozen `aiStep` skips the limb animation update)); 2d-2 (`/noppes clone` completes its tabs and clone names; a clone copied from a real 1.12.2 world's `customnpcs/clones/` folder spawns with its skin).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -404,7 +404,69 @@ id is accepted and matches nothing; some tests leave entities behind when an ass
 re-freeze run result is unchecked; `survivalServerPlayer` copies the `makeMockServerPlayerInLevel` construction and
 may drift on NeoForge updates; fully-qualified names and import order nits. Known flakes while building 2d-1, green
 on re-run: `exit_kill_loot_xp_respawn` and `flying_wanderer_under_low_ceiling_is_unharmed`.
-Next slices: **2d-2** clones (`ServerCloneController`, `/noppes clone`, reading 1.12.2 clone files); **2d-3** dialogs
+**2d-2 ✅ (plan `docs/superpowers/plans/2026-12-09-stage-2d2-clones.md`):** clones, server half. `noppes.npcs.clone`:
+`CloneText` parses and writes the 1.12.2 `NBTJsonUtil` text format, `CloneStore` keeps `<world>/customnpcs/clones/<tab>/<name>.json`
+(atomic `.json_new` write, `cleanTags` on save and spawn), `LegacyCloneUpgrader` turns 1.12.2 data (data version 1343,
+a file without a top-level `DataVersion`) into what the 2b load code reads. `/noppes clone add <npc> <tab> [cloneName] |
+del <cloneName> <tab> | list <tab> | spawn <cloneName> <tab> [pos] [newName] | grid <cloneName> <tab> <length> <width>
+[pos] [newName]`, tabs 1-9, gamemaster level. Not ported: the mob cloner item and GUI, clone packets, the `ICloneHandler`
+API, clone spawner jobs, `CloneSpawnData`, soulstones, the mounter, the pre-1.12 `clonednpcs.dat` migration.
+User rulings (2026-12-09, all nine approved): (1) the 1.12.2 text format and layout are kept for native files too,
+marked by a top-level `DataVersion`, so one folder holds old and new clones and can be copied either way; (2) vanilla
+DataFixer (`ITEM_STACK`, 1343 to current) upgrades every item compound, an explicit key map handles the rest, and
+vanilla `LivingEntity` keys 1.21.11 cannot read are dropped and logged (a 1.12.2 potion effect on a saved NPC is lost);
+(3) loading never rewrites a 1.12.2 file, only `add` writes, and it writes native data; (4) `add` saves only the nearest
+matching NPC; (5) `<pos>` is a vanilla `BlockPosArgument`, the `world:x,y,z` form is replaced by `/execute in
+<dimension> run noppes clone ...`, and the 0,0,0 refusal is gone; (6) a spawned clone stands centred on its block with
+yaw 0, start position = that block, home dimension = the source's level, spawn reason `COMMAND`; (7) `grid` is capped
+at length and width 1-32, and each column searches 2 below to 8 above the target for a solid block with a non-solid
+block above it, else uses the target; (8) names keep their case on disk, lookups ignore case and use the 2d-1 `_`/`%`
+rules, and a name is rejected (`Invalid clone name "<name>"`) if empty, over 64 characters, or holding anything but
+letters, digits, space, `_ - . ' ( )` (colour codes stripped first, `.` and `..` invalid), with every path checked to
+stay under the root; (9) the not-ported list above.
+Key mapping 1.12.2 to 1.21.11 (the port's 2b load code already reads every 1.12.2 CustomNPCs key under its old name,
+including the old shapes, so no CustomNPCs key is renamed): `Weapons[]`, `Armor[]`, `NpcInv[].Item` and inline
+`NpcInv[]` items go through the DataFixer `ITEM_STACK` with `Slot` kept (an item `ItemStack.CODEC` still rejects, such as
+one from a mod that is not installed, is removed and logged); empty stacks (`minecraft:air` / `Count` 0) are removed
+unlogged; `Attributes`, `ActiveEffects`, `HandItems`, `ArmorItems`, `HandDropChances`, `ArmorDropChances`, `UUIDMost`,
+`UUIDLeast`, `Dimension`, `FallDistance`, `Leashed`, `Leash`, `Passengers`, `ForgeData`, `ForgeCaps`, `ModRev`,
+`TotalTicksAlive` and `AWModItems` are dropped and logged; `Pos`, `Motion`, `Rotation`, `UUID`, `Riding`, `StartPosNew`,
+`StartPos`, `MovingPathNew`, `HomeDimension(Id)` and the transporter and item-giver ids go through `cleanTags`; the
+entity id `customnpcs.` becomes `customnpcs:`; every other vanilla key (`Health`, `Fire`, `Air`, `CustomName`, `Tags`,
+`NoAI`, ...) is kept because 1.21.11 reads it under the same name; keys of systems not ported yet (lines, sounds, roles,
+jobs, scripts, transform, animation, puppet) stay in the file, unlogged, for the stage that ports them.
+Fixed 1.12.2 bugs: a tab that was not a number silently became tab 0 and logged a stack trace (now a Brigadier integer
+error); `spawn` and `grid` refused position 0,0,0; `add` wrote every same-named NPC in range to one file, so the last
+write won; `del` threw an untranslated `message.mod.error`; `%` and `_` were handled differently by `add` and `spawn`.
+Controller rulings (execution): `CloneStore.read` and `delete` also accept a name that is an exact entry of `list(tab)`,
+so an old 1.12.2 folder with names ruling 8 forbids still spawns (still root-confined); `list` sorts case-insensitively
+with natural order as the tiebreak, so `Bob` precedes `bob` and `resolve("BOB")` is deterministic; the 1.12.2 fixture
+lives in `src/main/resources/data/customnpcs/gametest_fixture/clones/` because GameTests run from the main source set;
+every test uses its own clone and NPC name (`GtGridA`, `GtSpawnB%New`, ...); CustomNPCs keys of unported systems and
+the vanilla keys 1.21.11 cannot read (`HandDropChances`, `Leash`, `Passengers`, ...) are handled as the table says;
+1.12.2's `ModRev` < 18 data fixes are not applied, as in the port's world load; `grid` returns the copy count and `spawn`
+returns 1; `CloneStore.write` throws the checked `InvalidNameException` and `IOException`.
+Review fixes (2d-2): (T4) `tab_out_of_range_is_an_error` mutation-checked (tab bounds `integer(0,10)` fails it) and
+`list_shows_saved_clone` asserts with `contains`, never the result count, since tests share the tab folder in parallel.
+Exit test: `exit_clone_round_trip_keeps_npc` (an NPC set up by 2d-1 commands and `/data merge`, saved with `clone add`,
+spawned 8 blocks away with `clone spawn`: the copy's home is its spawn block, its `MovingState`, faction and sword
+survive, it hurts a survival player within 200 ticks, then wanders more than 1.5 blocks within 600 ticks; registered in
+a long-running batch because the arena's 400-tick budget is too short). It passed on its first run, so it is a guard.
+Mutation checks: dropping `StartPosNew`/`StartPos` from `cleanTags` alone fails nothing, because `spawnClone` sets the
+start position itself, so the two defences cover each other; dropping both fails `exit_clone_round_trip_keeps_npc` and
+`spawn_reproduces_clone` (the copy walks back to the original's home).
+Deferred minors from 2d-2: `1.12.2` parser leniency (`5.5ff` and `1dd` are accepted); an int, byte or long `ListTag`
+reads back as an array tag (as 1.12.2 inferred); `.json_new` is left behind when the write or the move fails; the
+`IOException` to `SAVE_FAILED` path is untested; `read` catches `RuntimeException` without logging the cause; no test for
+`read` or `delete` of a colour-coded name; the fixture lacks about a dozen `DataStats`/`DataAI`/`DataAdvanced` keys and
+the puppet, model and animation keys of the full 1.12.2 save; an `NpcInv` entry with a non-compound `Item` or no `id` is
+removed without a report; `DROPPED_KEYS` is a mutable static map; dropped-key warnings are logged per upgrade call, not
+per copy of a `grid`; a `grid` copy that fails after the first is skipped with a warning and left out of the reply
+count; a `SimpleCommandExceptionType` is built per failure in `CmdClone`; `del` suggestions scan every tab;
+`spawn` and `grid` branches repeat the argument nesting; fully-qualified names in `NpcCloneGameTests` and import order
+in `CmdClone`. Known flakes seen while building 2d-2 (green on re-run): `day_shelter_seeker_finds_shade` (once) and
+`data_merge_moving_state_wanders` (once, in a mutation run).
+Next slices: ~~**2d-2** clones~~ ✅; **2d-3** dialogs
 and quests (controllers, `SavedData`, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`); **2d-4**
 transport, bank and mail. Items and blocks that only open a GUI move to stages 3/4; the pather's block click, the
 soulstones and the mounter may join a 2d slice.

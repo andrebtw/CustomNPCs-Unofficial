@@ -104,6 +104,7 @@ public final class NpcGameTests {
         NpcCombatGameTests.FUNCTIONS.register(modBus);
         NpcCommandGameTests.FUNCTIONS.register(modBus);
         NpcCloneGameTests.FUNCTIONS.register(modBus);
+        NpcCloneGameTests.LONG.register(modBus);
         NpcCommandGameTests.FROZEN.register(modBus);
         NpcCommandGameTests.LONG.register(modBus);
         NpcDeathGameTests.FUNCTIONS.register(modBus);
@@ -136,6 +137,8 @@ public final class NpcGameTests {
         registerAll(event, NpcCombatGameTests.FUNCTIONS, arena);
         registerAll(event, NpcCommandGameTests.FUNCTIONS, arena);
         registerAll(event, NpcCloneGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcCloneGameTests.LONG,
+                new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
         registerAll(event, NpcCommandGameTests.LONG,
                 new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
         registerAll(event, NpcDeathGameTests.FUNCTIONS, arena);

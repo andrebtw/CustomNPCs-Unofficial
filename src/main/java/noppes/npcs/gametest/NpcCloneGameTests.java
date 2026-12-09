@@ -37,6 +37,10 @@ public final class NpcCloneGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> FUNCTIONS =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /** Exit tests that need more than the arena's usual tick budget. */
+    static final DeferredRegister<Consumer<GameTestHelper>> LONG =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     /** A hand-built 1.12.2 clone file (see the fixture for its contents). */
     static final String LEGACY_FIXTURE = "/data/customnpcs/gametest_fixture/clones/legacy_guard.json";
 
@@ -60,6 +64,7 @@ public final class NpcCloneGameTests {
         FUNCTIONS.register("grid_spawns_length_by_width", () -> NpcCloneGameTests::gridSpawnsLengthByWidth);
         FUNCTIONS.register("grid_finds_ground_on_steps", () -> NpcCloneGameTests::gridFindsGroundOnSteps);
         FUNCTIONS.register("grid_rejects_33", () -> NpcCloneGameTests::gridRejects33);
+        LONG.register("exit_clone_round_trip_keeps_npc", () -> NpcCloneGameTests::exitCloneRoundTripKeepsNpc);
     }
 
     private NpcCloneGameTests() {}
@@ -525,5 +530,81 @@ public final class NpcCloneGameTests {
             original.discard();
         }
         h.succeed();
+    }
+
+    // ---- exit test ----
+
+    /**
+     * An NPC set up by 2d-1 commands and /data merge, saved with clone add and spawned elsewhere with clone spawn:
+     * the copy keeps its home at the spawn block, fights a survival player, then wanders off its spot.
+     */
+    private static void exitCloneRoundTripKeepsNpc(GameTestHelper h) {
+        var original = noppes.npcs.entity.NpcSpawner.spawnAt(h.getLevel(), h.absolutePos(CENTER).below(), 0f);
+        Vec3 at = h.relativeVec(original.position());
+        h.assertValueEqual(1, NpcCommandGameTests.run(h, at, "noppes npc " + original.display.getName().replace(' ', '_')
+                + " name GtExit").result(), "rename");
+        h.assertValueEqual(1, NpcCommandGameTests.run(h, at, "noppes npc GtExit home ~ ~ ~").result(), "home");
+        var merge = NpcCommandGameTests.run(h, at, "data merge entity " + original.getStringUUID()
+                + " {MovingState:1,WalkingRange:5,MovingPause:0b,FactionID:2,ChanceBlockDamage:0f}");
+        h.assertTrue(merge.error() == null, "data merge: " + merge.error());
+        original.inventory.setWeapon(DataInventory.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
+        java.util.List<EntityCustomNpc> spawned = java.util.List.of();
+        TestPlayer player = null;
+        try {
+            var add = NpcCommandGameTests.run(h, at, "noppes clone add GtExit 1");
+            h.assertValueEqual(1, add.result(), "add: " + add.error());
+            original.discard();
+            var target = NpcCombatGameTests.CENTER.east(8);
+            var spawn = NpcCommandGameTests.run(h, at, "noppes clone spawn GtExit 1 " + absolute(h, target));
+            h.assertValueEqual(1, spawn.result(), "spawn: " + spawn.error());
+            cleanup(h, 1, "GtExit");
+            spawned = npcsNamed(h, "GtExit", 12);
+            h.assertValueEqual(1, spawned.size(), "one copy");
+            var copy = spawned.get(0);
+            var home = h.absolutePos(target);
+            h.assertValueEqual(home, copy.ai.getStartPos(), "the copy's home is the spawn block");
+            h.assertValueEqual(1, copy.ai.getMovingType(), "MovingState");
+            h.assertValueEqual(2, copy.advanced.getFactionId(), "faction");
+            h.assertValueEqual(Items.IRON_SWORD, copy.inventory.getWeapon(DataInventory.MAIN_HAND).getItem(), "sword");
+            player = TestPlayer.spawn(h, net.minecraft.world.level.GameType.SURVIVAL,
+                    h.relativeVec(copy.position()).add(4, 0, 0));
+            final var fighter = player;
+            final var wanderer = copy;
+            long[] fought = {-1};
+            Vec3[] from = new Vec3[1];
+            h.onEachTick(() -> {
+                long tick = h.getTick();
+                if (fought[0] < 0) {
+                    if (tick > 200 && fighter.hits.isEmpty()) {
+                        fighter.discard();
+                        wanderer.discard();
+                        h.fail("the copy did not hurt the survival player within 200 ticks");
+                    }
+                    if (!fighter.hits.isEmpty()) {
+                        fought[0] = tick;
+                        fighter.discard();
+                        wanderer.setTarget(null);
+                        from[0] = wanderer.position();
+                    }
+                    return;
+                }
+                if (tick > fought[0] && wanderer.position().distanceTo(from[0]) > 1.5) {
+                    wanderer.discard();
+                    h.succeed();
+                } else if (tick > fought[0] + 600) {
+                    fighter.discard();
+                    wanderer.discard();
+                    h.fail("the copy did not wander within 600 ticks");
+                }
+            });
+        } catch (RuntimeException | Error e) {
+            cleanup(h, 1, "GtExit");
+            original.discard();
+            discardAll(spawned);
+            if (player != null) {
+                player.discard();
+            }
+            throw e;
+        }
     }
 }
