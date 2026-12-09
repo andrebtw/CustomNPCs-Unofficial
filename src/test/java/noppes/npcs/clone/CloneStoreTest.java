@@ -1,0 +1,203 @@
+package noppes.npcs.clone;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class CloneStoreTest {
+
+    @TempDir
+    Path temp;
+
+    private CloneStore store() {
+        return new CloneStore(temp.resolve("clones"));
+    }
+
+    private static CompoundTag sample() {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("Name", "Gate Guard");
+        tag.putInt("Level", 3);
+        return tag;
+    }
+
+    @Test
+    void write_then_read_round_trips() throws Exception {
+        CloneStore store = store();
+        store.write(1, "Gate Guard", sample());
+        Path file = temp.resolve("clones/1/Gate Guard.json");
+        assertTrue(Files.isRegularFile(file));
+        assertFalse(Files.exists(temp.resolve("clones/1/Gate Guard.json_new")));
+        CloneStore.CloneFile read = store.read(1, "Gate Guard");
+        assertEquals("Gate Guard", read.name());
+        assertEquals(1, read.tab());
+        assertFalse(read.legacy());
+        assertEquals("Gate Guard", read.data().getStringOr("Name", ""));
+        assertEquals(SharedConstants.getCurrentVersion().dataVersion().version(),
+                read.data().getIntOr("DataVersion", -1));
+    }
+
+    @Test
+    void file_without_data_version_is_legacy() throws Exception {
+        Path dir = Files.createDirectories(temp.resolve("clones/1"));
+        Path file = dir.resolve("Old.json");
+        Files.writeString(file, "{\n\t\"Name\": \"Old\"\n}");
+        byte[] before = Files.readAllBytes(file);
+        CloneStore.CloneFile read = store().read(1, "Old");
+        assertTrue(read.legacy());
+        assertEquals("Old", read.data().getStringOr("Name", ""));
+        assertArrayEquals(before, Files.readAllBytes(file));
+    }
+
+    @Test
+    void rejects_names_that_escape_the_root() throws Exception {
+        String[] bad = {"", ".", "..", "../x", "a/b", "a\\b", "c:x", "a\u0000", "x".repeat(65)};
+        CloneStore store = store();
+        for (String name : bad) {
+            assertThrows(CloneStore.InvalidNameException.class, () -> CloneStore.validName(name), "validName " + name);
+            assertThrows(CloneStore.InvalidNameException.class, () -> store.write(1, name, sample()), "write " + name);
+            assertThrows(CloneStore.ReadException.class, () -> store.read(1, name), "read " + name);
+            assertFalse(store.delete(1, name), "delete " + name);
+        }
+        assertEquals("Bob (2)", CloneStore.validName("Bob (2)"));
+        assertEquals("Bob", CloneStore.validName("§aBob"));
+        assertEquals("x".repeat(64), CloneStore.validName("x".repeat(64)));
+        try (Stream<Path> files = Files.walk(temp)) {
+            assertTrue(files.noneMatch(Files::isRegularFile), "nothing written");
+        }
+    }
+
+    @Test
+    void list_and_delete() throws Exception {
+        CloneStore store = store();
+        store.write(2, "beta", sample());
+        store.write(2, "Alpha", sample());
+        assertEquals(List.of("Alpha", "beta"), store.list(2));
+        assertEquals(List.of(), store.list(5));
+        assertTrue(store.delete(2, "Alpha"));
+        assertFalse(store.delete(2, "Alpha"));
+        assertEquals(List.of("beta"), store.list(2));
+    }
+
+    @Test
+    void case_collision_prefers_exact() throws IOException {
+        Path dir = Files.createDirectories(temp.resolve("clones/3"));
+        Files.writeString(dir.resolve("Bob.json"), "{}");
+        Assumptions.assumeTrue(!Files.exists(dir.resolve("bob.json")), "case-insensitive file system");
+        Files.writeString(dir.resolve("bob.json"), "{}");
+        Assumptions.assumeTrue(Files.list(dir).count() == 2, "case-insensitive file system");
+        CloneStore store = store();
+        assertEquals(List.of("Bob", "bob"), store.list(3));
+        assertEquals(Optional.of("bob"), store.resolve(3, "bob"));
+        assertEquals(Optional.of("Bob"), store.resolve(3, "BOB"));
+        assertEquals(Optional.empty(), store.resolve(3, "Bo_b"));
+    }
+
+    @Test
+    void resolve_applies_underscore_and_percent_rules() throws Exception {
+        CloneStore store = store();
+        store.write(1, "Gate Guard", sample());
+        assertEquals(Optional.of("Gate Guard"), store.resolve(1, "gate_guard"));
+        assertEquals(Optional.of("Gate Guard"), store.resolve(1, "GATE%GUARD"));
+        assertEquals(Optional.empty(), store.resolve(1, "Gate"));
+        assertEquals(Optional.empty(), store.resolve(1, "../1/Gate Guard"));
+    }
+
+    @Test
+    void malformed_file_fails_alone() throws Exception {
+        Path dir = Files.createDirectories(temp.resolve("clones/4"));
+        Files.writeString(dir.resolve("Good.json"), "{\n\t\"a\": 1\n}");
+        Files.writeString(dir.resolve("Bad.json"), "{\"a\": ");
+        CloneStore store = store();
+        CloneStore.ReadException e = assertThrows(CloneStore.ReadException.class, () -> store.read(4, "Bad"));
+        assertEquals("Clone \"Bad\" could not be read", e.getMessage());
+        assertEquals(List.of("Bad", "Good"), store.list(4));
+        assertEquals(1, store.read(4, "Good").data().getIntOr("a", 0));
+    }
+
+    @Test
+    void missing_clone_fails_to_read() {
+        assertThrows(CloneStore.ReadException.class, () -> store().read(1, "Nobody"));
+    }
+
+    @Test
+    void old_odd_name_on_disk_reads_and_deletes() throws Exception {
+        Path dir = Files.createDirectories(temp.resolve("clones/6"));
+        Files.writeString(dir.resolve("Odd!Name.json"), "{\n\t\"a\": 1\n}");
+        CloneStore store = store();
+        assertThrows(CloneStore.InvalidNameException.class, () -> CloneStore.validName("Odd!Name"));
+        assertThrows(CloneStore.InvalidNameException.class, () -> store.write(6, "Odd!Name", sample()));
+        assertEquals(1, store.read(6, "Odd!Name").data().getIntOr("a", 0));
+        assertEquals(Optional.of("Odd!Name"), store.resolve(6, "odd!name"));
+        assertTrue(store.delete(6, "Odd!Name"));
+        assertFalse(Files.exists(dir.resolve("Odd!Name.json")));
+    }
+
+    @Test
+    void clean_tags_drops_position_and_identity() {
+        CompoundTag tag = new CompoundTag();
+        for (String key : List.of("Pos", "Motion", "Rotation", "UUID", "UUIDMost", "UUIDLeast", "Riding",
+                "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew")) {
+            tag.put(key, new ListTag());
+        }
+        tag.putInt("ItemGiverId", 7);
+        tag.putInt("TransporterId", 9);
+        tag.putString("Keep", "me");
+        tag.putString("id", "customnpcs.CustomNpc");
+        CompoundTag role = new CompoundTag();
+        role.putInt("TransporterId", 4);
+        role.putInt("Other", 1);
+        tag.put("TransformRole", role);
+        CompoundTag job = new CompoundTag();
+        job.putInt("ItemGiverId", 4);
+        tag.put("TransformJob", job);
+        CompoundTag ai = new CompoundTag();
+        ai.put("StartPosNew", new ListTag());
+        ai.put("StartPos", new ListTag());
+        ai.put("MovingPathNew", new ListTag());
+        ai.putInt("Other", 2);
+        tag.put("TransformAI", ai);
+
+        CloneStore.cleanTags(tag);
+
+        for (String key : List.of("Pos", "Motion", "Rotation", "UUID", "UUIDMost", "UUIDLeast", "Riding",
+                "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew")) {
+            assertFalse(tag.contains(key), key);
+        }
+        assertEquals(0, tag.getIntOr("ItemGiverId", -9));
+        assertEquals(-1, tag.getIntOr("TransporterId", -9));
+        assertEquals("me", tag.getStringOr("Keep", ""));
+        assertEquals("customnpcs:CustomNpc", tag.getStringOr("id", ""));
+        assertEquals(-1, tag.getCompoundOrEmpty("TransformRole").getIntOr("TransporterId", -9));
+        assertEquals(1, tag.getCompoundOrEmpty("TransformRole").getIntOr("Other", -9));
+        assertEquals(0, tag.getCompoundOrEmpty("TransformJob").getIntOr("ItemGiverId", -9));
+        CompoundTag cleanedAi = tag.getCompoundOrEmpty("TransformAI");
+        assertFalse(cleanedAi.contains("StartPosNew") || cleanedAi.contains("StartPos")
+                || cleanedAi.contains("MovingPathNew"));
+        assertEquals(2, cleanedAi.getIntOr("Other", -9));
+    }
+
+    @Test
+    void clean_tags_leaves_absent_ids_absent() {
+        CompoundTag tag = new CompoundTag();
+        CloneStore.cleanTags(tag);
+        assertFalse(tag.contains("ItemGiverId"));
+        assertFalse(tag.contains("TransporterId"));
+        assertFalse(tag.contains("TransformRole"));
+    }
+}
