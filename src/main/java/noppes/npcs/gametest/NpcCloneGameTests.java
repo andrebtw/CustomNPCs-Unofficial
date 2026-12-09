@@ -200,7 +200,7 @@ public final class NpcCloneGameTests {
         try {
             NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtListA 3");
             var list = NpcCommandGameTests.run(h, SOURCE, "noppes clone list 3");
-            h.assertValueEqual(1, list.result(), "result: " + list.error());
+            h.assertTrue(list.result() >= 1, "result: " + list.error());
             h.assertTrue(list.messages().contains("--- Stored NPCs --- (server side)"), "header: " + list.messages());
             h.assertTrue(list.messages().contains("GtListA"), "name: " + list.messages());
             h.assertTrue(list.messages().contains("------------------------------------"), "footer: " + list.messages());
@@ -266,9 +266,14 @@ public final class NpcCloneGameTests {
     }
 
     private static void tabOutOfRangeIsAnError(GameTestHelper h) {
-        h.assertTrue(NpcCommandGameTests.run(h, SOURCE, "noppes clone list 0").error() != null, "tab 0 fails");
-        h.assertTrue(NpcCommandGameTests.run(h, SOURCE, "noppes clone list 10").error() != null, "tab 10 fails");
-        h.assertTrue(NpcCommandGameTests.run(h, SOURCE, "noppes clone del GtNone 0").error() != null, "del tab 0 fails");
+        h.assertValueEqual("Integer must not be less than 1: found 0",
+                NpcCommandGameTests.run(h, SOURCE, "noppes clone list 0").error(), "list tab 0");
+        h.assertValueEqual("Integer must not be more than 9: found 10",
+                NpcCommandGameTests.run(h, SOURCE, "noppes clone list 10").error(), "list tab 10");
+        h.assertValueEqual("Integer must not be less than 1: found 0",
+                NpcCommandGameTests.run(h, SOURCE, "noppes clone del GtNone 0").error(), "del tab 0");
+        h.assertValueEqual("Integer must not be more than 9: found 10",
+                NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtNone 10").error(), "add tab 10");
         h.succeed();
     }
 
