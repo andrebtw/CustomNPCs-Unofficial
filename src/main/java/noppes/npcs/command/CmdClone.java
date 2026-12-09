@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.exceptions.Dynamic2CommandExceptionType;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
@@ -32,7 +33,7 @@ import noppes.npcs.clone.CloneStore;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.registry.NpcEntities;
 
-/** {@code /noppes clone add|del|list} (1.12.2 {@code CmdClone}); {@code spawn} and {@code grid} follow. */
+/** {@code /noppes clone add|del|list|spawn|grid} (1.12.2 {@code CmdClone}). */
 public final class CmdClone {
 
     private static final int FIRST_TAB = 1;
@@ -44,6 +45,8 @@ public final class CmdClone {
             new DynamicCommandExceptionType(name -> Component.literal("Could not save clone \"" + name + "\""));
     private static final DynamicCommandExceptionType UNREADABLE =
             new DynamicCommandExceptionType(name -> Component.literal("Clone \"" + name + "\" could not be read"));
+    private static final Dynamic2CommandExceptionType NOT_NPC = new Dynamic2CommandExceptionType((name, id) ->
+            Component.literal("Clone \"" + name + "\" is not a CustomNPCs NPC (" + id + ")"));
     private static final int MAX_GRID = 32;
     private static final SimpleCommandExceptionType DEAD_NPC =
             new SimpleCommandExceptionType(Component.literal("Cannot save a dead NPC"));
@@ -55,7 +58,11 @@ public final class CmdClone {
 
     private CmdClone() {}
 
-    /** Clone names in the tab given by the argument {@code tabArgName}, or in every tab if it is not parsed yet. */
+    /**
+     * Clone names in the tab given by the argument {@code tabArgName} if the context has it, else in every tab. The
+     * clone name comes before the tab in every clone command, so while it is typed the tab is not parsed yet and
+     * every tab is offered; each tab folder is listed once.
+     */
     public static SuggestionProvider<CommandSourceStack> cloneNames(String tabArgName) {
         return (c, b) -> {
             CloneStore store = CloneStore.of(c.getSource().getServer());
@@ -69,8 +76,9 @@ public final class CmdClone {
             }
             List<String> out = new ArrayList<>();
             for (int tab : tabs) {
-                for (String name : store.list(tab)) {
-                    out.add(spelled(store, tab, name));
+                List<String> names = store.list(tab);
+                for (String name : names) {
+                    out.add(spelled(names, name));
                 }
             }
             return SharedSuggestionProvider.suggest(out.stream().distinct().toList(), b);
@@ -78,9 +86,10 @@ public final class CmdClone {
     }
 
     /** The word for a name as 2d-1 NPC names are completed: spaces as underscores, quoted if that would not find it. */
-    private static String spelled(CloneStore store, int tab, String name) {
+    private static String spelled(List<String> tabNames, String name) {
         String word = name.replace(' ', '_');
-        if (word.indexOf('"') < 0 && word.indexOf('\'') < 0 && store.resolve(tab, word).filter(name::equals).isPresent()) {
+        if (word.indexOf('"') < 0 && word.indexOf('\'') < 0
+                && CloneStore.resolve(tabNames, word).filter(name::equals).isPresent()) {
             return word;
         }
         return StringArgumentType.escapeIfRequired(name);
@@ -164,7 +173,10 @@ public final class CmdClone {
         return 1;
     }
 
-    /** The entity data of the clone the command names, upgraded once; the cause of a failure is logged. */
+    /**
+     * The entity data of the clone the command names, upgraded once; the cause of a failure is logged.
+     * Data of an entity other than a CustomNPCs NPC is refused; that of a 1.12.2 model NPC is used with one warning.
+     */
     private static CompoundTag readEntityData(CommandContext<CommandSourceStack> c, String[] shownName)
             throws CommandSyntaxException {
         CommandSourceStack source = c.getSource();
@@ -176,9 +188,27 @@ public final class CmdClone {
             throw new SimpleCommandExceptionType(Component.literal("Clone \"" + arg + "\" not found in tab " + tab)).create();
         }
         shownName[0] = name;
+        CloneStore.CloneFile file;
         try {
-            return store.read(tab, name).entityData(source.registryAccess());
-        } catch (CloneStore.ReadException | RuntimeException e) {
+            file = store.read(tab, name);
+        } catch (CloneStore.ReadException e) {
+            CustomNpcs.LOGGER.warn("Clone \"{}\" in tab {} could not be read", name, tab, e);
+            throw UNREADABLE.create(name);
+        }
+        // Checked before the upgrade, so a refused clone logs one line and nothing about its keys.
+        String id = CloneStore.entityId(file.data()).orElse("");
+        switch (CloneStore.entityKind(file.data())) {
+            case NPC -> { }
+            case LEGACY_MODEL -> CustomNpcs.LOGGER.warn(
+                    "Clone \"{}\" in tab {} is a 1.12.2 {} NPC; it spawns as the custom NPC without that model", name, tab, id);
+            case NOT_NPC -> {
+                CustomNpcs.LOGGER.warn("Clone \"{}\" in tab {} is not a CustomNPCs NPC ({}); not spawned", name, tab, id);
+                throw NOT_NPC.create(name, id);
+            }
+        }
+        try {
+            return file.entityData(source.registryAccess());
+        } catch (RuntimeException e) {
             CustomNpcs.LOGGER.warn("Clone \"{}\" in tab {} could not be read", name, tab, e);
             throw UNREADABLE.create(name);
         }

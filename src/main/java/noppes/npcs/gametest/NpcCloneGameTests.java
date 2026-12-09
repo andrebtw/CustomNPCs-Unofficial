@@ -64,6 +64,9 @@ public final class NpcCloneGameTests {
         FUNCTIONS.register("grid_spawns_length_by_width", () -> NpcCloneGameTests::gridSpawnsLengthByWidth);
         FUNCTIONS.register("grid_finds_ground_on_steps", () -> NpcCloneGameTests::gridFindsGroundOnSteps);
         FUNCTIONS.register("grid_rejects_33", () -> NpcCloneGameTests::gridRejects33);
+        FUNCTIONS.register("spawn_refuses_non_npc_clone", () -> NpcCloneGameTests::spawnRefusesNonNpcClone);
+        FUNCTIONS.register("spawn_legacy_model_clone_as_npc", () -> NpcCloneGameTests::spawnLegacyModelCloneAsNpc);
+        FUNCTIONS.register("malformed_drop_entry_is_reported", () -> NpcCloneGameTests::malformedDropEntryIsReported);
         LONG.register("exit_clone_round_trip_keeps_npc", () -> NpcCloneGameTests::exitCloneRoundTripKeepsNpc);
     }
 
@@ -367,6 +370,7 @@ public final class NpcCloneGameTests {
         try {
             var add = NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtSpawnA 1");
             h.assertValueEqual(1, add.result(), "add: " + add.error());
+            CompoundTag before = comparable(h, original);
             var uuid = original.getUUID();
             original.discard();
             var target = NpcCombatGameTests.CENTER.east(4);
@@ -387,12 +391,46 @@ public final class NpcCloneGameTests {
             h.assertFalse(uuid.equals(npc.getUUID()), "fresh UUID");
             h.assertValueEqual(abs, npc.ai.getStartPos(), "start pos");
             h.assertValueEqual(h.getLevel().dimension().identifier().toString(), npc.getHomeDimension(), "home dimension");
+            CompoundTag after = comparable(h, npc);
+            h.assertTrue(before.equals(after), "the copy saves as the original did; differing keys: " + diff(before, after));
         } finally {
             cleanup(h, 1, "GtSpawnA");
             original.discard();
             discardAll(spawned);
         }
         h.succeed();
+    }
+
+    /**
+     * Keys of a saved NPC that may differ between an NPC and its fresh copy without the clone losing anything: they
+     * depend on the tick or the moment of saving, not on what the clone holds.
+     */
+    private static final java.util.List<String> MAY_DIFFER = java.util.List.of(
+            "OnGround",       // the copy is saved the tick it is added, before it touches the floor
+            "HurtByTimestamp" // tick-based
+    );
+
+    /** The NPC as {@code clone add} saves it, cleaned, without the keys in {@link #MAY_DIFFER}. */
+    private static CompoundTag comparable(GameTestHelper h, EntityCustomNpc npc) {
+        TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, h.getLevel().registryAccess());
+        npc.saveWithoutId(out);
+        CompoundTag tag = out.buildResult();
+        CloneStore.cleanTags(tag);
+        MAY_DIFFER.forEach(tag::remove);
+        return tag;
+    }
+
+    /** The top-level keys whose values differ between {@code a} and {@code b}, with both values. */
+    private static String diff(CompoundTag a, CompoundTag b) {
+        var keys = new java.util.TreeSet<>(a.keySet());
+        keys.addAll(b.keySet());
+        StringBuilder out = new StringBuilder();
+        for (String key : keys) {
+            if (!java.util.Objects.equals(a.get(key), b.get(key))) {
+                out.append(key).append(": ").append(a.get(key)).append(" -> ").append(b.get(key)).append("; ");
+            }
+        }
+        return out.toString();
     }
 
     private static void spawnWithNewName(GameTestHelper h) {
@@ -529,6 +567,81 @@ public final class NpcCloneGameTests {
             cleanup(h, 1, "GtGrid33");
             original.discard();
         }
+        h.succeed();
+    }
+
+    private static java.nio.file.Path writeLegacyClone(GameTestHelper h, int tab, String name, String text)
+            throws IOException {
+        var dir = h.getLevel().getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                .resolve("customnpcs/clones/" + tab);
+        java.nio.file.Files.createDirectories(dir);
+        var file = dir.resolve(name + ".json");
+        java.nio.file.Files.writeString(file, text);
+        return file;
+    }
+
+    /** A 1.12.2 clone of a vanilla zombie (1.12.2 {@code storeAsClone} took any entity) is refused, not spawned. */
+    private static void spawnRefusesNonNpcClone(GameTestHelper h) {
+        try {
+            writeLegacyClone(h, 7, "GtZombie", "{\n\t\"id\": \"minecraft:zombie\",\n\t\"Health\": 20.0f\n}");
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone spawn GtZombie 7");
+            h.assertValueEqual("Clone \"GtZombie\" is not a CustomNPCs NPC (minecraft:zombie)", run.error(), "spawn error");
+            var grid = NpcCommandGameTests.run(h, SOURCE, "noppes clone grid GtZombie 7 2 2");
+            h.assertValueEqual("Clone \"GtZombie\" is not a CustomNPCs NPC (minecraft:zombie)", grid.error(), "grid error");
+            var near = h.getLevel().getEntities((net.minecraft.world.entity.Entity) null,
+                    net.minecraft.world.phys.AABB.ofSize(h.absoluteVec(SOURCE), 16, 16, 16),
+                    e -> !(e instanceof net.minecraft.world.entity.player.Player));
+            h.assertTrue(near.isEmpty(), "nothing spawned within 8 blocks: " + near);
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            cleanup(h, 7, "GtZombie");
+        }
+        h.succeed();
+    }
+
+    /** A 1.12.2 clone of a CustomNPCs model entity ({@code npcvillager}) spawns as the custom NPC. */
+    private static void spawnLegacyModelCloneAsNpc(GameTestHelper h) {
+        java.util.List<EntityCustomNpc> spawned = java.util.List.of();
+        try {
+            writeLegacyClone(h, 7, "GtModelV", "{\n\t\"id\": \"customnpcs.npcvillager\",\n\t\"Name\": \"GtModelV\"\n}");
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone spawn GtModelV 7");
+            h.assertValueEqual(1, run.result(), "spawn: " + run.error());
+            spawned = npcsNamed(h, "GtModelV", 8);
+            h.assertValueEqual(1, spawned.size(), "one NPC");
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            cleanup(h, 7, "GtModelV");
+            discardAll(spawned);
+        }
+        h.succeed();
+    }
+
+    /** NpcInv entries whose Item is not an item compound are removed and reported, not removed silently. */
+    private static void malformedDropEntryIsReported(GameTestHelper h) {
+        CompoundTag legacy = new CompoundTag();
+        net.minecraft.nbt.ListTag drops = new net.minecraft.nbt.ListTag();
+        CompoundTag notCompound = new CompoundTag();
+        notCompound.putString("Item", "minecraft:stone");
+        drops.add(notCompound);
+        CompoundTag noId = new CompoundTag();
+        CompoundTag idless = new CompoundTag();
+        idless.putByte("Count", (byte) 1);
+        noId.put("Item", idless);
+        drops.add(noId);
+        CompoundTag air = new CompoundTag();
+        CompoundTag airItem = new CompoundTag();
+        airItem.putString("id", "minecraft:air");
+        airItem.putByte("Count", (byte) 0);
+        air.put("Item", airItem);
+        drops.add(air);
+        legacy.put("NpcInv", drops);
+        var result = LegacyCloneUpgrader.upgrade(legacy, h.getLevel().registryAccess());
+        h.assertTrue(result.dropped().contains("malformed NpcInv entry 0"), "entry 0 reported: " + result.dropped());
+        h.assertTrue(result.dropped().contains("malformed NpcInv entry 1"), "entry 1 reported: " + result.dropped());
+        h.assertValueEqual(2, result.dropped().size(), "the empty 1.12.2 stack is not reported: " + result.dropped());
+        h.assertValueEqual(0, result.tag().getListOrEmpty("NpcInv").size(), "all three removed");
         h.succeed();
     }
 

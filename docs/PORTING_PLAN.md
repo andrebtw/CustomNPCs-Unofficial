@@ -217,7 +217,9 @@ the target, round trip of a stuck shot).
   clicked mid-flight drifts 1-3 blocks before stopping (1.12.2, kept)); 2d-1 (`/noppes` tab-completes its
   subcommands, NPC names, faction ids and names, and slay types; an NPC made with `/noppes npc Bob create` appears
   centred on your block; `/noppes config freezenpcs true` stops NPCs in place with no client jitter; a frozen NPC
-  shows no visual glitch in its limbs or animation, since the frozen `aiStep` skips the limb animation update)); 2d-2 (`/noppes clone` completes its tabs and clone names; a clone copied from a real 1.12.2 world's `customnpcs/clones/` folder spawns with its skin).
+  shows no visual glitch in its limbs or animation, since the frozen `aiStep` skips the limb animation update); 2d-2
+  (`/noppes clone` completes its tabs and clone names; a clone copied from a real 1.12.2 world's `customnpcs/clones/`
+  folder spawns with its skin).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -455,13 +457,24 @@ a long-running batch because the arena's 400-tick budget is too short). It passe
 Mutation checks: dropping `StartPosNew`/`StartPos` from `cleanTags` alone fails nothing, because `spawnClone` sets the
 start position itself, so the two defences cover each other; dropping both fails `exit_clone_round_trip_keeps_npc` and
 `spawn_reproduces_clone` (the copy walks back to the original's home).
+Final-review fixes (2d-2): `spawn` and `grid` refuse a clone of an entity other than a CustomNPCs NPC (1.12.2 could
+clone a zombie) with `Clone "<name>" is not a CustomNPCs NPC (<id>)` and spawn nothing; a 1.12.2 model NPC id
+(`customnpcs:npcvillager`, ... from 1.12.2 `CustomEntities`) spawns as the custom NPC with one warning naming the lost
+model (`spawn_refuses_non_npc_clone`, `spawn_legacy_model_clone_as_npc`, JUnit `entity_kind_by_id`);
+`spawn_reproduces_clone` compares the whole saved tag of the original and the copy (minus `OnGround` and
+`HurtByTimestamp`) and found no round-trip loss; a malformed `NpcInv` entry is reported
+(`malformed_drop_entry_is_reported`); `cleanTags` also removes `leash`, `fall_distance`, `Fire`, `HurtTime`,
+`last_hurt_by_player`, `last_hurt_by_player_memory_time`, `last_hurt_by_mob` and `ticks_since_last_hurt_by_mob`; clone
+names that are Windows device names (`CON`, `com1`, `con.txt`, ...) or start or end with a space are invalid;
+`CloneText.parse` skips one leading byte order mark; clone-name completion lists each tab folder once
+(`CloneStore.resolve` over a listed name list); `DROPPED_KEYS` is unmodifiable; `CmdClone` Javadoc updated.
 Deferred minors from 2d-2: `1.12.2` parser leniency (`5.5ff` and `1dd` are accepted); an int, byte or long `ListTag`
 reads back as an array tag (as 1.12.2 inferred); `.json_new` is left behind when the write or the move fails; the
 `IOException` to `SAVE_FAILED` path is untested; `read` catches `RuntimeException` without logging the cause; no test for
 `read` or `delete` of a colour-coded name; the fixture lacks about a dozen `DataStats`/`DataAI`/`DataAdvanced` keys and
-the puppet, model and animation keys of the full 1.12.2 save; an `NpcInv` entry with a non-compound `Item` or no `id` is
-removed without a report; `DROPPED_KEYS` is a mutable static map; dropped-key warnings are logged per upgrade call, not
-per copy of a `grid`; a `grid` copy that fails after the first is skipped with a warning and left out of the reply
+the puppet, model and animation keys of the full 1.12.2 save; dropped-key warnings are logged per upgrade call, not
+per copy of a `grid`, and the housekeeping keys (`ModRev`, `UUIDMost`, ...) are logged at WARN on every spawn of a
+1.12.2 clone; native data written at an older `DataVersion` is not upgraded (waits for the next Minecraft bump); a `grid` copy that fails after the first is skipped with a warning and left out of the reply
 count; a `SimpleCommandExceptionType` is built per failure in `CmdClone`; `del` suggestions scan every tab;
 `spawn` and `grid` branches repeat the argument nesting; fully-qualified names in `NpcCloneGameTests` and import order
 in `CmdClone`. Known flakes seen while building 2d-2 (green on re-run): `day_shelter_seeker_finds_shade` (once) and

@@ -150,6 +150,12 @@ class CloneTextTest {
     }
 
     @Test
+    void strips_one_leading_byte_order_mark() throws Exception {
+        assertEquals(1, CloneText.parse("\uFEFF{\n\t\"a\": 1\n}").getIntOr("a", 0));
+        assertThrows(CloneText.ParseException.class, () -> CloneText.parse("\uFEFF\uFEFF{\"a\": 1}"));
+    }
+
+    @Test
     void rejects_non_object() {
         assertThrows(CloneText.ParseException.class, () -> CloneText.parse("[1]"));
         assertThrows(CloneText.ParseException.class, () -> CloneText.parse(""));

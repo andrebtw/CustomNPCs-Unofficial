@@ -83,6 +83,34 @@ class CloneStoreTest {
     }
 
     @Test
+    void rejects_windows_device_names() throws Exception {
+        String[] bad = {"CON", "con", "Prn", "aux", "NUL", "COM1", "com9", "LPT1", "lpt9", "con.txt", "NUL.json",
+                "§aCON", "Com3.tar.gz"};
+        CloneStore store = store();
+        for (String name : bad) {
+            assertThrows(CloneStore.InvalidNameException.class, () -> CloneStore.validName(name), "validName " + name);
+            assertThrows(CloneStore.InvalidNameException.class, () -> store.write(1, name, sample()), "write " + name);
+        }
+        for (String good : new String[] {"Conan", "COM10", "LPT0", "COM", "nul_", "Aux Guard", "context.txt"}) {
+            assertEquals(good, CloneStore.validName(good), good);
+        }
+        try (Stream<Path> files = Files.walk(temp)) {
+            assertTrue(files.noneMatch(Files::isRegularFile), "nothing written");
+        }
+    }
+
+    @Test
+    void rejects_leading_and_trailing_whitespace() throws Exception {
+        for (String name : new String[] {" Bob", "Bob ", "  ", "§a Bob", "Bob §a", "Bob\t"}) {
+            CloneStore.InvalidNameException e = assertThrows(CloneStore.InvalidNameException.class,
+                    () -> CloneStore.validName(name), "validName '" + name + "'");
+            assertEquals("Invalid clone name \"" + name + "\"", e.getMessage());
+            assertThrows(CloneStore.InvalidNameException.class, () -> store().write(1, name, sample()), name);
+        }
+        assertEquals("Gate Guard", CloneStore.validName("Gate Guard"));
+    }
+
+    @Test
     void list_and_delete() throws Exception {
         CloneStore store = store();
         store.write(2, "beta", sample());
@@ -119,6 +147,44 @@ class CloneStoreTest {
     }
 
     @Test
+    void resolve_over_listed_names() {
+        List<String> names = List.of("Bob", "bob", "Gate Guard");
+        assertEquals(Optional.of("bob"), CloneStore.resolve(names, "bob"));
+        assertEquals(Optional.of("Bob"), CloneStore.resolve(names, "BOB"));
+        assertEquals(Optional.of("Gate Guard"), CloneStore.resolve(names, "gate_guard"));
+        assertEquals(Optional.of("Gate Guard"), CloneStore.resolve(names, "GATE%GUARD"));
+        assertEquals(Optional.empty(), CloneStore.resolve(names, "Gate"));
+        assertEquals(Optional.empty(), CloneStore.resolve(List.of(), "Bob"));
+    }
+
+    @Test
+    void entity_kind_by_id() {
+        assertEquals(CloneStore.EntityKind.NPC, kind(null));
+        assertEquals(CloneStore.EntityKind.NPC, kind("customnpcs:customnpc"));
+        assertEquals(CloneStore.EntityKind.NPC, kind("customnpcs.CustomNpc"));
+        for (String model : new String[] {"customnpcs:npchumanmale", "customnpcs.npcvillager", "customnpcs:npcorcfmale",
+                "customnpcs:customnpcalex", "customnpcs:customnpc64x32", "customnpcs:npcgolem"}) {
+            assertEquals(CloneStore.EntityKind.LEGACY_MODEL, kind(model), model);
+        }
+        for (String other : new String[] {"minecraft:zombie", "Zombie", "othermod:npc", "customnpcs:customnpcprojectile",
+                "customnpcs:customnpcchairmount", ""}) {
+            assertEquals(CloneStore.EntityKind.NOT_NPC, kind(other), other);
+        }
+    }
+
+    /** The kind of a tag with {@code id} (none if null); the same before and after {@link CloneStore#cleanTags}. */
+    private static CloneStore.EntityKind kind(String id) {
+        CompoundTag tag = new CompoundTag();
+        if (id != null) {
+            tag.putString("id", id);
+        }
+        CloneStore.EntityKind raw = CloneStore.entityKind(tag);
+        CloneStore.cleanTags(tag);
+        assertEquals(raw, CloneStore.entityKind(tag), "kind after cleanTags of " + id);
+        return raw;
+    }
+
+    @Test
     void malformed_file_fails_alone() throws Exception {
         Path dir = Files.createDirectories(temp.resolve("clones/4"));
         Files.writeString(dir.resolve("Good.json"), "{\n\t\"a\": 1\n}");
@@ -152,7 +218,9 @@ class CloneStoreTest {
     void clean_tags_drops_position_and_identity() {
         CompoundTag tag = new CompoundTag();
         for (String key : List.of("Pos", "Motion", "Rotation", "UUID", "UUIDMost", "UUIDLeast", "Riding",
-                "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew")) {
+                "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew", "leash", "fall_distance",
+                "Fire", "HurtTime", "last_hurt_by_player", "last_hurt_by_player_memory_time", "last_hurt_by_mob",
+                "ticks_since_last_hurt_by_mob")) {
             tag.put(key, new ListTag());
         }
         tag.putInt("ItemGiverId", 7);
@@ -176,7 +244,9 @@ class CloneStoreTest {
         CloneStore.cleanTags(tag);
 
         for (String key : List.of("Pos", "Motion", "Rotation", "UUID", "UUIDMost", "UUIDLeast", "Riding",
-                "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew")) {
+                "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew", "leash", "fall_distance",
+                "Fire", "HurtTime", "last_hurt_by_player", "last_hurt_by_player_memory_time", "last_hurt_by_mob",
+                "ticks_since_last_hurt_by_mob")) {
             assertFalse(tag.contains(key), key);
         }
         assertEquals(0, tag.getIntOr("ItemGiverId", -9));

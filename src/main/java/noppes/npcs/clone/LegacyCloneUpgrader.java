@@ -1,6 +1,7 @@
 package noppes.npcs.clone;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,29 +36,31 @@ public final class LegacyCloneUpgrader {
      * Top-level keys removed from 1.12.2 data, with the reason. Vanilla keys are global-constraints ruling 2: the NPC's
      * gear, attributes and identity come from its own data, so nothing in them is upgraded.
      */
-    private static final Map<String, String> DROPPED_KEYS = new LinkedHashMap<>();
+    private static final Map<String, String> DROPPED_KEYS;
 
     static {
+        Map<String, String> keys = new LinkedHashMap<>();
         // Vanilla Entity / LivingEntity / Mob keys that 1.21.11 reads under another name or not at all.
-        DROPPED_KEYS.put("Attributes", "1.12.2 attribute names; 1.21.11 reads \"attributes\", the NPC sets its own");
-        DROPPED_KEYS.put("ActiveEffects", "1.12.2 numeric effect ids; 1.21.11 reads \"active_effects\"");
-        DROPPED_KEYS.put("HandItems", "vanilla hand gear; the NPC's gear is Weapons");
-        DROPPED_KEYS.put("ArmorItems", "vanilla armour gear; the NPC's gear is Armor");
-        DROPPED_KEYS.put("HandDropChances", "1.21.11 reads \"drop_chances\"; NPC gear never drops");
-        DROPPED_KEYS.put("ArmorDropChances", "1.21.11 reads \"drop_chances\"; NPC gear never drops");
-        DROPPED_KEYS.put("UUIDMost", "old UUID form; a clone gets a new UUID");
-        DROPPED_KEYS.put("UUIDLeast", "old UUID form; a clone gets a new UUID");
-        DROPPED_KEYS.put("Dimension", "1.12.2 numeric dimension; 1.21.11 entities carry none");
-        DROPPED_KEYS.put("FallDistance", "1.21.11 reads \"fall_distance\"");
-        DROPPED_KEYS.put("Leashed", "1.21.11 reads \"leash\"");
-        DROPPED_KEYS.put("Leash", "1.21.11 reads \"leash\"");
-        DROPPED_KEYS.put("Passengers", "riders in the 1.12.2 entity format; the mounter is not ported");
-        DROPPED_KEYS.put("ForgeData", "1.12.2 Forge data; NeoForge reads \"NeoForgeData\"");
-        DROPPED_KEYS.put("ForgeCaps", "1.12.2 Forge capabilities");
+        keys.put("Attributes", "1.12.2 attribute names; 1.21.11 reads \"attributes\", the NPC sets its own");
+        keys.put("ActiveEffects", "1.12.2 numeric effect ids; 1.21.11 reads \"active_effects\"");
+        keys.put("HandItems", "vanilla hand gear; the NPC's gear is Weapons");
+        keys.put("ArmorItems", "vanilla armour gear; the NPC's gear is Armor");
+        keys.put("HandDropChances", "1.21.11 reads \"drop_chances\"; NPC gear never drops");
+        keys.put("ArmorDropChances", "1.21.11 reads \"drop_chances\"; NPC gear never drops");
+        keys.put("UUIDMost", "old UUID form; a clone gets a new UUID");
+        keys.put("UUIDLeast", "old UUID form; a clone gets a new UUID");
+        keys.put("Dimension", "1.12.2 numeric dimension; 1.21.11 entities carry none");
+        keys.put("FallDistance", "1.21.11 reads \"fall_distance\"");
+        keys.put("Leashed", "1.21.11 reads \"leash\"");
+        keys.put("Leash", "1.21.11 reads \"leash\"");
+        keys.put("Passengers", "riders in the 1.12.2 entity format; the mounter is not ported");
+        keys.put("ForgeData", "1.12.2 Forge data; NeoForge reads \"NeoForgeData\"");
+        keys.put("ForgeCaps", "1.12.2 Forge capabilities");
         // CustomNPCs keys the port does not port.
-        DROPPED_KEYS.put("ModRev", "1.12.2 NPC format revision; the port reads every 1.12.2 shape without it");
-        DROPPED_KEYS.put("TotalTicksAlive", "not ported, stage 2b-3");
-        DROPPED_KEYS.put("AWModItems", "Armourer's Workshop items, not ported, stage 2b-1");
+        keys.put("ModRev", "1.12.2 NPC format revision; the port reads every 1.12.2 shape without it");
+        keys.put("TotalTicksAlive", "not ported, stage 2b-3");
+        keys.put("AWModItems", "Armourer's Workshop items, not ported, stage 2b-1");
+        DROPPED_KEYS = Collections.unmodifiableMap(keys);
     }
 
     /** Slot lists whose entries are {@code {Slot, <item fields>}} (1.12.2 {@code NBTTags.nbtIItemStackMap}). */
@@ -106,8 +109,8 @@ public final class LegacyCloneUpgrader {
 
         /**
          * Fixes each entry's item: under {@code Item} when the entry has one, else the entry's own fields beside
-         * {@code Slot}. An entry whose item is an empty 1.12.2 stack is removed silently; one whose item does not load
-         * is removed and reported.
+         * {@code Slot}. An entry whose item is an empty 1.12.2 stack is removed silently; one whose {@code Item} is not
+         * an item compound with an {@code id}, or whose item does not load, is removed and reported.
          */
         void fixList(ListTag list, String key, List<String> dropped) {
             for (int i = list.size() - 1; i >= 0; i--) {
@@ -116,6 +119,11 @@ public final class LegacyCloneUpgrader {
                 }
                 boolean nested = entry.contains("Item");
                 if (!nested && !entry.contains("id")) {
+                    continue;
+                }
+                if (nested && !(entry.get("Item") instanceof CompoundTag held && held.contains("id"))) {
+                    list.remove(i);
+                    dropped.add("malformed " + key + " entry " + i);
                     continue;
                 }
                 CompoundTag item = nested ? entry.getCompoundOrEmpty("Item") : entry.copy();

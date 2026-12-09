@@ -9,7 +9,10 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import net.minecraft.SharedConstants;
@@ -74,15 +77,23 @@ public final class CloneStore {
     // ---- names ----
 
     /**
+     * Windows device names: a file named one of these, with or without an extension, is the device, not a file.
+     */
+    private static final Pattern DEVICE_NAME =
+            Pattern.compile("(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\\..*)?", Pattern.CASE_INSENSITIVE);
+
+    /**
      * Colour codes ({@code §x}) are stripped first. The rest must be 1 to 64 letters, digits, spaces and
-     * {@code _ - . ' ( )}, and not {@code .} or {@code ..}. Returns the stripped name.
+     * {@code _ - . ' ( )}, must not start or end with a space, and must not be {@code .}, {@code ..} or a Windows
+     * device name ({@code CON}, {@code COM1}, {@code con.txt}...). Returns the stripped name.
      */
     public static String validName(String raw) throws InvalidNameException {
         if (raw == null) {
             throw new InvalidNameException("");
         }
         String name = stripColours(raw);
-        if (name.isEmpty() || name.length() > MAX_NAME || name.equals(".") || name.equals("..")) {
+        if (name.isEmpty() || name.length() > MAX_NAME || name.equals(".") || name.equals("..")
+                || !name.equals(name.strip()) || DEVICE_NAME.matcher(name).matches()) {
             throw new InvalidNameException(raw);
         }
         for (int i = 0; i < name.length(); i++) {
@@ -154,7 +165,11 @@ public final class CloneStore {
 
     /** The exact on-disk name, else the first {@link CmdNpc#nameMatches} one in {@link #list} order. */
     public Optional<String> resolve(int tab, String arg) {
-        List<String> names = list(tab);
+        return resolve(list(tab), arg);
+    }
+
+    /** {@link #resolve(int, String)} over names already {@link #list listed}, so callers list a tab once. */
+    public static Optional<String> resolve(List<String> names, String arg) {
         if (names.contains(arg)) {
             return Optional.of(arg);
         }
@@ -204,10 +219,59 @@ public final class CloneStore {
         }
     }
 
+    // ---- entity id ----
+
+    /** What a clone's entity data spawns as. */
+    public enum EntityKind {
+        /** The custom NPC: {@code customnpcs:customnpc}, or no id. */
+        NPC,
+        /** A 1.12.2 CustomNPCs model entity: spawns as the custom NPC, the model is lost. */
+        LEGACY_MODEL,
+        /** Any other entity (1.12.2 could clone a zombie): not spawned. */
+        NOT_NPC
+    }
+
+    private static final String NPC_ID = "customnpcs:customnpc";
+
+    /** The 1.12.2 {@code CustomEntities} NPC registrations other than {@code customnpc}. */
+    private static final Set<String> LEGACY_MODEL_IDS = Set.of("npchumanmale", "npcvillager", "npchumanfemale",
+            "npcdwarfmale", "npcfurrymale", "npczombiemale", "npczombiefemale", "npcskeleton", "npcdwarffemale",
+            "npcfurryfemale", "npcorcfmale", "npcorcfemale", "npcelfmale", "npcelffemale", "npcenderchibi",
+            "npcnagamale", "npcnagafemale", "npcenderman", "npcpony", "npccrystal", "npcslime", "npcdragon",
+            "npcgolem", "customnpc64x32", "customnpcalex", "customnpcclassic");
+
+    /** The entity {@code id} of clone data, with the 1.12.2 {@code customnpcs.} prefix read as {@code customnpcs:}. */
+    public static Optional<String> entityId(CompoundTag data) {
+        return data.getString("id").map(id -> id.replace("customnpcs.", "customnpcs:"));
+    }
+
+    /** The kind of clone data, before or after {@link #cleanTags} (ids compared ignoring case, as 1.12.2 lower-cased them). */
+    public static EntityKind entityKind(CompoundTag data) {
+        Optional<String> id = entityId(data);
+        if (id.isEmpty()) {
+            return EntityKind.NPC;
+        }
+        String lower = id.get().toLowerCase(Locale.ROOT);
+        if (lower.equals(NPC_ID)) {
+            return EntityKind.NPC;
+        }
+        String prefix = "customnpcs:";
+        if (lower.startsWith(prefix) && LEGACY_MODEL_IDS.contains(lower.substring(prefix.length()))) {
+            return EntityKind.LEGACY_MODEL;
+        }
+        return EntityKind.NOT_NPC;
+    }
+
     // ---- cleanTags ----
 
+    /**
+     * Where the NPC is, who it is, and what last happened to it (leash, falling, fire, hurt and who hurt it, the
+     * 1.21.11 {@code Entity}, {@code LivingEntity} and {@code Leashable} keys): none of it belongs to a copy.
+     */
     private static final List<String> IDENTITY_KEYS = List.of("Pos", "Motion", "Rotation", "UUID", "UUIDMost",
-            "UUIDLeast", "Riding", "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew");
+            "UUIDLeast", "Riding", "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew",
+            "leash", "fall_distance", "Fire", "HurtTime", "last_hurt_by_player", "last_hurt_by_player_memory_time",
+            "last_hurt_by_mob", "ticks_since_last_hurt_by_mob");
     private static final List<String> AI_KEYS = List.of("StartPosNew", "StartPos", "MovingPathNew");
 
     /** 1.12.2 {@code cleanTags} plus the port's own position and home keys: a clone carries no place or identity. */
@@ -222,6 +286,6 @@ public final class CloneStore {
         tag.getCompound("TransformRole").ifPresent(role -> role.putInt("TransporterId", -1));
         tag.getCompound("TransformJob").ifPresent(job -> job.putInt("ItemGiverId", 0));
         tag.getCompound("TransformAI").ifPresent(ai -> AI_KEYS.forEach(ai::remove));
-        tag.getString("id").ifPresent(id -> tag.putString("id", id.replace("customnpcs.", "customnpcs:")));
+        entityId(tag).ifPresent(id -> tag.putString("id", id));
     }
 }

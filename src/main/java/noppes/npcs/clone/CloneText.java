@@ -43,7 +43,11 @@ public final class CloneText {
 
     // ---- reading ----
 
+    /** Parses a clone file's text; one leading byte order mark (U+FEFF, as some Windows editors write) is ignored. */
     public static CompoundTag parse(String text) throws ParseException {
+        if (text.startsWith("\uFEFF")) {
+            text = text.substring(1);
+        }
         Reader r = new Reader(text.trim());
         if (!r.text.startsWith("{") || !r.text.endsWith("}")) {
             throw r.error("Not properly incapsulated between \"{ }\"");
