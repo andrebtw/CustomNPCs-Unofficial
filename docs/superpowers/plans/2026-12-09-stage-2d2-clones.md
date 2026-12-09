@@ -52,7 +52,7 @@ NeoForge GameTests.
 - **Commits:** commit locally after each task; never push. Never run `runClient`; client-visible checks go to
   "Manual runClient checks still owed" in `docs/PORTING_PLAN.md` (Task 6).
 
-## Proposed rulings (the user's to approve)
+## Proposed rulings (approved by the user 2026-12-09, all nine; execution: subagent-driven)
 
 1. **Format:** keep the 1.12.2 text format and layout for native files too, marked by a top-level `DataVersion`, so one
    folder holds old and new clones and can be copied either way. Cost if wrong: files are not plain SNBT.
