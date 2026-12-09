@@ -37,6 +37,12 @@ public final class CommandNoppes {
                     new String[] {"set", "Set points"},
                     new String[] {"reset", "Reset points to default"},
                     new String[] {"drop", "Drop relationship"})),
+            new HelpEntry("clone", "Clone operation (server side)", List.of(
+                    new String[] {"add", "Add NPC to clone storage"},
+                    new String[] {"del", "Remove NPC from clone storage"},
+                    new String[] {"list", "List NPCs from clone storage"},
+                    new String[] {"spawn", "Spawn cloned NPC"},
+                    new String[] {"grid", "Spawn multiple cloned NPCs in a grid"})),
             new HelpEntry("slay", "Kills given entity within range. Also has all, mobs, animal options. Can have multiple types",
                     List.of()),
             new HelpEntry("config", "Some config things you can set", List.<String[]>of(
@@ -64,6 +70,7 @@ public final class CommandNoppes {
                                 .executes(CommandNoppes::helpFor)))
                 .then(CmdNpc.build())
                 .then(CmdFaction.build())
+                .then(CmdClone.build())
                 .then(CmdSlay.build())
                 .then(CmdConfig.build()));
     }

@@ -17,6 +17,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.clone.CloneStore;
@@ -43,6 +44,15 @@ public final class NpcCloneGameTests {
         FUNCTIONS.register("legacy_fixture_loads_into_npc", () -> NpcCloneGameTests::legacyFixtureLoadsIntoNpc);
         FUNCTIONS.register("unknown_item_is_dropped_and_logged", () -> NpcCloneGameTests::unknownItemIsDroppedAndLogged);
         FUNCTIONS.register("native_data_is_not_upgraded", () -> NpcCloneGameTests::nativeDataIsNotUpgraded);
+        FUNCTIONS.register("add_saves_nearest_npc", () -> NpcCloneGameTests::addSavesNearestNpc);
+        FUNCTIONS.register("add_with_clone_name_and_list", () -> NpcCloneGameTests::addWithCloneNameAndList);
+        FUNCTIONS.register("list_shows_saved_clone", () -> NpcCloneGameTests::listShowsSavedClone);
+        FUNCTIONS.register("del_removes_and_errors_when_missing", () -> NpcCloneGameTests::delRemovesAndErrorsWhenMissing);
+        FUNCTIONS.register("add_rejects_escaping_name", () -> NpcCloneGameTests::addRejectsEscapingName);
+        FUNCTIONS.register("add_rejects_dead_npc", () -> NpcCloneGameTests::addRejectsDeadNpc);
+        FUNCTIONS.register("tab_out_of_range_is_an_error", () -> NpcCloneGameTests::tabOutOfRangeIsAnError);
+        FUNCTIONS.register("clone_needs_gamemaster", () -> NpcCloneGameTests::cloneNeedsGamemaster);
+        FUNCTIONS.register("clone_name_completions_use_underscores", () -> NpcCloneGameTests::cloneNameCompletionsUseUnderscores);
     }
 
     private NpcCloneGameTests() {}
@@ -124,6 +134,187 @@ public final class NpcCloneGameTests {
         h.assertValueEqual(before, file.entityData(h.getLevel().registryAccess()), "native data as saved");
         h.assertValueEqual(before, data, "file data untouched");
         npc.discard();
+        h.succeed();
+    }
+
+    // ---- /noppes clone add|del|list ----
+
+    private static final Vec3 SOURCE = new Vec3(CENTER.getX() + 0.5, CENTER.getY(), CENTER.getZ() + 0.5);
+
+    private static CloneStore store(GameTestHelper h) {
+        return CloneStore.of(h.getLevel().getServer());
+    }
+
+    private static void cleanup(GameTestHelper h, int tab, String... names) {
+        for (String name : names) {
+            store(h).delete(tab, name);
+        }
+    }
+
+    private static void addSavesNearestNpc(GameTestHelper h) {
+        var near = NpcCombatGameTests.npc(h, 2, 0);
+        near.display.setName("GtAddA");
+        near.stats.melee.setStrength(5);
+        var far = NpcCombatGameTests.npc(h, 9, 0);
+        far.display.setName("GtAddA");
+        far.stats.melee.setStrength(9);
+        try {
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtAddA 1");
+            h.assertValueEqual(1, run.result(), "result: " + run.error());
+            h.assertTrue(run.messages().contains("Saved \"GtAddA\" to tab 1"), "reply: " + run.messages());
+            var file = store(h).read(1, "GtAddA");
+            h.assertFalse(file.legacy(), "native file");
+            h.assertFalse(file.data().contains("Pos"), "no Pos");
+            h.assertFalse(file.data().contains("UUID"), "no UUID");
+            var npc = create(h, file.entityData(h.getLevel().registryAccess()));
+            h.assertValueEqual(5, npc.stats.melee.getStrength(), "the nearest NPC was saved");
+        } catch (CloneStore.ReadException e) {
+            throw new AssertionError(e);
+        } finally {
+            cleanup(h, 1, "GtAddA");
+            near.discard();
+            far.discard();
+        }
+        h.succeed();
+    }
+
+    private static void addWithCloneNameAndList(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 2, 0);
+        npc.display.setName("GtAddB");
+        try {
+            var add = NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtAddB 2 Gt Add Bee");
+            h.assertValueEqual(1, add.result(), "add: " + add.error());
+            h.assertTrue(add.messages().contains("Saved \"Gt Add Bee\" to tab 2"), "reply: " + add.messages());
+            var list = NpcCommandGameTests.run(h, SOURCE, "noppes clone list 2");
+            h.assertTrue(list.messages().contains("Gt Add Bee"), "list: " + list.messages());
+        } finally {
+            cleanup(h, 2, "Gt Add Bee", "GtAddB");
+            npc.discard();
+        }
+        h.succeed();
+    }
+
+    private static void listShowsSavedClone(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 2, 0);
+        npc.display.setName("GtListA");
+        try {
+            NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtListA 3");
+            var list = NpcCommandGameTests.run(h, SOURCE, "noppes clone list 3");
+            h.assertValueEqual(1, list.result(), "result: " + list.error());
+            h.assertTrue(list.messages().contains("--- Stored NPCs --- (server side)"), "header: " + list.messages());
+            h.assertTrue(list.messages().contains("GtListA"), "name: " + list.messages());
+            h.assertTrue(list.messages().contains("------------------------------------"), "footer: " + list.messages());
+        } finally {
+            cleanup(h, 3, "GtListA");
+            npc.discard();
+        }
+        h.succeed();
+    }
+
+    private static void delRemovesAndErrorsWhenMissing(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 2, 0);
+        npc.display.setName("GtDelA");
+        try {
+            NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtDelA 4");
+            h.assertTrue(store(h).list(4).contains("GtDelA"), "saved");
+            var first = NpcCommandGameTests.run(h, SOURCE, "noppes clone del gtdela 4");
+            h.assertValueEqual(1, first.result(), "first: " + first.error());
+            h.assertTrue(first.messages().contains("Deleted \"GtDelA\" from tab 4"), "reply: " + first.messages());
+            h.assertFalse(store(h).list(4).contains("GtDelA"), "file gone");
+            var second = NpcCommandGameTests.run(h, SOURCE, "noppes clone del GtDelA 4");
+            h.assertValueEqual("Clone \"GtDelA\" not found in tab 4", second.error(), "second error");
+        } finally {
+            cleanup(h, 4, "GtDelA");
+            npc.discard();
+        }
+        h.succeed();
+    }
+
+    private static void addRejectsEscapingName(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 2, 0);
+        npc.display.setName("GtAddC");
+        try {
+            var root = h.getLevel().getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtAddC 1 ../../GtAddC");
+            h.assertValueEqual("Invalid clone name \"../../GtAddC\"", run.error(), "error");
+            h.assertFalse(java.nio.file.Files.exists(root.resolve("customnpcs/GtAddC.json")), "nothing above the tab");
+            h.assertFalse(java.nio.file.Files.exists(root.resolve("GtAddC.json")), "nothing above the clones folder");
+            h.assertFalse(store(h).list(1).contains("GtAddC"), "nothing in the tab");
+        } finally {
+            cleanup(h, 1, "GtAddC");
+            npc.discard();
+        }
+        h.succeed();
+    }
+
+    private static void addRejectsDeadNpc(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 2, 0);
+        npc.display.setName("GtAddD");
+        npc.kill(h.getLevel());
+        h.runAfterDelay(5, () -> {
+            try {
+                h.assertTrue(npc.isKilled(), "the NPC counts as dead");
+                var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtAddD 1");
+                h.assertValueEqual("Cannot save a dead NPC", run.error(), "error");
+                h.assertFalse(store(h).list(1).contains("GtAddD"), "nothing saved");
+            } finally {
+                cleanup(h, 1, "GtAddD");
+                npc.discard();
+            }
+            h.succeed();
+        });
+    }
+
+    private static void tabOutOfRangeIsAnError(GameTestHelper h) {
+        h.assertTrue(NpcCommandGameTests.run(h, SOURCE, "noppes clone list 0").error() != null, "tab 0 fails");
+        h.assertTrue(NpcCommandGameTests.run(h, SOURCE, "noppes clone list 10").error() != null, "tab 10 fails");
+        h.assertTrue(NpcCommandGameTests.run(h, SOURCE, "noppes clone del GtNone 0").error() != null, "del tab 0 fails");
+        h.succeed();
+    }
+
+    private static void cloneNeedsGamemaster(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 2, 0);
+        npc.display.setName("GtPermA");
+        try {
+            var denied = NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtPermA 1",
+                    net.minecraft.server.permissions.LevelBasedPermissionSet.ALL);
+            h.assertTrue(denied.error() != null, "add is refused at level 0");
+            h.assertFalse(store(h).list(1).contains("GtPermA"), "nothing saved");
+            var list = NpcCommandGameTests.run(h, SOURCE, "noppes clone list 1",
+                    net.minecraft.server.permissions.LevelBasedPermissionSet.ALL);
+            h.assertTrue(list.error() != null, "list is refused at level 0");
+            var help = NpcCommandGameTests.run(h, SOURCE, "noppes help clone");
+            h.assertValueEqual(1, help.result(), "help result");
+            for (String line : java.util.List.of("add: Add NPC to clone storage", "del: Remove NPC from clone storage",
+                    "list: List NPCs from clone storage", "spawn: Spawn cloned NPC",
+                    "grid: Spawn multiple cloned NPCs in a grid")) {
+                h.assertTrue(help.messages().contains(line), "help clone lists '" + line + "': " + help.messages());
+            }
+            var all = NpcCommandGameTests.run(h, SOURCE, "noppes help");
+            h.assertTrue(all.messages().contains("clone: Clone operation (server side)"), "clone line: " + all.messages());
+        } finally {
+            cleanup(h, 1, "GtPermA");
+            npc.discard();
+        }
+        h.succeed();
+    }
+
+    private static void cloneNameCompletionsUseUnderscores(GameTestHelper h) {
+        try {
+            store(h).write(5, "GtSug Bee", new CompoundTag());
+            store(h).write(5, "GtSug_Cee Dee", new CompoundTag());
+            var gm = net.minecraft.server.permissions.LevelBasedPermissionSet.GAMEMASTER;
+            var del = NpcCommandGameTests.complete(h, SOURCE, "noppes clone del GtSug", gm);
+            h.assertTrue(del.contains("GtSug_Bee"), "spaces written as underscores: " + del);
+            var quoted = NpcCommandGameTests.complete(h, SOURCE, "noppes clone del \"GtSug", gm);
+            h.assertTrue(quoted.contains("\"GtSug_Cee Dee\""), "an unspellable name is quoted: " + quoted);
+            var tabs = NpcCommandGameTests.complete(h, SOURCE, "noppes clone list ", gm);
+            h.assertTrue(tabs.contains("1") && tabs.contains("9"), "tabs offered: " + tabs);
+        } catch (CloneStore.InvalidNameException | IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            cleanup(h, 5, "GtSug Bee", "GtSug_Cee Dee");
+        }
         h.succeed();
     }
 }
