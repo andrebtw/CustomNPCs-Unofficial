@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import net.minecraft.SharedConstants;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
@@ -43,7 +44,16 @@ public final class CloneStore {
     }
 
     /** A clone file as read. {@code legacy}: the file has no {@code DataVersion}, so it is 1.12.2 data. */
-    public record CloneFile(String name, int tab, CompoundTag data, boolean legacy) {}
+    public record CloneFile(String name, int tab, CompoundTag data, boolean legacy) {
+
+        /**
+         * The entity data to spawn from, as a new tag: {@code data} as it is when native, upgraded by
+         * {@link LegacyCloneUpgrader} (which logs what it drops) when legacy.
+         */
+        public CompoundTag entityData(HolderLookup.Provider registries) {
+            return legacy ? LegacyCloneUpgrader.upgrade(data, name, registries) : data.copy();
+        }
+    }
 
     public static class InvalidNameException extends Exception {
         private static final long serialVersionUID = 1L;

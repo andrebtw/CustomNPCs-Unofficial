@@ -1,0 +1,278 @@
+{
+	"id": "customnpcs:customnpc",
+	"Pos": [
+		120.5d,
+		64.0d,
+		-35.5d
+	],
+	"Motion": [
+		0.0d,
+		-0.0784000015258789d,
+		0.0d
+	],
+	"Rotation": [
+		90.0f,
+		0.0f
+	],
+	"FallDistance": 0.0f,
+	"Fire": -1s,
+	"Air": 300s,
+	"OnGround": 1b,
+	"Dimension": 0,
+	"Invulnerable": 0b,
+	"PortalCooldown": 0,
+	"UUIDMost": -6085463410524437177L,
+	"UUIDLeast": -5446476452446215233L,
+	"Health": 40.0f,
+	"HurtTime": 0s,
+	"HurtByTimestamp": 0,
+	"DeathTime": 0s,
+	"AbsorptionAmount": 0.0f,
+	"Attributes": [
+		{
+			"Name": "generic.maxHealth",
+			"Base": 40.0d
+		},
+		{
+			"Name": "generic.attackDamage",
+			"Base": 7.0d
+		},
+		{
+			"Name": "generic.movementSpeed",
+			"Base": 0.25d
+		}
+	],
+	"ActiveEffects": [
+		{
+			"Id": 1b,
+			"Amplifier": 0b,
+			"Duration": 600,
+			"Ambient": 0b,
+			"ShowParticles": 1b
+		}
+	],
+	"FallFlying": 0b,
+	"CanPickUpLoot": 0b,
+	"PersistenceRequired": 0b,
+	"HandItems": [
+		{
+			"id": "minecraft:iron_sword",
+			"Count": 1b,
+			"Damage": 10s
+		},
+		{}
+	],
+	"ArmorItems": [
+		{},
+		{},
+		{},
+		{
+			"id": "minecraft:diamond_helmet",
+			"Count": 1b,
+			"Damage": 0s
+		}
+	],
+	"HandDropChances": [
+		0.085f,
+		0.085f
+	],
+	"ArmorDropChances": [
+		0.085f,
+		0.085f,
+		0.085f,
+		0.085f
+	],
+	"Leashed": 0b,
+	"LeftHanded": 0b,
+	"Name": "Legacy Guard",
+	"MarkovGeneratorId": 8,
+	"MarkovGender": 0,
+	"Title": "Gate Keeper",
+	"SkinUrl": "",
+	"Texture": "customnpcs:textures/entity/humanmale/guardsteve.png",
+	"CloakTexture": "",
+	"GlowTexture": "",
+	"UsingSkinUrl": 0b,
+	"ShowName": 0,
+	"SkinColor": 16777215,
+	"NpcVisible": 0,
+	"NoLivingAnimation": 0b,
+	"IsStatue": 0b,
+	"BossBar": 0b,
+	"Size": 5.0f,
+	"MaxHealth": 40.0d,
+	"AggroRange": 16,
+	"HideBodyWhenKilled": 0b,
+	"RespawnTime": 20,
+	"SpawnCycle": 0,
+	"CreatureType": 0,
+	"HealthRegen": 1,
+	"CombatRegen": 0,
+	"ImmuneToFire": 0b,
+	"PotionImmune": 0b,
+	"CanDrown": 1b,
+	"BurnInSun": 0b,
+	"NoFallDamage": 0b,
+	"IgnoreCobweb": 0b,
+	"AttackStrenght": 7,
+	"AttackSpeed": 20,
+	"KnockBack": 0,
+	"PotionEffect": 0,
+	"PotionDuration": 5,
+	"PotionAmp": 0,
+	"AttackRange": 2.0d,
+	"version": 1,
+	"BurstCount": 1,
+	"pSpeed": 10,
+	"pDamage": 4,
+	"pImpact": 0,
+	"pSize": 5,
+	"pArea": 0,
+	"pTrail": 0,
+	"MaxFiringRange": 15.0d,
+	"FireRate": 20,
+	"minDelay": 20,
+	"maxDelay": 40,
+	"ShotCount": 1,
+	"Accuracy": 60,
+	"pRender3D": 1b,
+	"pSpin": 0b,
+	"pStick": 0b,
+	"pPhysics": 1b,
+	"pXlr8": 0b,
+	"pGlows": 0b,
+	"AimWhileShooting": 0b,
+	"pEffect": 0,
+	"pDur": 5,
+	"pEffAmp": 0,
+	"FiringSound": "minecraft:entity.arrow.shoot",
+	"HitSound": "minecraft:entity.arrow.hit",
+	"GroundSound": "minecraft:block.stone.break",
+	"FireIndirect": 0,
+	"DistanceToMelee": 4,
+	"Resistances": [
+		{
+			"K": "arrow",
+			"V": 1.0f
+		},
+		{
+			"K": "mob",
+			"V": 1.0f
+		}
+	],
+	"CanSwim": 1b,
+	"ReactsToFire": 0b,
+	"AvoidsWater": 0b,
+	"AvoidsSun": 0b,
+	"ReturnToStart": 1b,
+	"OnAttack": 0,
+	"DoorInteract": 2,
+	"FindShelter": 2,
+	"CanLeap": 0b,
+	"CanSprint": 0b,
+	"DirectLOS": 1b,
+	"TacticalRadius": 8,
+	"MovingPause": 1b,
+	"npcInteracting": 1b,
+	"stopAndInteract": 1b,
+	"MoveState": 0,
+	"StandingState": 0,
+	"MovingState": 1,
+	"TacticalVariant": 0,
+	"MovementType": 0,
+	"Orientation": 0,
+	"PositionOffsetX": 5.0f,
+	"PositionOffsetY": 5.0f,
+	"PositionOffsetZ": 5.0f,
+	"WalkingRange": 7,
+	"MoveSpeed": 5,
+	"MovingPathNew": [],
+	"MovingPos": 0,
+	"MovingPatern": 0,
+	"StartPosNew": [I;120,64,-36],
+	"AttackInvisible": 0b,
+	"NpcLines": {
+		"Lines": []
+	},
+	"NpcKilledLines": {
+		"Lines": []
+	},
+	"NpcInteractLines": {
+		"Lines": []
+	},
+	"NpcAttackLines": {
+		"Lines": []
+	},
+	"NpcKillLines": {
+		"Lines": []
+	},
+	"OrderedLines": 0b,
+	"NpcIdleSound": "",
+	"NpcAngrySound": "",
+	"NpcHurtSound": "minecraft:entity.player.hurt",
+	"NpcDeathSound": "minecraft:entity.player.hurt",
+	"NpcStepSound": "",
+	"FactionID": 2,
+	"AttackOtherFactions": 0b,
+	"DefendFaction": 0b,
+	"DisablePitch": 0b,
+	"Role": 0,
+	"NpcJob": 0,
+	"FactionPoints": {
+		"Decrease": [],
+		"Increase": []
+	},
+	"NPCDialogOptions": [I;],
+	"MinExp": 0,
+	"MaxExp": 0,
+	"Armor": [
+		{
+			"Slot": 0b,
+			"id": "minecraft:diamond_helmet",
+			"Count": 1b,
+			"Damage": 0s
+		}
+	],
+	"Weapons": [
+		{
+			"Slot": 0b,
+			"id": "minecraft:iron_sword",
+			"Count": 1b,
+			"Damage": 10s
+		},
+		{
+			"Slot": 2b,
+			"id": "othermod:widget",
+			"Count": 1b,
+			"Damage": 0s
+		}
+	],
+	"LootMode": 1b,
+	"NpcInv": [
+		{
+			"Item": {
+				"id": "minecraft:wool",
+				"Count": 3b,
+				"Damage": 14s
+			},
+			"Chance": 50.0d,
+			"DamageToItem": 1.0d,
+			"LootMode": 0,
+			"TiedToLevel": 0b,
+			"Availability": {},
+			"Amount": [I;1,3],
+			"EnchantSettings": [],
+			"AttributeSettings": [],
+			"TagSettings": [],
+			"Slot": 0
+		}
+	],
+	"SaveDropsName": "",
+	"DropType": 0,
+	"Limitation": 0,
+	"KilledTime": 0L,
+	"TotalTicksAlive": 1200L,
+	"ModRev": 18,
+	"LinkedNpcName": "",
+	"HomeDimensionId": 0
+}
