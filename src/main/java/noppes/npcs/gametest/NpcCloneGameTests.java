@@ -53,6 +53,13 @@ public final class NpcCloneGameTests {
         FUNCTIONS.register("tab_out_of_range_is_an_error", () -> NpcCloneGameTests::tabOutOfRangeIsAnError);
         FUNCTIONS.register("clone_needs_gamemaster", () -> NpcCloneGameTests::cloneNeedsGamemaster);
         FUNCTIONS.register("clone_name_completions_use_underscores", () -> NpcCloneGameTests::cloneNameCompletionsUseUnderscores);
+        FUNCTIONS.register("spawn_reproduces_clone", () -> NpcCloneGameTests::spawnReproducesClone);
+        FUNCTIONS.register("spawn_with_new_name", () -> NpcCloneGameTests::spawnWithNewName);
+        FUNCTIONS.register("spawn_legacy_fixture", () -> NpcCloneGameTests::spawnLegacyFixture);
+        FUNCTIONS.register("spawn_malformed_clone_fails_cleanly", () -> NpcCloneGameTests::spawnMalformedCloneFailsCleanly);
+        FUNCTIONS.register("grid_spawns_length_by_width", () -> NpcCloneGameTests::gridSpawnsLengthByWidth);
+        FUNCTIONS.register("grid_finds_ground_on_steps", () -> NpcCloneGameTests::gridFindsGroundOnSteps);
+        FUNCTIONS.register("grid_rejects_33", () -> NpcCloneGameTests::gridRejects33);
     }
 
     private NpcCloneGameTests() {}
@@ -319,6 +326,203 @@ public final class NpcCloneGameTests {
             throw new AssertionError(e);
         } finally {
             cleanup(h, 5, "GtSug Bee", "GtSug_Cee Dee");
+        }
+        h.succeed();
+    }
+
+    // ---- /noppes clone spawn|grid ----
+
+    private static java.util.List<EntityCustomNpc> npcsNamed(GameTestHelper h, String name, double range) {
+        return h.getLevel().getEntitiesOfClass(EntityCustomNpc.class,
+                net.minecraft.world.phys.AABB.ofSize(h.absoluteVec(SOURCE), range * 2, range * 2, range * 2),
+                npc -> npc.display.getName().equals(name));
+    }
+
+    private static String absolute(GameTestHelper h, net.minecraft.core.BlockPos rel) {
+        var abs = h.absolutePos(rel);
+        return abs.getX() + " " + abs.getY() + " " + abs.getZ();
+    }
+
+    /** The y an NPC stands at on the arena floor (the arena floor is a barrier layer; CENTER is one block above where NPCs stand). */
+    private static int floorY(GameTestHelper h) {
+        return h.absolutePos(NpcCombatGameTests.CENTER.below()).getY();
+    }
+
+    private static void discardAll(java.util.List<EntityCustomNpc> npcs) {
+        npcs.forEach(EntityCustomNpc::discard);
+    }
+
+    private static void spawnReproducesClone(GameTestHelper h) {
+        var original = NpcCombatGameTests.npc(h, 2, 0);
+        original.display.setName("GtSpawnA");
+        original.stats.melee.setStrength(6);
+        original.advanced.setFactionId(2);
+        original.inventory.setWeapon(DataInventory.MAIN_HAND, new ItemStack(Items.IRON_SWORD));
+        java.util.List<EntityCustomNpc> spawned = java.util.List.of();
+        try {
+            var add = NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtSpawnA 1");
+            h.assertValueEqual(1, add.result(), "add: " + add.error());
+            var uuid = original.getUUID();
+            original.discard();
+            var target = NpcCombatGameTests.CENTER.east(4);
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone spawn GtSpawnA 1 " + absolute(h, target));
+            h.assertValueEqual(1, run.result(), "spawn: " + run.error());
+            h.assertTrue(run.messages().contains("Spawned \"GtSpawnA\""), "reply: " + run.messages());
+            spawned = npcsNamed(h, "GtSpawnA", 8);
+            h.assertValueEqual(1, spawned.size(), "one NPC");
+            var npc = spawned.get(0);
+            var abs = h.absolutePos(target);
+            h.assertValueEqual(abs.getX() + 0.5, npc.getX(), "x");
+            h.assertValueEqual((double) abs.getY(), npc.getY(), "y");
+            h.assertValueEqual(abs.getZ() + 0.5, npc.getZ(), "z");
+            h.assertValueEqual(0f, npc.getYRot(), "yaw");
+            h.assertValueEqual(6, npc.stats.melee.getStrength(), "strength");
+            h.assertValueEqual(2, npc.advanced.getFactionId(), "faction");
+            h.assertValueEqual(Items.IRON_SWORD, npc.inventory.getWeapon(DataInventory.MAIN_HAND).getItem(), "sword");
+            h.assertFalse(uuid.equals(npc.getUUID()), "fresh UUID");
+            h.assertValueEqual(abs, npc.ai.getStartPos(), "start pos");
+            h.assertValueEqual(h.getLevel().dimension().identifier().toString(), npc.getHomeDimension(), "home dimension");
+        } finally {
+            cleanup(h, 1, "GtSpawnA");
+            original.discard();
+            discardAll(spawned);
+        }
+        h.succeed();
+    }
+
+    private static void spawnWithNewName(GameTestHelper h) {
+        var original = NpcCombatGameTests.npc(h, 2, 0);
+        original.display.setName("GtSpawnB");
+        java.util.List<EntityCustomNpc> spawned = java.util.List.of();
+        try {
+            NpcCommandGameTests.run(h, SOURCE, "noppes clone add GtSpawnB 1");
+            original.discard();
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone spawn GtSpawnB 1 ~ ~ ~ GtSpawnB%New");
+            h.assertValueEqual(1, run.result(), "spawn: " + run.error());
+            h.assertTrue(run.messages().contains("Spawned \"GtSpawnB New\""), "reply: " + run.messages());
+            spawned = npcsNamed(h, "GtSpawnB New", 8);
+            h.assertValueEqual(1, spawned.size(), "renamed NPC");
+        } finally {
+            cleanup(h, 1, "GtSpawnB");
+            original.discard();
+            discardAll(spawned);
+        }
+        h.succeed();
+    }
+
+    private static void spawnLegacyFixture(GameTestHelper h) {
+        java.util.List<EntityCustomNpc> spawned = java.util.List.of();
+        try {
+            byte[] bytes;
+            try (InputStream in = NpcCloneGameTests.class.getResourceAsStream(LEGACY_FIXTURE)) {
+                bytes = in.readAllBytes();
+            }
+            var root = h.getLevel().getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                    .resolve("customnpcs/clones/9");
+            java.nio.file.Files.createDirectories(root);
+            java.nio.file.Files.write(root.resolve("GtLegacy.json"), bytes);
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone spawn GtLegacy 9");
+            h.assertValueEqual(1, run.result(), "spawn: " + run.error());
+            spawned = npcsNamed(h, "Legacy Guard", 8);
+            h.assertValueEqual(1, spawned.size(), "legacy NPC");
+            h.assertValueEqual(2, spawned.get(0).advanced.getFactionId(), "faction");
+            h.assertValueEqual(Items.IRON_SWORD, spawned.get(0).inventory.getWeapon(DataInventory.MAIN_HAND).getItem(), "sword");
+            h.assertTrue(java.util.Arrays.equals(bytes, java.nio.file.Files.readAllBytes(root.resolve("GtLegacy.json"))),
+                    "fixture file unchanged");
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            cleanup(h, 9, "GtLegacy");
+            discardAll(spawned);
+        }
+        h.succeed();
+    }
+
+    private static void spawnMalformedCloneFailsCleanly(GameTestHelper h) {
+        try {
+            var dir = h.getLevel().getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                    .resolve("customnpcs/clones/8");
+            java.nio.file.Files.createDirectories(dir);
+            java.nio.file.Files.writeString(dir.resolve("GtBad.json"), "{ \"id\": \"customnpcs:customnpc\", ");
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone spawn GtBad 8");
+            h.assertValueEqual("Clone \"GtBad\" could not be read", run.error(), "error");
+            h.assertTrue(h.getLevel().getEntitiesOfClass(EntityCustomNpc.class,
+                    net.minecraft.world.phys.AABB.ofSize(h.absoluteVec(SOURCE), 16, 16, 16)).isEmpty(), "no NPC spawned");
+            var grid = NpcCommandGameTests.run(h, SOURCE, "noppes clone grid GtBad 8 2 2");
+            h.assertValueEqual("Clone \"GtBad\" could not be read", grid.error(), "grid error");
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            cleanup(h, 8, "GtBad");
+        }
+        h.succeed();
+    }
+
+    private static EntityCustomNpc savedNpc(GameTestHelper h, String name, int tab) {
+        var npc = NpcCombatGameTests.npc(h, 2, 0);
+        npc.display.setName(name);
+        var add = NpcCommandGameTests.run(h, SOURCE, "noppes clone add " + name + " " + tab);
+        h.assertValueEqual(1, add.result(), "add: " + add.error());
+        npc.discard();
+        return npc;
+    }
+
+    private static void gridSpawnsLengthByWidth(GameTestHelper h) {
+        var original = savedNpc(h, "GtGridA", 1);
+        java.util.List<EntityCustomNpc> spawned = java.util.List.of();
+        try {
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone grid GtGridA 1 3 2");
+            h.assertValueEqual(6, run.result(), "grid: " + run.error());
+            h.assertTrue(run.messages().contains("Spawned 6 copies of \"GtGridA\""), "reply: " + run.messages());
+            spawned = npcsNamed(h, "GtGridA", 6);
+            h.assertValueEqual(6, spawned.size(), "six copies");
+            var blocks = new java.util.HashSet<net.minecraft.core.BlockPos>();
+            for (var npc : spawned) {
+                blocks.add(npc.blockPosition());
+                h.assertValueEqual((double) floorY(h), npc.getY(), "feet on the floor");
+            }
+            h.assertValueEqual(6, blocks.size(), "distinct blocks");
+        } finally {
+            cleanup(h, 1, "GtGridA");
+            original.discard();
+            discardAll(spawned);
+        }
+        h.succeed();
+    }
+
+    private static void gridFindsGroundOnSteps(GameTestHelper h) {
+        var original = savedNpc(h, "GtGridS", 1);
+        java.util.List<EntityCustomNpc> spawned = java.util.List.of();
+        try {
+            h.setBlock(NpcCombatGameTests.CENTER.east(1).below(), net.minecraft.world.level.block.Blocks.STONE);
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone grid GtGridS 1 3 1");
+            h.assertValueEqual(3, run.result(), "grid: " + run.error());
+            spawned = npcsNamed(h, "GtGridS", 6);
+            h.assertValueEqual(3, spawned.size(), "three copies");
+            int floor = floorY(h);
+            for (var npc : spawned) {
+                boolean onStep = npc.blockPosition().getX() == h.absolutePos(NpcCombatGameTests.CENTER.east(1)).getX();
+                h.assertValueEqual((double) (onStep ? floor + 1 : floor), npc.getY(), "feet height at x " + npc.getX());
+            }
+        } finally {
+            cleanup(h, 1, "GtGridS");
+            original.discard();
+            discardAll(spawned);
+        }
+        h.succeed();
+    }
+
+    private static void gridRejects33(GameTestHelper h) {
+        var original = savedNpc(h, "GtGrid33", 1);
+        try {
+            var run = NpcCommandGameTests.run(h, SOURCE, "noppes clone grid GtGrid33 1 33 1");
+            h.assertValueEqual("Integer must not be more than 32: found 33", run.error(), "error");
+            h.assertTrue(npcsNamed(h, "GtGrid33", 40).isEmpty(), "nothing spawned");
+            var zero = NpcCommandGameTests.run(h, SOURCE, "noppes clone grid GtGrid33 1 1 0");
+            h.assertValueEqual("Integer must not be less than 1: found 0", zero.error(), "zero width");
+        } finally {
+            cleanup(h, 1, "GtGrid33");
+            original.discard();
         }
         h.succeed();
     }
