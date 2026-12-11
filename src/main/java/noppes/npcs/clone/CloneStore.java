@@ -2,18 +2,14 @@ package noppes.npcs.clone;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderLookup;
@@ -21,6 +17,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
 import noppes.npcs.command.CmdNpc;
+import noppes.npcs.util.NpcFiles;
 
 /**
  * Clone files in the 1.12.2 layout: {@code <root>/<tab>/<name>.json}, in the {@link CloneText} format. A file without
@@ -32,9 +29,6 @@ public final class CloneStore {
     static final String DATA_VERSION = "DataVersion";
     private static final String EXTENSION = ".json";
     private static final int MAX_NAME = 64;
-
-    /** Order of {@link #list}: case-insensitive, then natural, so {@code Bob} precedes {@code bob}. */
-    private static final Comparator<String> ORDER = String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder());
 
     private final Path root;
 
@@ -126,12 +120,7 @@ public final class CloneStore {
 
     /** The file of {@code name} in the tab, or null if the name would leave the tab folder. */
     private Path file(int tab, String name) {
-        if (name.isEmpty() || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0) {
-            return null;
-        }
-        Path dir = tabDir(tab).normalize();
-        Path file = dir.resolve(name + EXTENSION).normalize();
-        return file.startsWith(dir) && !file.equals(dir) && file.getParent().equals(dir) ? file : null;
+        return NpcFiles.child(tabDir(tab), name + EXTENSION).orElse(null);
     }
 
     /** The on-disk name for a name given to {@link #read} or {@link #delete}: a name that is on disk, or a valid one. */
@@ -144,22 +133,13 @@ public final class CloneStore {
 
     /** File names of the tab without {@code .json}, case-insensitively sorted; empty if the tab has no folder. */
     public List<String> list(int tab) {
-        Path dir = tabDir(tab);
-        if (!Files.isDirectory(dir)) {
-            return List.of();
-        }
         List<String> names = new ArrayList<>();
-        try (Stream<Path> files = Files.list(dir)) {
-            files.filter(Files::isRegularFile).forEach(p -> {
-                String file = p.getFileName().toString();
-                if (file.endsWith(EXTENSION) && file.length() > EXTENSION.length()) {
-                    names.add(file.substring(0, file.length() - EXTENSION.length()));
-                }
-            });
-        } catch (IOException e) {
-            return List.of();
+        for (String file : NpcFiles.sortedNames(tabDir(tab), Files::isRegularFile)) {
+            if (file.endsWith(EXTENSION) && file.length() > EXTENSION.length()) {
+                names.add(file.substring(0, file.length() - EXTENSION.length()));
+            }
         }
-        names.sort(ORDER);
+        names.sort(NpcFiles.NAME_ORDER);
         return names;
     }
 
@@ -200,13 +180,7 @@ public final class CloneStore {
         CompoundTag stamped = data.copy();
         stamped.putInt(DATA_VERSION, SharedConstants.getCurrentVersion().dataVersion().version());
         Files.createDirectories(file.getParent());
-        Path temp = file.resolveSibling(valid + EXTENSION + "_new");
-        Files.writeString(temp, CloneText.write(stamped), StandardCharsets.UTF_8);
-        try {
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
-        }
+        NpcFiles.writeAtomic(file, CloneText.write(stamped));
     }
 
     /** True if a file was deleted. */

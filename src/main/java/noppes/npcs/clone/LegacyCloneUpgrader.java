@@ -5,20 +5,11 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
-import com.mojang.serialization.Dynamic;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.NumericTag;
-import net.minecraft.nbt.Tag;
-import net.minecraft.util.datafix.DataFixers;
-import net.minecraft.util.datafix.fixes.References;
-import net.minecraft.world.item.ItemStack;
 import noppes.npcs.CustomNpcs;
+import noppes.npcs.util.LegacyItems;
 
 /**
  * Turns 1.12.2 clone data into what {@code EntityCustomNpc} loads. The port's load code already reads the 1.12.2
@@ -30,7 +21,7 @@ import noppes.npcs.CustomNpcs;
 public final class LegacyCloneUpgrader {
 
     /** The data version of Minecraft 1.12.2. */
-    public static final int LEGACY_DATA_VERSION = 1343;
+    public static final int LEGACY_DATA_VERSION = LegacyItems.LEGACY_DATA_VERSION;
 
     /**
      * Top-level keys removed from 1.12.2 data, with the reason. Vanilla keys are global-constraints ruling 2: the NPC's
@@ -90,81 +81,11 @@ public final class LegacyCloneUpgrader {
                 dropped.add("key " + key + " (" + reason + ")");
             }
         });
-        ItemFixer fixer = new ItemFixer(registries);
+        LegacyItems fixer = new LegacyItems(registries);
         for (String key : SLOT_ITEM_LISTS) {
             tag.getList(key).ifPresent(list -> fixer.fixList(list, key, dropped));
         }
         tag.getList(DROPS).ifPresent(list -> fixer.fixList(list, DROPS, dropped));
         return new Result(tag, dropped);
-    }
-
-    /** Runs item compounds through the vanilla DataFixer and checks them against {@link ItemStack#CODEC}. */
-    private static final class ItemFixer {
-        private final HolderLookup.Provider registries;
-        private final int current = SharedConstants.getCurrentVersion().dataVersion().version();
-
-        ItemFixer(HolderLookup.Provider registries) {
-            this.registries = registries;
-        }
-
-        /**
-         * Fixes each entry's item: under {@code Item} when the entry has one, else the entry's own fields beside
-         * {@code Slot}. An entry whose item is an empty 1.12.2 stack is removed silently; one whose {@code Item} is not
-         * an item compound with an {@code id}, or whose item does not load, is removed and reported.
-         */
-        void fixList(ListTag list, String key, List<String> dropped) {
-            for (int i = list.size() - 1; i >= 0; i--) {
-                if (!(list.get(i) instanceof CompoundTag entry)) {
-                    continue;
-                }
-                boolean nested = entry.contains("Item");
-                if (!nested && !entry.contains("id")) {
-                    continue;
-                }
-                if (nested && !(entry.get("Item") instanceof CompoundTag held && held.contains("id"))) {
-                    list.remove(i);
-                    dropped.add("malformed " + key + " entry " + i);
-                    continue;
-                }
-                CompoundTag item = nested ? entry.getCompoundOrEmpty("Item") : entry.copy();
-                Tag slot = nested ? null : item.get("Slot");
-                item.remove("Slot");
-                if (isEmptyStack(item)) {
-                    list.remove(i);
-                    continue;
-                }
-                Optional<CompoundTag> fixed = fix(item);
-                if (fixed.isEmpty()) {
-                    list.remove(i);
-                    String where = slot instanceof NumericTag n ? "slot " + n.intValue() : "entry " + i;
-                    dropped.add("item " + item.getStringOr("id", "?") + " (" + key + " " + where + ", does not load)");
-                } else if (nested) {
-                    entry.put("Item", fixed.get());
-                } else {
-                    CompoundTag replaced = fixed.get();
-                    if (slot != null) {
-                        replaced.put("Slot", slot);
-                    }
-                    list.set(i, replaced);
-                }
-            }
-        }
-
-        /** 1.12.2 writes an empty stack as {@code minecraft:air} with count 0. */
-        private static boolean isEmptyStack(CompoundTag item) {
-            String id = item.getStringOr("id", "");
-            return id.isEmpty() || id.equals("minecraft:air") || item.getByteOr("Count", (byte) 1) <= 0;
-        }
-
-        private Optional<CompoundTag> fix(CompoundTag item) {
-            Tag fixed = DataFixers.getDataFixer()
-                    .update(References.ITEM_STACK, new Dynamic<>(NbtOps.INSTANCE, (Tag) item), LEGACY_DATA_VERSION, current)
-                    .getValue();
-            if (fixed instanceof CompoundTag good
-                    && ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), good).isSuccess()) {
-                return Optional.of(good);
-            }
-            return Optional.empty();
-        }
     }
 }
