@@ -21,4 +21,18 @@ class LangTest {
             assertTrue(lang.has(key), key);
         }
     }
+
+    /** Player messages of the server-side quest rules (stage 2d-3 ruling 12), with the 1.12.2 text. */
+    @Test
+    void questMessagesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        for (String key : new String[] {"quest.newquest", "quest.completed", "quest.finished",
+                "quest.message.kill.0", "quest.message.kill.1", "quest.message.craft.0", "quest.message.craft.1",
+                "quest.message.manual.0", "quest.message.manual.1", "quest.message.location.0",
+                "quest.message.location.1", "faction.increasepoints", "faction.decreasepoints"}) {
+            assertTrue(lang.has(key), key);
+        }
+    }
 }

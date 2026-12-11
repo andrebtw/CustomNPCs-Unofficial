@@ -418,7 +418,7 @@ public final class NpcCommandGameTests {
      * Like {@code GameTestHelper.makeMockServerPlayerInLevel}, whose player is hardwired to creative (and
      * so is never aggressed by a faction); this one is a survival player.
      */
-    private static ServerPlayer survivalServerPlayer(GameTestHelper h) {
+    static ServerPlayer survivalServerPlayer(GameTestHelper h) {
         var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(
                 new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "test-survival-player"), false);
         var player = new ServerPlayer(h.getLevel().getServer(), h.getLevel(), cookie.gameProfile(), cookie.clientInformation()) {

@@ -10,5 +10,18 @@
   "availability.permission": "You don't have permission to do this",
   "faction.name.aggressive": "Aggressive",
   "faction.name.friendly": "Friendly",
-  "faction.name.neutral": "Neutral"
+  "faction.name.neutral": "Neutral",
+  "quest.newquest": "New Quest",
+  "quest.completed": "Quest Complete",
+  "quest.finished": "Task Completed",
+  "quest.message.craft.0": "§7Created \",%s§7\" - %s§7/%s§7. quest: %s",
+  "quest.message.craft.1": "§7Created \",%s§7\" -§2 Created§7. Quest: %s",
+  "quest.message.kill.0": "§7Killed \",%s§7\" - %s§7/%s§7. Quest: %s",
+  "quest.message.kill.1": "§7Killed \",%s§7\" -§2 Killed§7. Quest: %s",
+  "quest.message.location.0": "§7Location \"%s§7\" is now§c hidden§7 for quest: %s",
+  "quest.message.location.1": "§2Discovered§7 location \"%s§7\" for quest: %s",
+  "quest.message.manual.0": "§7Task \",%s§7\" - %s§7/%s§7. Quest: %s",
+  "quest.message.manual.1": "§7Task \",%s§7\" -§2 Done§7Quest: %s",
+  "faction.decreasepoints": "Faction %s decreased by %s points",
+  "faction.increasepoints": "Faction %s increased by %s points"
 }

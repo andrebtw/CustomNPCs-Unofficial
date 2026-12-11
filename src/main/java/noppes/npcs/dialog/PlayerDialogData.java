@@ -42,6 +42,9 @@ public final class PlayerDialogData {
         read.computeIfAbsent(dialogId, k -> new TreeSet<>()).add(optionId);
     }
 
+    /** Forgets the dialog and its chosen options (1.12.2 {@code dialogsRead.remove}); false if it was not read. */
+    public boolean remove(int dialogId) { return read.remove(dialogId) != null; }
+
     public Set<Integer> readIds() { return Set.copyOf(read.keySet()); }
 
     private static PlayerDialogData fromEntries(List<Entry> entries) {
