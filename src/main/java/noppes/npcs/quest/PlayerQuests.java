@@ -93,7 +93,9 @@ public final class PlayerQuests {
         if (!force && !canAccept(data, q, server.overworld().getGameTime(), System.currentTimeMillis())) {
             return StartResult.REFUSED;
         }
-        data.active().put(q.id, new ActiveQuest());
+        ActiveQuest active = new ActiveQuest();
+        active.startedAt = System.currentTimeMillis(); // 1.12.2 QuestData.startIn
+        data.active().put(q.id, active);
         p.sendSystemMessage(Component.translatable("quest.newquest").append(":").append(Component.translatable(q.title())));
         if (!TURNING_IN.contains(p.getUUID()) && q.objectives().stream().anyMatch(o -> o.type == EnumQuestTask.ITEM)) {
             checkCompletion(p, q.id);
@@ -274,11 +276,7 @@ public final class PlayerQuests {
             givePlayerItem(p, stack);
         }
         if (!q.command().isEmpty()) {
-            server.getCommands().performPrefixedCommand(server.createCommandSourceStack()
-                    .withPermission(LevelBasedPermissionSet.GAMEMASTER)
-                    .withLevel(p.level())
-                    .withPosition(p.position())
-                    .withEntity(p), q.command());
+            runCommand(p, q.command());
         }
         finish(p, q, true);
         Quest next = QuestRegistry.get(server).get(q.nextQuestId());
@@ -286,6 +284,27 @@ public final class PlayerQuests {
             start(p, next, false);
         }
         p.sendSystemMessage(Component.translatable("quest.finished").append(":").append(Component.translatable(q.title())));
+    }
+
+    /**
+     * 1.12.2 {@code NoppesUtilServer.runCommand}: refused (and logged) when command blocks do not work in the
+     * player's level; {@code @dp} becomes the player's name and {@code @npc} {@code QuestCompletion}. Runs as the
+     * server with gamemaster permission at the player's position and level, the player as its entity (ruling P4),
+     * without command feedback.
+     */
+    private static void runCommand(ServerPlayer p, String command) {
+        if (!p.level().isCommandBlockEnabled()) {
+            CustomNpcs.LOGGER.warn("Cant run commands if CommandBlocks are disabled");
+            return;
+        }
+        String resolved = command.replace("@dp", p.getScoreboardName()).replace("@npc", "QuestCompletion");
+        MinecraftServer server = p.level().getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack()
+                .withPermission(LevelBasedPermissionSet.GAMEMASTER)
+                .withLevel(p.level())
+                .withPosition(p.position())
+                .withEntity(p)
+                .withSuppressedOutput(), resolved);
     }
 
     /** The rolled reward items by {@code RewardType}: ALL every drop, RANDOM_ONE one of them, ONE_SELECT none (ruling 5). */

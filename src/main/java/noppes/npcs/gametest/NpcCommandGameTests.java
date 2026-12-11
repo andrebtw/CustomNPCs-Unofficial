@@ -419,8 +419,13 @@ public final class NpcCommandGameTests {
      * so is never aggressed by a faction); this one is a survival player.
      */
     static ServerPlayer survivalServerPlayer(GameTestHelper h) {
+        return survivalServerPlayer(h, "test-survival-player");
+    }
+
+    /** A survival player with this name (unique per test when commands address it by name). */
+    static ServerPlayer survivalServerPlayer(GameTestHelper h, String name) {
         var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(
-                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "test-survival-player"), false);
+                new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), name), false);
         var player = new ServerPlayer(h.getLevel().getServer(), h.getLevel(), cookie.gameProfile(), cookie.clientInformation()) {
             @Override
             public net.minecraft.world.level.GameType gameMode() {

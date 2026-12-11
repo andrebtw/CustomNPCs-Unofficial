@@ -27,6 +27,7 @@ import noppes.npcs.quest.Quest;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.TagValueOutput;
 import noppes.npcs.constants.EnumQuestCompletion;
 import noppes.npcs.constants.EnumQuestRepeat;
@@ -76,6 +77,9 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("one_select_gives_no_item", () -> NpcStoryGameTests::oneSelectGivesNoItem);
         FUNCTIONS.register("random_one_gives_one", () -> NpcStoryGameTests::randomOneGivesOne);
         FUNCTIONS.register("missing_quest_is_ignored", () -> NpcStoryGameTests::missingQuestIsIgnored);
+        FUNCTIONS.register("self_chained_item_quest_turns_in_once", () -> NpcStoryGameTests::selfChainedItemQuestTurnsInOnce);
+        FUNCTIONS.register("quest_command_substitutes_dp_and_npc", () -> NpcStoryGameTests::questCommandSubstitutesDpAndNpc);
+        RELOAD.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
     }
 
     private NpcStoryGameTests() {}
@@ -220,7 +224,11 @@ public final class NpcStoryGameTests {
 
     /** A survival player standing in the test's arena, so {@code @p} from its position is this player. */
     private static ServerPlayer questPlayer(GameTestHelper h, String tag) {
-        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h);
+        return questPlayer(h, tag, "test-survival-player");
+    }
+
+    private static ServerPlayer questPlayer(GameTestHelper h, String tag, String name) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name);
         player.snapTo(h.absoluteVec(new Vec3(16.5d, 1.0d, 16.5d)));
         player.addTag(tag);
         return player;
@@ -497,6 +505,90 @@ public final class NpcStoryGameTests {
             h.succeed();
         } finally {
             removePlayer(h, player);
+        }
+    }
+
+    /** The turn-in guard: an instant item quest whose next quest is itself is turned in once, then active again. */
+    private static void selfChainedItemQuestTurnsInOnce(GameTestHelper h) {
+        String category = "GtSelfChain";
+        ServerPlayer player = questPlayer(h, "GtSelfChainP");
+        try {
+            QuestObjective o = new QuestObjective(EnumQuestTask.ITEM);
+            o.itemTag = itemTag(h, new ItemStack(Items.DIRT));
+            o.maxProgress = 1;
+            o.leaveItem = false;
+            Quest q = newQuest("GtSelfChain", EnumQuestCompletion.Instant, o);
+            q.setRepeat(EnumQuestRepeat.REPEATABLE);
+            q.rewardTags().add(reward(h, new ItemStack(Items.BREAD), 100.0d));
+            q = quests(h).save(category, q);
+            q.setNextQuestId(q.id);
+            q = quests(h).save(category, q);
+            h.assertValueEqual(PlayerQuests.StartResult.STARTED, PlayerQuests.start(player, q, false), "start");
+            player.getInventory().add(new ItemStack(Items.DIRT, 1));
+
+            PlayerQuests.checkCompletion(player, q.id);
+
+            h.assertTrue(questData(player).isFinished(q.id), "finished");
+            PlayerQuestData.ActiveQuest again = questData(player).active().get(q.id);
+            h.assertTrue(again != null, "active again as its own next quest");
+            h.assertFalse(again.completed, "the restarted quest is not completed yet");
+            h.assertValueEqual(1, count(player, Items.BREAD), "one set of rewards");
+            h.assertValueEqual(1, count(player, Items.DIRT), "LeaveItem false keeps the dirt");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /** 1.12.2 runCommand: {@code @dp} is the player's name, {@code @npc} is QuestCompletion; start records StartIn. */
+    private static void questCommandSubstitutesDpAndNpc(GameTestHelper h) {
+        String category = "GtDp";
+        ServerPlayer player = questPlayer(h, "GtDpP", "GtDpPlayer");
+        try {
+            Quest q = newQuest("GtDp", EnumQuestCompletion.Instant, objective(EnumQuestTask.MANUAL, "GtDp", 1));
+            q.setCommand("tag @dp add GtDp@npc");
+            q = quests(h).save(category, q);
+            long before = System.currentTimeMillis();
+            PlayerQuests.start(player, q, false);
+            long startedAt = questData(player).active().get(q.id).startedAt;
+            h.assertTrue(startedAt >= before && startedAt <= System.currentTimeMillis(), "StartIn is the start time: " + startedAt);
+
+            PlayerQuests.setProgress(player, q, q.objectives().get(0), 1);
+
+            h.assertTrue(questData(player).isFinished(q.id), "finished");
+            h.assertTrue(player.getTags().contains("GtDpQuestCompletion"), "tag from @dp/@npc: " + player.getTags());
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /** 1.12.2 runCommand: no quest command while command blocks do not work; the rest of the turn-in happens. */
+    private static void commandBlocksDisabledSkipQuestCommand(GameTestHelper h) {
+        String category = "GtNoCmd";
+        var rules = h.getLevel().getGameRules();
+        ServerPlayer player = questPlayer(h, "GtNoCmdP");
+        try {
+            h.assertTrue(h.getLevel().isCommandBlockEnabled(), "command blocks work by default on the GameTest server");
+            rules.set(GameRules.COMMAND_BLOCKS_WORK, false, h.getLevel().getServer());
+            Quest q = newQuest("GtNoCmd", EnumQuestCompletion.Instant, objective(EnumQuestTask.MANUAL, "GtNoCmd", 1));
+            q.setCommand("tag @s add GtNoCmdTag");
+            q.rewardTags().add(reward(h, new ItemStack(Items.BREAD), 100.0d));
+            q = quests(h).save(category, q);
+            PlayerQuests.start(player, q, false);
+
+            PlayerQuests.setProgress(player, q, q.objectives().get(0), 1);
+
+            h.assertTrue(questData(player).isFinished(q.id), "finished");
+            h.assertValueEqual(1, count(player, Items.BREAD), "rewards given");
+            h.assertFalse(player.getTags().contains("GtNoCmdTag"), "command not run");
+            h.succeed();
+        } finally {
+            rules.set(GameRules.COMMAND_BLOCKS_WORK, true, h.getLevel().getServer());
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
         }
     }
 }
