@@ -27,7 +27,6 @@ import noppes.npcs.quest.Quest;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.TagValueOutput;
 import noppes.npcs.constants.EnumQuestCompletion;
 import noppes.npcs.constants.EnumQuestRepeat;
@@ -59,6 +58,10 @@ public final class NpcStoryGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> RELOAD =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /** Tests that need command blocks off: their own environment ({@code customnpcs:no_command_blocks}) sets the rule. */
+    static final DeferredRegister<Consumer<GameTestHelper>> NO_COMMAND_BLOCKS =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     /** The hand-built 1.12.2 {@code customnpcs/} fixture (see the files for their contents). */
     static final String FIXTURE = "/data/customnpcs/gametest_fixture/story/";
     static final List<String> FIXTURE_FILES = List.of("dialogs/Legacy Talk/9001.json", "dialogs/Legacy Talk/9002.json",
@@ -79,7 +82,7 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("missing_quest_is_ignored", () -> NpcStoryGameTests::missingQuestIsIgnored);
         FUNCTIONS.register("self_chained_item_quest_turns_in_once", () -> NpcStoryGameTests::selfChainedItemQuestTurnsInOnce);
         FUNCTIONS.register("quest_command_substitutes_dp_and_npc", () -> NpcStoryGameTests::questCommandSubstitutesDpAndNpc);
-        RELOAD.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
+        NO_COMMAND_BLOCKS.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
     }
 
     private NpcStoryGameTests() {}
@@ -568,11 +571,9 @@ public final class NpcStoryGameTests {
     /** 1.12.2 runCommand: no quest command while command blocks do not work; the rest of the turn-in happens. */
     private static void commandBlocksDisabledSkipQuestCommand(GameTestHelper h) {
         String category = "GtNoCmd";
-        var rules = h.getLevel().getGameRules();
         ServerPlayer player = questPlayer(h, "GtNoCmdP");
         try {
-            h.assertTrue(h.getLevel().isCommandBlockEnabled(), "command blocks work by default on the GameTest server");
-            rules.set(GameRules.COMMAND_BLOCKS_WORK, false, h.getLevel().getServer());
+            h.assertFalse(h.getLevel().isCommandBlockEnabled(), "the environment turns command blocks off");
             Quest q = newQuest("GtNoCmd", EnumQuestCompletion.Instant, objective(EnumQuestTask.MANUAL, "GtNoCmd", 1));
             q.setCommand("tag @s add GtNoCmdTag");
             q.rewardTags().add(reward(h, new ItemStack(Items.BREAD), 100.0d));
@@ -586,7 +587,6 @@ public final class NpcStoryGameTests {
             h.assertFalse(player.getTags().contains("GtNoCmdTag"), "command not run");
             h.succeed();
         } finally {
-            rules.set(GameRules.COMMAND_BLOCKS_WORK, true, h.getLevel().getServer());
             removePlayer(h, player);
             quests(h).deleteCategory(category);
         }

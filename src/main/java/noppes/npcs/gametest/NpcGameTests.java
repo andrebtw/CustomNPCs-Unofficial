@@ -125,6 +125,7 @@ public final class NpcGameTests {
         NpcStoryGameTests.FUNCTIONS.register(modBus);
         NpcStoryGameTests.LONG.register(modBus);
         NpcStoryGameTests.RELOAD.register(modBus);
+        NpcStoryGameTests.NO_COMMAND_BLOCKS.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
     }
 
@@ -182,6 +183,12 @@ public final class NpcGameTests {
         registerAll(event, NpcStoryGameTests.RELOAD, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "story_reload"),
                         new TestEnvironmentDefinition.AllOf()),
+                NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
+        // The command block rule is server-wide: set by its own environment, so it never runs beside other tests.
+        registerAll(event, NpcStoryGameTests.NO_COMMAND_BLOCKS, new TestData<>(
+                event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "no_command_blocks"),
+                        new TestEnvironmentDefinition.SetGameRules(new GameRuleMap.Builder()
+                                .set(GameRules.COMMAND_BLOCKS_WORK, false).build())),
                 NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
     }
 
