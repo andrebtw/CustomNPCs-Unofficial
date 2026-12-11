@@ -43,6 +43,11 @@ public final class CommandNoppes {
                     new String[] {"list", "List NPCs from clone storage"},
                     new String[] {"spawn", "Spawn cloned NPC"},
                     new String[] {"grid", "Spawn multiple cloned NPCs in a grid"})),
+            new HelpEntry("dialog", "Dialog operations", List.of(
+                    new String[] {"read", "force read"},
+                    new String[] {"unread", "force unread dialog"},
+                    new String[] {"reload", "reload dialogs from disk"},
+                    new String[] {"list", "list dialogs"})),
             new HelpEntry("slay", "Kills given entity within range. Also has all, mobs, animal options. Can have multiple types",
                     List.of()),
             new HelpEntry("config", "Some config things you can set", List.<String[]>of(
@@ -71,6 +76,7 @@ public final class CommandNoppes {
                 .then(CmdNpc.build())
                 .then(CmdFaction.build())
                 .then(CmdClone.build())
+                .then(CmdDialog.build())
                 .then(CmdSlay.build())
                 .then(CmdConfig.build()));
     }

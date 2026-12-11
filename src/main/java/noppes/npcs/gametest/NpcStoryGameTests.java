@@ -103,6 +103,12 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("item_poll_waits_for_its_tick", () -> NpcStoryGameTests::itemPollWaitsForItsTick);
         FUNCTIONS.register("step_one_orders_kill_progress", () -> NpcStoryGameTests::stepOneOrdersKillProgress);
         FUNCTIONS.register("already_read_dialog_quest_completes", () -> NpcStoryGameTests::alreadyReadDialogQuestCompletes);
+        FUNCTIONS.register("dialog_read_and_unread", () -> NpcStoryGameTests::dialogReadAndUnread);
+        FUNCTIONS.register("dialog_read_completes_dialog_quest", () -> NpcStoryGameTests::dialogReadCompletesDialogQuest);
+        FUNCTIONS.register("dialog_unknown_id_is_an_error", () -> NpcStoryGameTests::dialogUnknownIdIsAnError);
+        FUNCTIONS.register("dialog_list_shows_dialog", () -> NpcStoryGameTests::dialogListShowsDialog);
+        FUNCTIONS.register("dialog_needs_gamemaster", () -> NpcStoryGameTests::dialogNeedsGamemaster);
+        RELOAD.register("dialog_reload_reads_new_file", () -> NpcStoryGameTests::dialogReloadReadsNewFile);
         NO_COMMAND_BLOCKS.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
     }
 
@@ -965,6 +971,150 @@ public final class NpcStoryGameTests {
         } finally {
             removePlayer(h, player);
             quests(h).deleteCategory(category);
+        }
+    }
+
+    // ---- /noppes dialog (Task 8) ----
+
+    private static final Vec3 COMMAND_SOURCE = new Vec3(8.5d, 1.0d, 8.5d);
+
+    private static Dialog saveDialog(DialogRegistry dialogs, String category, String title) {
+        CompoundTag file = new CompoundTag();
+        file.putString("DialogTitle", title);
+        return dialogs.save(category, Dialog.load(-1, category, file));
+    }
+
+    private static void dialogReadAndUnread(GameTestHelper h) {
+        String category = "GtDialogA";
+        DialogRegistry dialogs = DialogRegistry.get(h.getLevel().getServer());
+        ServerPlayer player = questPlayerAt(h, "GtDialogAP", "GtDialogAPlayer", 16.5d, new ArrayList<>());
+        try {
+            Dialog dialog = saveDialog(dialogs, category, "Hello");
+            var read = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog read @a[tag=GtDialogAP] " + dialog.id);
+            h.assertValueEqual(1, read.result(), "read result: " + read.error());
+            h.assertTrue(player.getData(NpcAttachments.DIALOG_DATA).has(dialog.id), "read");
+            h.assertTrue(read.messages().contains("Player \"GtDialogAPlayer\" read dialog " + dialog.id), "" + read.messages());
+            var unread = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog unread @a[tag=GtDialogAP] " + dialog.id);
+            h.assertValueEqual(1, unread.result(), "unread result: " + unread.error());
+            h.assertFalse(player.getData(NpcAttachments.DIALOG_DATA).has(dialog.id), "unread");
+            h.assertTrue(unread.messages().contains("Player \"GtDialogAPlayer\" unread dialog " + dialog.id),
+                    "" + unread.messages());
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            dialogs.deleteCategory(category);
+        }
+    }
+
+    private static void dialogReadCompletesDialogQuest(GameTestHelper h) {
+        String category = "GtDialogQ";
+        DialogRegistry dialogs = DialogRegistry.get(h.getLevel().getServer());
+        ServerPlayer player = questPlayerAt(h, "GtDialogQP", "GtDialogQPlayer", 16.5d, new ArrayList<>());
+        try {
+            Dialog dialog = saveDialog(dialogs, category, "Talk");
+            QuestObjective o = new QuestObjective(EnumQuestTask.DIALOG);
+            o.targetId = dialog.id;
+            Quest q = quests(h).save(category, newQuest("GtDialogQ", EnumQuestCompletion.Instant, o));
+            // start before reading: not complete, so it stays active until the read
+            h.assertValueEqual(PlayerQuests.StartResult.STARTED, PlayerQuests.start(player, q, false), "start");
+            h.assertTrue(questData(player).active().containsKey(q.id), "active");
+            var read = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog read @a[tag=GtDialogQP] " + dialog.id);
+            h.assertValueEqual(1, read.result(), "read result: " + read.error());
+            h.assertTrue(questData(player).isFinished(q.id), "finished by the read");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+            dialogs.deleteCategory(category);
+        }
+    }
+
+    private static void dialogUnknownIdIsAnError(GameTestHelper h) {
+        ServerPlayer player = questPlayerAt(h, "GtDialogUP", "GtDialogUPlayer", 16.5d, new ArrayList<>());
+        try {
+            int missing = DialogRegistry.get(h.getLevel().getServer()).all().stream().mapToInt(d -> d.id).max().orElse(0) + 5000;
+            for (String verb : List.of("read", "unread")) {
+                var run = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog " + verb + " @a[tag=GtDialogUP] " + missing);
+                h.assertValueEqual("Unknown dialog id: " + missing, run.error(), verb + " error");
+            }
+            h.assertFalse(player.getData(NpcAttachments.DIALOG_DATA).has(missing), "nothing recorded");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+        }
+    }
+
+    private static void dialogListShowsDialog(GameTestHelper h) {
+        String category = "GtDialogB";
+        DialogRegistry dialogs = DialogRegistry.get(h.getLevel().getServer());
+        try {
+            Dialog dialog = saveDialog(dialogs, category, "Listed");
+            var all = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog list");
+            h.assertValueEqual(1, all.result(), "list result: " + all.error());
+            h.assertValueEqual("--- Dialogs ---", all.messages().get(0), "header");
+            h.assertValueEqual("------------------------------------", all.messages().get(all.messages().size() - 1), "footer");
+            String line = dialog.id + ": GtDialogB/Listed";
+            h.assertTrue(all.messages().contains(line), line + " in " + all.messages());
+            var filtered = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog list GtDialogB");
+            h.assertTrue(filtered.messages().contains(line), "filtered: " + filtered.messages());
+            var unknown = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog list GtNoSuchCategory");
+            h.assertValueEqual("Unknown dialog category \"GtNoSuchCategory\"", unknown.error(), "unknown category");
+            h.succeed();
+        } finally {
+            dialogs.deleteCategory(category);
+        }
+    }
+
+    private static void dialogNeedsGamemaster(GameTestHelper h) {
+        String category = "GtDialogG";
+        DialogRegistry dialogs = DialogRegistry.get(h.getLevel().getServer());
+        ServerPlayer player = questPlayerAt(h, "GtDialogGP", "GtDialogGPlayer", 16.5d, new ArrayList<>());
+        try {
+            Dialog dialog = saveDialog(dialogs, category, "Denied");
+            var all = net.minecraft.server.permissions.LevelBasedPermissionSet.ALL;
+            var read = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog read @a[tag=GtDialogGP] " + dialog.id, all);
+            h.assertTrue(read.error() != null, "read refused at level 0");
+            h.assertFalse(player.getData(NpcAttachments.DIALOG_DATA).has(dialog.id), "nothing read");
+            h.assertTrue(NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog list", all).error() != null,
+                    "list refused at level 0");
+            h.assertTrue(NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog reload", all).error() != null,
+                    "reload refused at level 0");
+            var help = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes help dialog");
+            h.assertValueEqual(1, help.result(), "help result");
+            for (String line : List.of("read: force read", "unread: force unread dialog",
+                    "reload: reload dialogs from disk", "list: list dialogs")) {
+                h.assertTrue(help.messages().contains(line), "help dialog lists '" + line + "': " + help.messages());
+            }
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            dialogs.deleteCategory(category);
+        }
+    }
+
+    private static void dialogReloadReadsNewFile(GameTestHelper h) {
+        String category = "GtReloadD";
+        DialogRegistry dialogs = DialogRegistry.get(h.getLevel().getServer());
+        try {
+            int id = dialogs.all().stream().mapToInt(d -> d.id).max().orElse(0) + 1000;
+            CompoundTag file = new CompoundTag();
+            file.putString("DialogTitle", "FromDisk");
+            try {
+                new noppes.npcs.util.CategoryFolder(dialogs.root()).write(category, id, file);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            h.assertTrue(dialogs.get(id) == null, "not known before the reload");
+            var run = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes dialog reload");
+            h.assertValueEqual(1, run.result(), "reload result: " + run.error());
+            h.assertTrue(DialogRegistry.get(h.getLevel().getServer()).get(id) != null, "dialog loaded");
+            h.assertValueEqual("FromDisk", DialogRegistry.get(h.getLevel().getServer()).get(id).title(), "title");
+            String expected = "Loaded " + dialogs.all().size() + " dialogs in " + dialogs.categories().size() + " categories";
+            h.assertTrue(run.messages().contains(expected), expected + " in " + run.messages());
+            h.succeed();
+        } finally {
+            dialogs.deleteCategory(category);
+            dialogs.load(h.getLevel().registryAccess());
         }
     }
 }
