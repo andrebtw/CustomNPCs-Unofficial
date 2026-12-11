@@ -111,6 +111,14 @@ class CloneStoreTest {
     }
 
     @Test
+    void file_rejects_empty_and_escaping_names() {
+        CloneStore store = store();
+        assertEquals(null, store.file(1, ""));
+        assertEquals(null, store.file(1, "a/b"));
+        assertEquals(temp.resolve("clones").resolve("1").resolve("Bob.json"), store.file(1, "Bob"));
+    }
+
+    @Test
     void list_and_delete() throws Exception {
         CloneStore store = store();
         store.write(2, "beta", sample());

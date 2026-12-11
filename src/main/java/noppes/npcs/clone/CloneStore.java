@@ -119,8 +119,8 @@ public final class CloneStore {
     }
 
     /** The file of {@code name} in the tab, or null if the name would leave the tab folder. */
-    private Path file(int tab, String name) {
-        return NpcFiles.child(tabDir(tab), name + EXTENSION).orElse(null);
+    Path file(int tab, String name) {
+        return name.isEmpty() ? null : NpcFiles.child(tabDir(tab), name + EXTENSION).orElse(null);
     }
 
     /** The on-disk name for a name given to {@link #read} or {@link #delete}: a name that is on disk, or a valid one. */
