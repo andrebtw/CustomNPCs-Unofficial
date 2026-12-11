@@ -2,7 +2,9 @@ package noppes.npcs.registry;
 
 import java.util.function.Supplier;
 import net.neoforged.neoforge.attachment.AttachmentType;
+import noppes.npcs.dialog.PlayerDialogData;
 import noppes.npcs.faction.PlayerFactionPoints;
+import noppes.npcs.quest.PlayerQuestData;
 
 /** Data attachments (replace the 1.12.2 PlayerData capability, piece by piece). */
 public final class NpcAttachments {
@@ -11,6 +13,20 @@ public final class NpcAttachments {
             NpcRegistries.ATTACHMENT_TYPES.register("faction_points", () -> AttachmentType
                     .builder(PlayerFactionPoints::new)
                     .serialize(PlayerFactionPoints.CODEC)
+                    .copyOnDeath()
+                    .build());
+
+    public static final Supplier<AttachmentType<PlayerDialogData>> DIALOG_DATA =
+            NpcRegistries.ATTACHMENT_TYPES.register("dialog_data", () -> AttachmentType
+                    .builder(PlayerDialogData::new)
+                    .serialize(PlayerDialogData.CODEC)
+                    .copyOnDeath()
+                    .build());
+
+    public static final Supplier<AttachmentType<PlayerQuestData>> QUEST_DATA =
+            NpcRegistries.ATTACHMENT_TYPES.register("quest_data", () -> AttachmentType
+                    .builder(PlayerQuestData::new)
+                    .serialize(PlayerQuestData.CODEC)
                     .copyOnDeath()
                     .build());
 
