@@ -41,6 +41,7 @@ public final class Quest {
     private int rewardDonat;
     private int level;
     private int step;
+    private boolean showProgressInChat;
     private int[] forgetDialogues;
     private int[] forgetQuests;
     private final List<FactionReward> factionPoints = new ArrayList<>();
@@ -64,6 +65,7 @@ public final class Quest {
         rewardDonat = file.getIntOr("RewardDonat", 0);
         level = file.getIntOr("QuestLevel", 0);
         step = normalizeStep(file.getIntOr("Step", 0));
+        showProgressInChat = file.getBooleanOr("ShowProgressInChat", true);
         forgetDialogues = file.getIntArray("ForgetDialogues").orElseGet(() -> new int[0]);
         forgetQuests = file.getIntArray("ForgetQuests").orElseGet(() -> new int[0]);
         loadFactionPoints(file.getCompoundOrEmpty("QuestFactionPoints"));
@@ -340,6 +342,15 @@ public final class Quest {
         this.level = level;
     }
 
+    /** 1.12.2 {@code ShowProgressInChat}: whether kill and craft progress lines are sent; true when absent. */
+    public boolean showProgressInChat() {
+        return showProgressInChat;
+    }
+
+    public void setShowProgressInChat(boolean show) {
+        showProgressInChat = show;
+    }
+
     /** 0..2; the absolute value of the file's value modulo 3. */
     public int step() {
         return step;
@@ -413,6 +424,7 @@ public final class Quest {
         out.putInt("RewardDonat", rewardDonat);
         out.putInt("QuestLevel", level);
         out.putInt("Step", step);
+        out.putBoolean("ShowProgressInChat", showProgressInChat);
         out.putIntArray("ForgetDialogues", forgetDialogues.clone());
         out.putIntArray("ForgetQuests", forgetQuests.clone());
 

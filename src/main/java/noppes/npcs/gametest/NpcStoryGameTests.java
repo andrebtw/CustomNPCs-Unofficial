@@ -99,6 +99,8 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("tamed_wolf_kill_counts_for_owner", () -> NpcStoryGameTests::tamedWolfKillCountsForOwner);
         FUNCTIONS.register("craft_counts_toward_quest", () -> NpcStoryGameTests::craftCountsTowardQuest);
         FUNCTIONS.register("item_poll_completes_item_quest", () -> NpcStoryGameTests::itemPollCompletesItemQuest);
+        FUNCTIONS.register("progress_chat_off_sends_no_progress_lines", () -> NpcStoryGameTests::progressChatOffSendsNoProgressLines);
+        FUNCTIONS.register("item_poll_waits_for_its_tick", () -> NpcStoryGameTests::itemPollWaitsForItsTick);
         FUNCTIONS.register("step_one_orders_kill_progress", () -> NpcStoryGameTests::stepOneOrdersKillProgress);
         FUNCTIONS.register("already_read_dialog_quest_completes", () -> NpcStoryGameTests::alreadyReadDialogQuestCompletes);
         NO_COMMAND_BLOCKS.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
@@ -716,7 +718,11 @@ public final class NpcStoryGameTests {
         }
     }
 
-    /** Review Focus 2: an AREAKILL counts once for the killer and once for each player in range, never twice. */
+    /**
+     * Review Focus 2: one kill counts once per objective per player. The killer's two AREAKILL quests fan the kill
+     * out once; the player in range counts it for both their AREAKILL and KILL quests (1.12.2
+     * {@code doKillQuest(pl, entity, false)}), the player out of range not at all.
+     */
     private static void areaKillCountsOncePerPlayer(GameTestHelper h) {
         String category = "GtArea";
         ServerPlayer killer = questPlayerAt(h, "GtAreaK", "GtAreaKiller", 6.5d, new ArrayList<>());
@@ -726,18 +732,25 @@ public final class NpcStoryGameTests {
             QuestObjective area = objective(EnumQuestTask.AREAKILL, "minecraft:zombie", 5);
             area.range = 10;
             Quest areaQuest = quests(h).save(category, newQuest("GtArea", EnumQuestCompletion.Npc, area));
+            QuestObjective area2 = objective(EnumQuestTask.AREAKILL, "minecraft:zombie", 5);
+            area2.range = 10;
+            Quest areaQuest2 = quests(h).save(category, newQuest("GtArea2", EnumQuestCompletion.Npc, area2));
             Quest killQuest = quests(h).save(category, newQuest("GtAreaKill", EnumQuestCompletion.Npc,
                     objective(EnumQuestTask.KILL, "minecraft:zombie", 5)));
             for (ServerPlayer p : List.of(killer, near, far)) {
                 PlayerQuests.start(p, areaQuest, false);
             }
+            PlayerQuests.start(killer, areaQuest2, false);
             PlayerQuests.start(killer, killQuest, false);
+            PlayerQuests.start(near, killQuest, false);
 
             playerKills(h, killer, h.spawn(EntityType.ZOMBIE, new Vec3(6.5d, 1.0d, 14.5d)));
 
             h.assertValueEqual(1, kills(killer, areaQuest, 0), "killer AREAKILL");
+            h.assertValueEqual(1, kills(killer, areaQuest2, 0), "killer second AREAKILL");
             h.assertValueEqual(1, kills(killer, killQuest, 0), "killer KILL");
             h.assertValueEqual(1, kills(near, areaQuest, 0), "player 5 blocks away AREAKILL");
+            h.assertValueEqual(1, kills(near, killQuest, 0), "player 5 blocks away KILL (1.12.2 bystander rule)");
             h.assertValueEqual(0, kills(far, areaQuest, 0), "player 20 blocks away AREAKILL");
             h.succeed();
         } finally {
@@ -895,6 +908,63 @@ public final class NpcStoryGameTests {
             quests(h).deleteCategory(category);
             dialogs.deleteCategory(category);
             throw e;
+        }
+    }
+
+    /** 1.12.2 {@code ShowProgressInChat} false: kills and crafts count, but no kill or craft progress line is sent. */
+    private static void progressChatOffSendsNoProgressLines(GameTestHelper h) {
+        String category = "GtChatOff";
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = questPlayerAt(h, "GtChatOffP", "GtChatOffPlayer", 16.5d, messages);
+        try {
+            QuestObjective craft = new QuestObjective(EnumQuestTask.CRAFT);
+            craft.itemTag = itemTag(h, new ItemStack(Items.STICK));
+            craft.maxProgress = 8;
+            Quest q = newQuest("GtChatOff", EnumQuestCompletion.Npc, objective(EnumQuestTask.KILL, "minecraft:zombie", 2), craft);
+            q.setShowProgressInChat(false);
+            q = quests(h).save(category, q);
+            PlayerQuests.start(player, q, false);
+
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0)));
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 1)));
+            NeoForge.EVENT_BUS.post(new PlayerEvent.ItemCraftedEvent(player, new ItemStack(Items.STICK, 4), new SimpleContainer(4)));
+
+            h.assertValueEqual(2, kills(player, q, 0), "kills counted");
+            h.assertValueEqual(4, questData(player).active().get(q.id).crafted(1), "craft counted");
+            for (String key : List.of("quest.message.kill.0", "quest.message.kill.1", "quest.message.craft.0",
+                    "quest.message.craft.1")) {
+                h.assertFalse(sent(messages, key), key + " not sent: " + messages);
+            }
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /** The poll runs on a player's every 20th tick only. */
+    private static void itemPollWaitsForItsTick(GameTestHelper h) {
+        String category = "GtPollTick";
+        ServerPlayer player = questPlayerAt(h, "GtPollTickP", "GtPollTickPlayer", 16.5d, new ArrayList<>());
+        try {
+            QuestObjective o = new QuestObjective(EnumQuestTask.ITEM);
+            o.itemTag = itemTag(h, new ItemStack(Items.DIRT));
+            o.maxProgress = 3;
+            Quest q = quests(h).save(category, newQuest("GtPollTick", EnumQuestCompletion.Instant, o));
+            PlayerQuests.start(player, q, false);
+            player.getInventory().add(new ItemStack(Items.DIRT, 3));
+
+            player.tickCount = 7;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertTrue(questData(player).active().containsKey(q.id), "not polled on tick 7");
+
+            player.tickCount = 40;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertTrue(questData(player).isFinished(q.id), "polled on tick 40");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
         }
     }
 }

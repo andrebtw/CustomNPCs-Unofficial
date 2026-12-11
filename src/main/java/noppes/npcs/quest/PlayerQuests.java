@@ -132,7 +132,9 @@ public final class PlayerQuests {
 
     /**
      * 1.12.2 {@code QuestObjective.setProgress}: DIALOG and LOCATION take 0 or 1, the others 0 to the maximum, an
-     * {@code ITEM} objective cannot be set; the progress messages are sent, then completion is checked.
+     * {@code ITEM} objective cannot be set; the progress messages are sent, then completion is checked. As in 1.12.2
+     * the location, kill, manual and craft lines here ignore {@code ShowProgressInChat} (1.12.2 gated only its
+     * dialog line, which is not sent here).
      *
      * @throws IllegalArgumentException for an ITEM objective, a value out of range, or a quest that is not active
      */

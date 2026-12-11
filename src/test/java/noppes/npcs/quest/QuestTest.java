@@ -292,6 +292,18 @@ class QuestTest {
     }
 
     @Test
+    void show_progress_in_chat_defaults_true_and_round_trips() {
+        assertTrue(Quest.load(1, "c", new CompoundTag()).showProgressInChat(), "absent key: 1.12.2 default true");
+        CompoundTag off = new CompoundTag();
+        off.putBoolean("ShowProgressInChat", false);
+        Quest q = Quest.load(1, "c", off);
+        assertFalse(q.showProgressInChat());
+        assertFalse(Quest.load(1, "c", q.save()).showProgressInChat(), "saved false");
+        q.setShowProgressInChat(true);
+        assertTrue(q.save().getBooleanOr("ShowProgressInChat", false), "saved true");
+    }
+
+    @Test
     void save_round_trips_edits() {
         Quest q = Quest.load(1, "c", new CompoundTag());
         q.setRewardExp(40);

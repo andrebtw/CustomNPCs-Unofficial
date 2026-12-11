@@ -25,7 +25,7 @@ import noppes.npcs.registry.NpcAttachments;
  * ({@code ScriptPlayerEventHandler.doCraftQuest}) and an inventory poll for item and dialog objectives (in place of
  * the 1.12.2 pickup, toss and {@code /give} checks). Registered on {@code NeoForge.EVENT_BUS} by {@code CustomNpcs}.
  * With {@code Step} 1 an objective counts only once every earlier objective is done; with {@code Step} 2 a quest
- * that is already complete counts nothing.
+ * that is already complete counts nothing. Progress lines go to chat only with {@code ShowProgressInChat}.
  */
 public final class QuestEvents {
 
@@ -93,10 +93,12 @@ public final class QuestEvents {
             }
             amount++;
             active.setCount(o.index, o.targetName, amount);
-            p.sendSystemMessage(amount >= o.maxProgress
-                    ? Component.translatable("quest.message.kill.1", victim.getName(), q.title())
-                    : Component.translatable("quest.message.kill.0", victim.getName(), "" + amount,
-                            "" + o.maxProgress, q.title()));
+            if (q.showProgressInChat()) {
+                p.sendSystemMessage(amount >= o.maxProgress
+                        ? Component.translatable("quest.message.kill.1", victim.getName(), q.title())
+                        : Component.translatable("quest.message.kill.0", victim.getName(), "" + amount,
+                                "" + o.maxProgress, q.title()));
+            }
             return true;
         });
         return areaRange[0];
@@ -159,10 +161,12 @@ public final class QuestEvents {
             }
             amount = Math.min(amount + crafted.getCount(), o.maxProgress);
             active.setCrafted(o.index, o.itemTag, amount);
-            p.sendSystemMessage(amount >= o.maxProgress
-                    ? Component.translatable("quest.message.craft.1", crafted.getHoverName(), q.title())
-                    : Component.translatable("quest.message.craft.0", crafted.getHoverName(), "" + amount,
-                            "" + o.maxProgress, q.title()));
+            if (q.showProgressInChat()) {
+                p.sendSystemMessage(amount >= o.maxProgress
+                        ? Component.translatable("quest.message.craft.1", crafted.getHoverName(), q.title())
+                        : Component.translatable("quest.message.craft.0", crafted.getHoverName(), "" + amount,
+                                "" + o.maxProgress, q.title()));
+            }
             return true;
         });
     }
