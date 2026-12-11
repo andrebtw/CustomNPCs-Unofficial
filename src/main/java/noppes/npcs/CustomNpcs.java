@@ -1,6 +1,7 @@
 package noppes.npcs;
 
 import com.mojang.logging.LogUtils;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
@@ -49,6 +50,10 @@ public final class CustomNpcs {
         NeoForge.EVENT_BUS.register(this);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.entity.EntityCustomNpc::onUseTotem);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.command.CommandNoppes::register);
+        // Lowest priority: a death another listener cancels (a totem, say) is no kill.
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, noppes.npcs.quest.QuestEvents::onDeath);
+        NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onCraft);
+        NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onPlayerTick);
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {

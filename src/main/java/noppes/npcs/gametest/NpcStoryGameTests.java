@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
@@ -14,10 +15,19 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.constants.EnumQuestTask;
@@ -82,6 +92,15 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("missing_quest_is_ignored", () -> NpcStoryGameTests::missingQuestIsIgnored);
         FUNCTIONS.register("self_chained_item_quest_turns_in_once", () -> NpcStoryGameTests::selfChainedItemQuestTurnsInOnce);
         FUNCTIONS.register("quest_command_substitutes_dp_and_npc", () -> NpcStoryGameTests::questCommandSubstitutesDpAndNpc);
+        FUNCTIONS.register("kill_counts_toward_quest", () -> NpcStoryGameTests::killCountsTowardQuest);
+        FUNCTIONS.register("kill_matches_by_name_and_title", () -> NpcStoryGameTests::killMatchesByNameAndTitle);
+        FUNCTIONS.register("kill_outside_dimension_does_not_count", () -> NpcStoryGameTests::killOutsideDimensionDoesNotCount);
+        FUNCTIONS.register("area_kill_counts_once_per_player", () -> NpcStoryGameTests::areaKillCountsOncePerPlayer);
+        FUNCTIONS.register("tamed_wolf_kill_counts_for_owner", () -> NpcStoryGameTests::tamedWolfKillCountsForOwner);
+        FUNCTIONS.register("craft_counts_toward_quest", () -> NpcStoryGameTests::craftCountsTowardQuest);
+        FUNCTIONS.register("item_poll_completes_item_quest", () -> NpcStoryGameTests::itemPollCompletesItemQuest);
+        FUNCTIONS.register("step_one_orders_kill_progress", () -> NpcStoryGameTests::stepOneOrdersKillProgress);
+        FUNCTIONS.register("already_read_dialog_quest_completes", () -> NpcStoryGameTests::alreadyReadDialogQuestCompletes);
         NO_COMMAND_BLOCKS.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
     }
 
@@ -589,6 +608,293 @@ public final class NpcStoryGameTests {
         } finally {
             removePlayer(h, player);
             quests(h).deleteCategory(category);
+        }
+    }
+
+    // ---- progress from the world (Task 7) ----
+
+    /** A survival player at {@code (x, 1, 16.5)} in the arena whose system messages go to {@code messages}. */
+    private static ServerPlayer questPlayerAt(GameTestHelper h, String tag, String name, double x, List<Component> messages) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name, messages::add);
+        player.snapTo(h.absoluteVec(new Vec3(x, 1.0d, 16.5d)));
+        player.addTag(tag);
+        return player;
+    }
+
+    private static void playerKills(GameTestHelper h, ServerPlayer player, LivingEntity victim) {
+        victim.hurtServer(h.getLevel(), h.getLevel().damageSources().playerAttack(player), 1000.0f);
+        h.assertTrue(victim.isDeadOrDying(), victim.getType() + " killed");
+    }
+
+    private static boolean sent(List<Component> messages, String key) {
+        return messages.stream().anyMatch(m -> m.getContents() instanceof TranslatableContents t && t.getKey().equals(key));
+    }
+
+    /** The kill count of objective {@code index} of the player's active quest {@code q}. */
+    private static int kills(ServerPlayer player, Quest q, int index) {
+        PlayerQuestData.ActiveQuest active = questData(player).active().get(q.id);
+        return active == null ? -1 : active.count(index);
+    }
+
+    private static QuestObjective killObjective(EnumQuestTask type, String target, int max, int dimension) {
+        QuestObjective o = objective(type, target, max);
+        o.dimension = dimension;
+        return o;
+    }
+
+    private static void killCountsTowardQuest(GameTestHelper h) {
+        String category = "GtKill";
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = questPlayerAt(h, "GtKillP", "GtKillPlayer", 16.5d, messages);
+        try {
+            Quest q = quests(h).save(category, newQuest("GtKill", EnumQuestCompletion.Instant,
+                    objective(EnumQuestTask.KILL, "minecraft:zombie", 2)));
+            PlayerQuests.start(player, q, false);
+
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0)));
+            h.assertValueEqual(1, kills(player, q, 0), "count after one kill");
+            h.assertTrue(sent(messages, "quest.message.kill.0"), "progress message: " + messages);
+
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 1)));
+            h.assertTrue(questData(player).isFinished(q.id), "second kill completes and turns in");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void killMatchesByNameAndTitle(GameTestHelper h) {
+        String category = "GtKillName";
+        ServerPlayer player = questPlayerAt(h, "GtKillNameP", "GtKillNamePlayer", 16.5d, new ArrayList<>());
+        try {
+            QuestObjective title = objective(EnumQuestTask.KILL, "GtTitleGuard", 5);
+            title.targetTitle = true;
+            Quest q = quests(h).save(category, newQuest("GtKillName", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.KILL, "zombie", 5), objective(EnumQuestTask.KILL, "Zombie", 5), title,
+                    objective(EnumQuestTask.KILL, "skeleton", 5)));
+            PlayerQuests.start(player, q, false);
+            var guard = NpcCombatGameTests.aggressive(h, -2, 0); // a friendly faction refuses the player's hit
+            guard.display.setTitle("GtTitleGuard");
+
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0)));
+            playerKills(h, player, guard);
+
+            h.assertValueEqual(1, kills(player, q, 0), "type path zombie");
+            h.assertValueEqual(1, kills(player, q, 1), "display name Zombie");
+            h.assertValueEqual(1, kills(player, q, 2), "NPC title GtTitleGuard");
+            h.assertValueEqual(0, kills(player, q, 3), "skeleton");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /** Ruling 7: Dimension -1/0/1 is nether/overworld/end, below -1 anywhere, any other id never. */
+    private static void killOutsideDimensionDoesNotCount(GameTestHelper h) {
+        String category = "GtKillDim";
+        ServerPlayer player = questPlayerAt(h, "GtKillDimP", "GtKillDimPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = quests(h).save(category, newQuest("GtKillDim", EnumQuestCompletion.Npc,
+                    killObjective(EnumQuestTask.KILL, "minecraft:zombie", 5, -1),
+                    killObjective(EnumQuestTask.KILL, "minecraft:zombie", 5, 0),
+                    killObjective(EnumQuestTask.KILL, "minecraft:zombie", 5, -2),
+                    killObjective(EnumQuestTask.KILL, "minecraft:zombie", 5, 7)));
+            PlayerQuests.start(player, q, false);
+
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0)));
+
+            h.assertValueEqual(0, kills(player, q, 0), "nether objective, overworld kill");
+            h.assertValueEqual(1, kills(player, q, 1), "overworld objective");
+            h.assertValueEqual(1, kills(player, q, 2), "anywhere objective");
+            h.assertValueEqual(0, kills(player, q, 3), "unknown dimension");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /** Review Focus 2: an AREAKILL counts once for the killer and once for each player in range, never twice. */
+    private static void areaKillCountsOncePerPlayer(GameTestHelper h) {
+        String category = "GtArea";
+        ServerPlayer killer = questPlayerAt(h, "GtAreaK", "GtAreaKiller", 6.5d, new ArrayList<>());
+        ServerPlayer near = questPlayerAt(h, "GtAreaN", "GtAreaNear", 11.5d, new ArrayList<>());
+        ServerPlayer far = questPlayerAt(h, "GtAreaF", "GtAreaFar", 26.5d, new ArrayList<>());
+        try {
+            QuestObjective area = objective(EnumQuestTask.AREAKILL, "minecraft:zombie", 5);
+            area.range = 10;
+            Quest areaQuest = quests(h).save(category, newQuest("GtArea", EnumQuestCompletion.Npc, area));
+            Quest killQuest = quests(h).save(category, newQuest("GtAreaKill", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.KILL, "minecraft:zombie", 5)));
+            for (ServerPlayer p : List.of(killer, near, far)) {
+                PlayerQuests.start(p, areaQuest, false);
+            }
+            PlayerQuests.start(killer, killQuest, false);
+
+            playerKills(h, killer, h.spawn(EntityType.ZOMBIE, new Vec3(6.5d, 1.0d, 14.5d)));
+
+            h.assertValueEqual(1, kills(killer, areaQuest, 0), "killer AREAKILL");
+            h.assertValueEqual(1, kills(killer, killQuest, 0), "killer KILL");
+            h.assertValueEqual(1, kills(near, areaQuest, 0), "player 5 blocks away AREAKILL");
+            h.assertValueEqual(0, kills(far, areaQuest, 0), "player 20 blocks away AREAKILL");
+            h.succeed();
+        } finally {
+            removePlayer(h, killer);
+            removePlayer(h, near);
+            removePlayer(h, far);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void tamedWolfKillCountsForOwner(GameTestHelper h) {
+        String category = "GtWolf";
+        ServerPlayer player = questPlayerAt(h, "GtWolfP", "GtWolfOwner", 16.5d, new ArrayList<>());
+        try {
+            Quest q = quests(h).save(category, newQuest("GtWolf", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.KILL, "minecraft:zombie", 5)));
+            PlayerQuests.start(player, q, false);
+            Wolf wolf = h.spawn(EntityType.WOLF, NpcCombatGameTests.offset(-2, 0));
+            wolf.tame(player);
+            LivingEntity zombie = h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0));
+
+            zombie.hurtServer(h.getLevel(), h.getLevel().damageSources().mobAttack(wolf), 1000.0f);
+
+            h.assertTrue(zombie.isDeadOrDying(), "zombie killed by the wolf");
+            h.assertValueEqual(1, kills(player, q, 0), "the owner's kill count");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void craftCountsTowardQuest(GameTestHelper h) {
+        String category = "GtCraft";
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = questPlayerAt(h, "GtCraftP", "GtCraftPlayer", 16.5d, messages);
+        try {
+            QuestObjective o = new QuestObjective(EnumQuestTask.CRAFT);
+            o.itemTag = itemTag(h, new ItemStack(Items.STICK));
+            o.maxProgress = 4;
+            Quest q = quests(h).save(category, newQuest("GtCraft", EnumQuestCompletion.Instant, o));
+            PlayerQuests.start(player, q, false);
+
+            NeoForge.EVENT_BUS.post(new PlayerEvent.ItemCraftedEvent(player, new ItemStack(Items.STICK, 4), new SimpleContainer(4)));
+
+            h.assertTrue(sent(messages, "quest.message.craft.1"), "crafted message: " + messages);
+            h.assertTrue(questData(player).isFinished(q.id), "4 sticks crafted complete the quest");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /**
+     * Mock players are not ticked by a connection, so the test posts the player tick event the server would. Runs
+     * {@code check} after 40 ticks, then removes the player and the category.
+     */
+    private static void afterPlayerTicks(GameTestHelper h, ServerPlayer player, String category, Runnable check) {
+        h.onEachTick(() -> NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player)));
+        h.runAfterDelay(40, () -> {
+            try {
+                check.run();
+                h.succeed();
+            } finally {
+                removePlayer(h, player);
+                quests(h).deleteCategory(category);
+                DialogRegistry.get(h.getLevel().getServer()).deleteCategory(category);
+            }
+        });
+    }
+
+    private static void itemPollCompletesItemQuest(GameTestHelper h) {
+        String category = "GtItemPoll";
+        ServerPlayer player = questPlayerAt(h, "GtItemPollP", "GtItemPollPlayer", 16.5d, new ArrayList<>());
+        try {
+            QuestObjective o = new QuestObjective(EnumQuestTask.ITEM);
+            o.itemTag = itemTag(h, new ItemStack(Items.DIRT));
+            o.maxProgress = 3;
+            Quest q = quests(h).save(category, newQuest("GtItemPoll", EnumQuestCompletion.Instant, o));
+            PlayerQuests.start(player, q, false);
+            h.assertTrue(questData(player).active().containsKey(q.id), "active with no dirt");
+            player.getInventory().add(new ItemStack(Items.DIRT, 3));
+
+            afterPlayerTicks(h, player, category,
+                    () -> h.assertTrue(questData(player).isFinished(q.id), "finished by the item poll"));
+        } catch (RuntimeException e) {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+            throw e;
+        }
+    }
+
+    /** Ledger ruling: with Step 1 a kill counts for an objective only when every earlier objective is done. */
+    private static void stepOneOrdersKillProgress(GameTestHelper h) {
+        String category = "GtStepKill";
+        ServerPlayer player = questPlayerAt(h, "GtStepKillP", "GtStepKillPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = newQuest("GtStepKill", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.KILL, "minecraft:zombie", 1), objective(EnumQuestTask.KILL, "minecraft:skeleton", 1));
+            q.setStep(1);
+            q = quests(h).save(category, q);
+            PlayerQuests.start(player, q, false);
+
+            playerKills(h, player, h.spawn(EntityType.SKELETON, NpcCombatGameTests.offset(2, 0)));
+            h.assertValueEqual(0, kills(player, q, 1), "skeleton before the zombie objective is done");
+
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 1)));
+            h.assertValueEqual(1, kills(player, q, 0), "zombie");
+            h.assertValueEqual(0, kills(player, q, 1), "the zombie kill does not count for the skeleton");
+
+            playerKills(h, player, h.spawn(EntityType.SKELETON, NpcCombatGameTests.offset(2, 2)));
+            h.assertValueEqual(1, kills(player, q, 1), "skeleton after the zombie objective is done");
+            h.assertTrue(questData(player).active().get(q.id).completed, "completed");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /**
+     * Task 6 carry-over: a DIALOG objective read before the start completes the quest on start, and on the poll for a
+     * next quest started by a turn-in (not checked there, see {@code PlayerQuests.start}).
+     */
+    private static void alreadyReadDialogQuestCompletes(GameTestHelper h) {
+        String category = "GtReadDlg";
+        DialogRegistry dialogs = DialogRegistry.get(h.getLevel().getServer());
+        ServerPlayer player = questPlayerAt(h, "GtReadDlgP", "GtReadDlgPlayer", 16.5d, new ArrayList<>());
+        try {
+            Dialog dialog = dialogs.save(category, Dialog.load(-1, category, new CompoundTag()));
+            player.getData(NpcAttachments.DIALOG_DATA).read(dialog.id);
+            QuestObjective direct = new QuestObjective(EnumQuestTask.DIALOG);
+            direct.targetId = dialog.id;
+            Quest started = quests(h).save(category, newQuest("GtReadDlgStart", EnumQuestCompletion.Instant, direct));
+
+            PlayerQuests.start(player, started, false);
+            h.assertTrue(questData(player).isFinished(started.id), "finished on start");
+
+            QuestObjective chained = new QuestObjective(EnumQuestTask.DIALOG);
+            chained.targetId = dialog.id;
+            Quest next = quests(h).save(category, newQuest("GtReadDlgNext", EnumQuestCompletion.Instant, chained));
+            Quest first = newQuest("GtReadDlgFirst", EnumQuestCompletion.Instant, objective(EnumQuestTask.MANUAL, "GtReadDlg", 1));
+            first.setNextQuestId(next.id);
+            first = quests(h).save(category, first);
+            PlayerQuests.start(player, first, false);
+            PlayerQuests.setProgress(player, first, first.objectives().get(0), 1);
+            h.assertTrue(questData(player).isFinished(first.id), "first quest turned in");
+            h.assertTrue(questData(player).active().containsKey(next.id), "next quest started");
+
+            afterPlayerTicks(h, player, category,
+                    () -> h.assertTrue(questData(player).isFinished(next.id), "next quest finished by the poll"));
+        } catch (RuntimeException e) {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+            dialogs.deleteCategory(category);
+            throw e;
         }
     }
 }

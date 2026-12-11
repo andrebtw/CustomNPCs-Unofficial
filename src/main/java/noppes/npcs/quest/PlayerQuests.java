@@ -81,8 +81,9 @@ public final class PlayerQuests {
 
     /**
      * 1.12.2 {@code addActiveQuest}: a quest that is set up and acceptable (or {@code force}d) becomes active, the
-     * player is told, and a quest with an item objective is checked at once (the items may already be there),
-     * unless it is the next quest of a turn-in (the item poll checks it then).
+     * player is told, and a quest with an item or dialog objective is checked at once (the items may already be
+     * there, the dialog already read), unless it is the next quest of a turn-in (the poll in {@link QuestEvents}
+     * checks it then).
      */
     public static StartResult start(ServerPlayer p, Quest q, boolean force) {
         MinecraftServer server = p.level().getServer();
@@ -97,10 +98,15 @@ public final class PlayerQuests {
         active.startedAt = System.currentTimeMillis(); // 1.12.2 QuestData.startIn
         data.active().put(q.id, active);
         p.sendSystemMessage(Component.translatable("quest.newquest").append(":").append(Component.translatable(q.title())));
-        if (!TURNING_IN.contains(p.getUUID()) && q.objectives().stream().anyMatch(o -> o.type == EnumQuestTask.ITEM)) {
+        if (!TURNING_IN.contains(p.getUUID()) && hasItemOrDialogObjective(q)) {
             checkCompletion(p, q.id);
         }
         return StartResult.STARTED;
+    }
+
+    /** Item and dialog progress can be there before the quest starts: such quests are checked on start and polled. */
+    static boolean hasItemOrDialogObjective(Quest q) {
+        return q.objectives().stream().anyMatch(o -> o.type == EnumQuestTask.ITEM || o.type == EnumQuestTask.DIALOG);
     }
 
     // ---- progress ----
@@ -476,7 +482,7 @@ public final class PlayerQuests {
     }
 
     /** The objective's item (already in the 1.21.11 form); empty when it has none or it does not decode. */
-    private static ItemStack itemStack(ServerPlayer p, CompoundTag itemTag) {
+    static ItemStack itemStack(ServerPlayer p, CompoundTag itemTag) {
         if (itemTag.isEmpty()) {
             return ItemStack.EMPTY;
         }

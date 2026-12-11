@@ -424,12 +424,24 @@ public final class NpcCommandGameTests {
 
     /** A survival player with this name (unique per test when commands address it by name). */
     static ServerPlayer survivalServerPlayer(GameTestHelper h, String name) {
+        return survivalServerPlayer(h, name, message -> {});
+    }
+
+    /** A survival player with this name that hands every system message it is sent to {@code messages}. */
+    static ServerPlayer survivalServerPlayer(GameTestHelper h, String name,
+            java.util.function.Consumer<net.minecraft.network.chat.Component> messages) {
         var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(
                 new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), name), false);
         var player = new ServerPlayer(h.getLevel().getServer(), h.getLevel(), cookie.gameProfile(), cookie.clientInformation()) {
             @Override
             public net.minecraft.world.level.GameType gameMode() {
                 return net.minecraft.world.level.GameType.SURVIVAL;
+            }
+
+            @Override
+            public void sendSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) {
+                messages.accept(message);
+                super.sendSystemMessage(message, overlay);
             }
         };
         var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
