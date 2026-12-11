@@ -1,0 +1,57 @@
+{
+	"Id": 9003,
+	"ModRev": 15,
+	"Title": "Say Hello",
+	"Text": "Talk to the foreman.",
+	"CompleteText": "",
+	"NextQuestId": 0,
+	"RewardExp": 0,
+	"QuestCommand": "",
+	"QuestCompletion": 1,
+	"QuestRepeat": 0,
+	"Type": 1,
+	"QuestDialogs": [
+		{
+			"Slot": 0,
+			"Integer": 9001
+		}
+	],
+	"QuestFactionPoints": {
+		"OptionFactions1": 0,
+		"OptionFactions2": 0,
+		"OptionFaction1Points": 0,
+		"OptionFaction2Points": 0,
+		"DecreaseFaction1Points": 0b,
+		"DecreaseFaction2Points": 0b
+	},
+	"QuestMail": {
+		"Subject": "",
+		"Sender": "",
+		"Message": {
+		},
+		"BeenRead": 0b,
+		"Returned": 0b,
+		"TimeWillCome": 0L,
+		"TimeWhenReceived": 0L,
+		"MailQuest": -1,
+		"MailItems": [
+		]
+	},
+	"RewardType": 0,
+	"Rewards": {
+		"NpcMiscInv": [
+			{
+				"Slot": 0b,
+				"id": "othermod:widget",
+				"Count": 1b,
+				"Damage": 0s
+			},
+			{
+				"Slot": 1b,
+				"id": "minecraft:planks",
+				"Count": 5b,
+				"Damage": 1s
+			}
+		]
+	}
+}

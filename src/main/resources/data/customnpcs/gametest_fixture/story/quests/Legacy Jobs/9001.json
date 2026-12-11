@@ -1,0 +1,130 @@
+{
+	"Id": 9001,
+	"ModRev": 18,
+	"Title": "Night Shift",
+	"Text": "Kill two zombies near the mine.",
+	"CompleteText": "The miners can sleep again.",
+	"NextQuestId": 9002,
+	"RewardExp": 10,
+	"QuestCommand": "",
+	"QuestCompletion": 1,
+	"QuestRepeat": 0,
+	"QuestTasksColor": 16777215,
+	"Tasks": [
+		{
+			"Type": 2,
+			"SetPointOnMiniMap": 0b,
+			"CompassData": {
+				"Pos": [I;0,0,0],
+				"Dimension": 0,
+				"RegionID": -1,
+				"Range": 5,
+				"Color": 16777215,
+				"EntityName": "",
+				"EntityClass": ""
+			},
+			"Progress": 2,
+			"TargetName": "zombie",
+			"TargetPart": 0b,
+			"TargetTitle": 0b,
+			"NotShowLogEntity": 0b
+		}
+	],
+	"QuestFactionPoints": {
+		"FactionOptions": [
+		]
+	},
+	"QuestMail": {
+		"Subject": "",
+		"Sender": "",
+		"Message": {
+		},
+		"BeenRead": 0b,
+		"Returned": 0b,
+		"TimeWillCome": 0L,
+		"TimeWhenReceived": 0L,
+		"MailQuest": -1,
+		"MailItems": [
+		],
+		"Money": 0,
+		"Donat": 0,
+		"Ransom": 0
+	},
+	"NextQuestTitle": "Firewood",
+	"RewardMoney": 0,
+	"RewardDonat": 0,
+	"QuestIcon": "customnpcs:textures/quest/icon/q_0.png",
+	"RewardType": 0,
+	"QuestLevel": 0,
+	"Cancelable": 1b,
+	"ShowProgressInChat": 1b,
+	"ShowProgressInWindow": 1b,
+	"ShowRewardText": 1b,
+	"ExtraButtonText": "",
+	"ExtraButton": 0,
+	"AddRewardText": "",
+	"Step": 0,
+	"ForgetDialogues": [I;],
+	"ForgetQuests": [I;],
+	"CompleterPosDimension": 0,
+	"CompleterPos": 0L,
+	"CompleterUUIDMost": 5179813591227927050L,
+	"CompleterUUIDLeast": -8414337640519187573L,
+	"CompleterName": "",
+	"CompleterIsStrict": 0b,
+	"CompleterNpc": {
+	},
+	"Rewards": [
+		{
+			"Item": {
+				"id": "minecraft:bread",
+				"Count": 1b,
+				"Damage": 0s
+			},
+			"Chance": 100.0d,
+			"DamageToItem": 1.0d,
+			"LootMode": 0,
+			"TiedToLevel": 0b,
+			"Availability": {
+				"ModRev": 18,
+				"AvailabilityDayTime": [I;0,0],
+				"AvailabilityMinPlayerLevel": 0,
+				"AvailabilityDialogs": [
+				],
+				"AvailabilityQuests": [
+				],
+				"AvailabilityFactions": [
+				],
+				"AvailabilityScoreboards": [
+				],
+				"AvailabilityPlayerNames": [
+				],
+				"AvailabilityStoredData": [
+				],
+				"AvailabilityHealth": 100,
+				"AvailabilityHealthType": 0,
+				"OnlyGM": 0b,
+				"NpcMiscInv": [
+					{
+						"Slot": 0,
+						"id": "minecraft:red_flower",
+						"Count": 1b,
+						"Damage": 0s
+					}
+				],
+				"AvailabilityMiscInv": [
+				],
+				"AvailabilityMoneys": [
+				]
+			},
+			"Amount": [I;1,1],
+			"EnchantSettings": [
+			],
+			"AttributeSettings": [
+			],
+			"TagSettings": [
+			],
+			"Slot": 0
+		}
+	]
+}

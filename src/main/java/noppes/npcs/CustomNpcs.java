@@ -8,9 +8,12 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.gametest.GameTestHooks;
+import noppes.npcs.dialog.DialogRegistry;
 import noppes.npcs.gametest.NpcGameTests;
 import noppes.npcs.network.NpcNetwork;
+import noppes.npcs.quest.QuestRegistry;
 import noppes.npcs.registry.NpcEntities;
 import noppes.npcs.registry.NpcAttachments;
 import noppes.npcs.registry.NpcItems;
@@ -56,5 +59,13 @@ public final class CustomNpcs {
     public void onServerStarting(ServerStartingEvent event) {
         freezeNpcs = false; // not saved: a singleplayer session can open several worlds
         LOGGER.info("Custom NPCs: server starting");
+        DialogRegistry.get(event.getServer());
+        QuestRegistry.get(event.getServer());
+    }
+
+    @SubscribeEvent
+    public void onServerStopped(ServerStoppedEvent event) {
+        DialogRegistry.unload(event.getServer());
+        QuestRegistry.unload(event.getServer());
     }
 }

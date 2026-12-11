@@ -111,7 +111,8 @@ public final class Quest {
         if (file.get("Rewards") instanceof CompoundTag old) { // OLD: an inventory of plain items
             for (Tag t : old.getListOrEmpty("NpcMiscInv")) {
                 if (t instanceof CompoundTag stack) {
-                    int count = Math.max(1, stack.getIntOr("Count", 1));
+                    // "Count" as 1.12.2 wrote it, "count" once the registry has upgraded the item
+                    int count = Math.max(1, stack.getIntOr("count", stack.getIntOr("Count", 1)));
                     CompoundTag item = stack.copy();
                     item.remove("Slot");
                     CompoundTag drop = new CompoundTag();

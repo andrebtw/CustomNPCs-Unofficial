@@ -1,0 +1,68 @@
+{
+	"DialogId": 9002,
+	"DialogTitle": "The job",
+	"DialogText": "Zombies keep the miners awake. Kill two of them.",
+	"DialogQuest": 9001,
+	"DialogCommand": "",
+	"DialogMail": {
+		"Subject": "Your tools",
+		"Sender": "Foreman",
+		"Message": {
+			"pages": [
+				"Take this to the mine."
+			]
+		},
+		"BeenRead": 0b,
+		"Returned": 0b,
+		"TimeWillCome": 0L,
+		"TimeWhenReceived": 0L,
+		"MailQuest": -1,
+		"MailItems": [
+			{
+				"Slot": 0b,
+				"id": "minecraft:dye",
+				"Count": 3b,
+				"Damage": 4s
+			}
+		],
+		"Money": 0,
+		"Donat": 0,
+		"Ransom": 0
+	},
+	"DialogHideNPC": 0b,
+	"DialogShowWheel": 0b,
+	"DialogDisableEsc": 0b,
+	"Options": [
+	],
+	"ModRev": 18,
+	"AvailabilityDayTime": [I;0,0],
+	"AvailabilityMinPlayerLevel": 0,
+	"AvailabilityDialogs": [
+	],
+	"AvailabilityQuests": [
+	],
+	"AvailabilityFactions": [
+	],
+	"AvailabilityScoreboards": [
+	],
+	"AvailabilityPlayerNames": [
+	],
+	"AvailabilityStoredData": [
+	],
+	"AvailabilityHealth": 100,
+	"AvailabilityHealthType": 0,
+	"OnlyGM": 0b,
+	"NpcMiscInv": [
+	],
+	"AvailabilityMiscInv": [
+	],
+	"AvailabilityMoneys": [
+	],
+	"FactionOptions": [
+	],
+	"DialogStopSound": 0b,
+	"DialogShowFits": 0b,
+	"ResponseDelay": 0,
+	"StartedNpcData": [
+	]
+}

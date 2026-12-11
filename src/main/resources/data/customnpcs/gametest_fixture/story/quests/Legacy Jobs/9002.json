@@ -1,0 +1,92 @@
+{
+	"Id": 9002,
+	"ModRev": 18,
+	"Title": "Firewood",
+	"Text": "Bring three logs to the foreman.",
+	"CompleteText": "That will keep us warm.",
+	"NextQuestId": 0,
+	"RewardExp": 0,
+	"QuestCommand": "",
+	"QuestCompletion": 0,
+	"QuestRepeat": 0,
+	"QuestTasksColor": 16777215,
+	"Tasks": [
+		{
+			"Type": 0,
+			"SetPointOnMiniMap": 0b,
+			"CompassData": {
+				"Pos": [I;0,0,0],
+				"Dimension": 0,
+				"RegionID": -1,
+				"Range": 5,
+				"Color": 16777215,
+				"EntityName": "",
+				"EntityClass": ""
+			},
+			"Progress": 3,
+			"Item": {
+				"id": "minecraft:log",
+				"Count": 1b,
+				"Damage": 0s
+			},
+			"LeaveItem": 1b,
+			"IgnoreDamage": 0b,
+			"IgnoreNBT": 0b
+		}
+	],
+	"QuestFactionPoints": {
+		"FactionOptions": [
+		]
+	},
+	"QuestMail": {
+		"Subject": "Thank you",
+		"Sender": "Foreman",
+		"Message": {
+			"pages": [
+				"A little something for the wood."
+			]
+		},
+		"BeenRead": 0b,
+		"Returned": 0b,
+		"TimeWillCome": 0L,
+		"TimeWhenReceived": 0L,
+		"MailQuest": -1,
+		"MailItems": [
+			{
+				"Slot": 0b,
+				"id": "minecraft:skull",
+				"Count": 1b,
+				"Damage": 1s
+			}
+		],
+		"Money": 0,
+		"Donat": 0,
+		"Ransom": 0
+	},
+	"NextQuestTitle": "",
+	"RewardMoney": 0,
+	"RewardDonat": 0,
+	"QuestIcon": "customnpcs:textures/quest/icon/q_0.png",
+	"RewardType": 0,
+	"QuestLevel": 0,
+	"Cancelable": 1b,
+	"ShowProgressInChat": 1b,
+	"ShowProgressInWindow": 1b,
+	"ShowRewardText": 1b,
+	"ExtraButtonText": "",
+	"ExtraButton": 0,
+	"AddRewardText": "",
+	"Step": 0,
+	"ForgetDialogues": [I;],
+	"ForgetQuests": [I;],
+	"CompleterPosDimension": 0,
+	"CompleterPos": 0L,
+	"CompleterUUIDMost": -3512440411385756234L,
+	"CompleterUUIDLeast": -6153409307436420001L,
+	"CompleterName": "",
+	"CompleterIsStrict": 0b,
+	"CompleterNpc": {
+	},
+	"Rewards": [
+	]
+}

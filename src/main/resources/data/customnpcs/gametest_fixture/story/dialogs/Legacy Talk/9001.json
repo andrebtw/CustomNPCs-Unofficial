@@ -1,0 +1,122 @@
+{
+	"DialogId": 9001,
+	"DialogTitle": "Hello",
+	"DialogText": "Hello, traveller. There is work for you.",
+	"DialogQuest": -1,
+	"DialogCommand": "",
+	"DialogMail": {
+		"Subject": "",
+		"Sender": "",
+		"Message": {
+		},
+		"BeenRead": 0b,
+		"Returned": 0b,
+		"TimeWillCome": 0L,
+		"TimeWhenReceived": 0L,
+		"MailQuest": -1,
+		"MailItems": [
+		],
+		"Money": 0,
+		"Donat": 0,
+		"Ransom": 0
+	},
+	"DialogHideNPC": 0b,
+	"DialogShowWheel": 0b,
+	"DialogDisableEsc": 0b,
+	"Options": [
+		{
+			"OptionSlot": 0,
+			"Option": {
+				"Title": "What work?",
+				"DialogColor": 14737632,
+				"DialogCommand": "",
+				"OptionType": 1,
+				"IconId": 0,
+				"Dialogs": [
+					{
+						"DialogId": 9002,
+						"ModRev": 18,
+						"AvailabilityDayTime": [I;0,0],
+						"AvailabilityMinPlayerLevel": 0,
+						"AvailabilityDialogs": [
+						],
+						"AvailabilityQuests": [
+						],
+						"AvailabilityFactions": [
+						],
+						"AvailabilityScoreboards": [
+						],
+						"AvailabilityPlayerNames": [
+						],
+						"AvailabilityStoredData": [
+						],
+						"AvailabilityHealth": 100,
+						"AvailabilityHealthType": 0,
+						"OnlyGM": 0b,
+						"NpcMiscInv": [
+							{
+								"Slot": 0,
+								"id": "minecraft:log",
+								"Count": 1b,
+								"Damage": 2s
+							}
+						],
+						"AvailabilityMiscInv": [
+						],
+						"AvailabilityMoneys": [
+						]
+					}
+				]
+			}
+		},
+		{
+			"OptionSlot": 1,
+			"Option": {
+				"Title": "Goodbye",
+				"DialogColor": 14737632,
+				"DialogCommand": "",
+				"OptionType": 0,
+				"IconId": 0,
+				"Dialogs": [
+				]
+			}
+		}
+	],
+	"ModRev": 18,
+	"AvailabilityDayTime": [I;0,0],
+	"AvailabilityMinPlayerLevel": 0,
+	"AvailabilityDialogs": [
+	],
+	"AvailabilityQuests": [
+	],
+	"AvailabilityFactions": [
+	],
+	"AvailabilityScoreboards": [
+	],
+	"AvailabilityPlayerNames": [
+	],
+	"AvailabilityStoredData": [
+	],
+	"AvailabilityHealth": 100,
+	"AvailabilityHealthType": 0,
+	"OnlyGM": 0b,
+	"NpcMiscInv": [
+		{
+			"Slot": 0,
+			"id": "minecraft:wool",
+			"Count": 1b,
+			"Damage": 14s
+		}
+	],
+	"AvailabilityMiscInv": [
+	],
+	"AvailabilityMoneys": [
+	],
+	"FactionOptions": [
+	],
+	"DialogStopSound": 0b,
+	"DialogShowFits": 0b,
+	"ResponseDelay": 0,
+	"StartedNpcData": [
+	]
+}
