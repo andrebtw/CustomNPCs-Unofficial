@@ -1,18 +1,22 @@
 package noppes.npcs.util;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
+import noppes.npcs.CustomNpcs;
 import noppes.npcs.clone.CloneStore;
 import noppes.npcs.clone.CloneText;
 
@@ -47,9 +51,43 @@ public final class CategoryFolder {
         }
     }
 
-    /** Category folder names, in {@link NpcFiles#NAME_ORDER}; empty if the root is missing. */
+    /**
+     * Category folder names, in {@link NpcFiles#NAME_ORDER}; empty if the root is missing.
+     *
+     * @throws UncheckedIOException if the root exists but cannot be listed
+     */
     public List<String> categories() {
-        return NpcFiles.sortedNames(root, Files::isDirectory);
+        return list(root, Files::isDirectory);
+    }
+
+    /** Like {@link NpcFiles#sortedNames}, but a folder that cannot be listed is an error, not an empty folder. */
+    private static List<String> list(Path dir, Predicate<Path> filter) {
+        if (!Files.isDirectory(dir)) {
+            return List.of();
+        }
+        List<String> names = new ArrayList<>();
+        try (Stream<Path> files = Files.list(dir)) {
+            files.filter(filter).forEach(p -> names.add(p.getFileName().toString()));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not list " + dir, e);
+        }
+        names.sort(NpcFiles.NAME_ORDER);
+        return names;
+    }
+
+    /** True if the category's folder is on disk (checked directly, without listing the root). */
+    public boolean hasCategory(String category) {
+        return category != null && NpcFiles.child(root, category).map(Files::isDirectory).orElse(false);
+    }
+
+    /**
+     * True if anything (a file, or whatever replaced it) is on disk at {@code <category>/<id>.json}, checked directly
+     * so it answers even when a folder cannot be listed.
+     */
+    public boolean exists(String category, int id) {
+        return category != null && id >= 0 && NpcFiles.child(root, category)
+                .flatMap(dir -> NpcFiles.child(dir, id + EXTENSION))
+                .map(f -> Files.exists(f, LinkOption.NOFOLLOW_LINKS)).orElse(false);
     }
 
     /** The folder of a category: a folder already on disk as listed, or a name {@link CloneStore#validName} accepts. */
@@ -80,14 +118,18 @@ public final class CategoryFolder {
         return categoryDir(category, mustExist).flatMap(dir -> NpcFiles.child(dir, id + EXTENSION));
     }
 
-    /** The ids of the category's {@code <int>.json} files, ascending; other files are ignored. */
+    /**
+     * The ids of the category's {@code <int>.json} files, ascending; other files are ignored.
+     *
+     * @throws UncheckedIOException if the folder exists but cannot be listed
+     */
     public List<Integer> ids(String category) {
         Optional<Path> dir = categoryDir(category, true);
         if (dir.isEmpty()) {
             return List.of();
         }
         List<Integer> ids = new ArrayList<>();
-        for (String name : NpcFiles.sortedNames(dir.get(), Files::isRegularFile)) {
+        for (String name : list(dir.get(), Files::isRegularFile)) {
             parseId(name).ifPresent(ids::add);
         }
         ids.sort(Comparator.naturalOrder());
@@ -136,28 +178,50 @@ public final class CategoryFolder {
         NpcFiles.writeAtomic(file, CloneText.write(stamped));
     }
 
-    /** True if a file was deleted. */
+    /** True if a file was deleted; false if there was none, or if it could not be deleted (logged). */
     public boolean delete(String category, int id) {
+        Optional<Path> file;
         try {
-            Optional<Path> file = file(category, id, true);
-            return file.isPresent() && Files.deleteIfExists(file.get());
+            file = file(category, id, true);
+        } catch (UncheckedIOException e) {
+            CustomNpcs.LOGGER.error("Could not delete {}/{}{}", category, id, EXTENSION, e);
+            return false;
+        }
+        if (file.isEmpty()) {
+            return false;
+        }
+        try {
+            return Files.deleteIfExists(file.get());
         } catch (IOException e) {
+            CustomNpcs.LOGGER.error("Could not delete {}", file.get(), e);
             return false;
         }
     }
 
-    /** Deletes the category folder and everything in it; true if it existed and is gone. */
+    /**
+     * Deletes the category folder and everything in it; true if it existed and is gone. On a failure (logged) the
+     * files deleted so far stay deleted and false is returned.
+     */
     public boolean deleteCategory(String category) {
-        Optional<Path> dir = categoryDir(category, true);
+        Optional<Path> dir;
+        try {
+            dir = categoryDir(category, true);
+        } catch (UncheckedIOException e) {
+            CustomNpcs.LOGGER.error("Could not delete category {}", category, e);
+            return false;
+        }
         if (dir.isEmpty()) {
             return false;
         }
+        Path current = dir.get();
         try (Stream<Path> paths = Files.walk(dir.get())) {
             for (Path p : paths.sorted(Comparator.reverseOrder()).toList()) {
+                current = p;
                 Files.delete(p);
             }
             return true;
-        } catch (IOException e) {
+        } catch (IOException | UncheckedIOException e) {
+            CustomNpcs.LOGGER.error("Could not delete {}", current, e);
             return false;
         }
     }

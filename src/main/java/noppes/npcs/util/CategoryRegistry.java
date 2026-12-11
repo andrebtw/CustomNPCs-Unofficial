@@ -64,12 +64,31 @@ public abstract class CategoryRegistry<T> {
         byId.clear();
         categories.clear();
         problems.clear();
-        for (String category : folder.categories()) {
+        List<String> folders;
+        try {
+            folders = folder.categories();
+        } catch (UncheckedIOException e) {
+            error("Could not list " + kind.toLowerCase(Locale.ROOT) + " folder " + folder.root(), e);
+            return;
+        }
+        for (String category : folders) {
             categories.add(category);
-            for (int id : folder.ids(category)) {
+            List<Integer> ids;
+            try {
+                ids = folder.ids(category);
+            } catch (UncheckedIOException e) {
+                error("Could not list " + kind.toLowerCase(Locale.ROOT) + " category " + category, e);
+                continue;
+            }
+            for (int id : ids) {
                 loadOne(category, id, registries);
             }
         }
+    }
+
+    private void error(String line, Throwable cause) {
+        problems.add(line);
+        CustomNpcs.LOGGER.error(line, cause);
     }
 
     private void loadOne(String category, int id, HolderLookup.Provider registries) {
@@ -85,9 +104,7 @@ public abstract class CategoryRegistry<T> {
             }
             item = create(id, category, data);
         } catch (CategoryFolder.ReadException | RuntimeException e) {
-            String line = "Could not read " + kind.toLowerCase(Locale.ROOT) + " " + where;
-            problems.add(line);
-            CustomNpcs.LOGGER.error(line, e);
+            error("Could not read " + kind.toLowerCase(Locale.ROOT) + " " + where, e);
             return;
         }
         loadWarnings(item).forEach(w -> warn(kind + " " + where + ": " + w));
@@ -138,7 +155,8 @@ public abstract class CategoryRegistry<T> {
      *
      * @return the registered entry (a new instance with the final id and category)
      * @throws IllegalArgumentException if the category name is invalid
-     * @throws UncheckedIOException if the file cannot be written
+     * @throws UncheckedIOException if the file cannot be written, or a move cannot delete the old file (the new copy
+     *         is then removed and the registry is unchanged)
      */
     public T save(String category, T item) {
         int id = idOf(item) < 0 ? nextId() : idOf(item);
@@ -151,6 +169,12 @@ public abstract class CategoryRegistry<T> {
         T old = byId.get(id);
         if (old != null && !categoryOf(old).equals(category)) {
             folder.delete(categoryOf(old), id);
+            if (folder.exists(categoryOf(old), id)) {
+                // two copies would load first-sorted-wins, possibly the stale one: undo the new copy
+                folder.delete(category, id);
+                throw new UncheckedIOException(new IOException("Could not move " + kind.toLowerCase(Locale.ROOT) + " "
+                        + id + " from " + categoryOf(old) + " to " + category + ": the old file cannot be deleted"));
+            }
         }
         T stored = create(id, category, data);
         byId.put(id, stored);
@@ -172,20 +196,33 @@ public abstract class CategoryRegistry<T> {
         return max + 1;
     }
 
-    /** Removes the entry and its file; false if no entry has the id. */
+    /** Removes the entry and its file; false if no entry has the id, or the file could not be deleted (logged). */
     public boolean delete(int id) {
-        T item = byId.remove(id);
+        T item = byId.get(id);
         if (item == null) {
             return false;
         }
         folder.delete(categoryOf(item), id);
+        if (folder.exists(categoryOf(item), id)) {
+            return false; // kept: the file would bring it back on reload
+        }
+        byId.remove(id);
         return true;
     }
 
-    /** Removes the category's entries and its folder; false if neither existed. */
+    /**
+     * Removes the category's entries and its folder; false if neither existed, or the folder could not be deleted
+     * entirely (logged): then only the entries whose files are gone are removed.
+     */
     public boolean deleteCategory(String category) {
+        boolean onDisk = folder.hasCategory(category);
+        if (onDisk && !folder.deleteCategory(category)) {
+            byId.values().removeIf(item -> Objects.equals(categoryOf(item), category)
+                    && !folder.exists(category, idOf(item)));
+            return false;
+        }
         boolean had = byId.values().removeIf(item -> Objects.equals(categoryOf(item), category));
         had |= categories.remove(category);
-        return folder.deleteCategory(category) || had;
+        return onDisk || had;
     }
 }

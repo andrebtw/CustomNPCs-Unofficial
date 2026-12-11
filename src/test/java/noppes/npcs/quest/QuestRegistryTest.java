@@ -5,17 +5,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
 import noppes.npcs.clone.CloneText;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -120,5 +124,77 @@ class QuestRegistryTest {
     void loading_creates_no_folder() {
         loaded();
         assertFalse(Files.exists(root()));
+    }
+
+    /** Makes {@code dir} read-only (or unreadable), skipping the test where the platform cannot enforce it. */
+    private static void restrict(Path dir, String perms) throws IOException {
+        Assumptions.assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"), "POSIX permissions");
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString(perms));
+        Assumptions.assumeFalse(Files.isWritable(dir), "permissions are enforced (not root)");
+    }
+
+    private static void unrestrict(Path dir) throws IOException {
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    @Test
+    void failed_delete_keeps_entry() throws IOException {
+        Path file = legacy("A", "1.json", "One");
+        QuestRegistry registry = loaded();
+        Files.delete(file);
+        Files.createDirectories(file).resolve("blocker").toFile().createNewFile(); // a non-empty folder cannot be deleted
+        assertFalse(registry.delete(1));
+        assertNotNull(registry.get(1), "the entry stays while its file is still there");
+        assertTrue(Files.exists(file));
+    }
+
+    @Test
+    void failed_category_delete_keeps_entries() throws IOException {
+        legacy("A", "1.json", "One");
+        legacy("A", "2.json", "Two");
+        QuestRegistry registry = loaded();
+        Path dir = root().resolve("A");
+        try {
+            restrict(dir, "r-xr-xr-x");
+            assertFalse(registry.deleteCategory("A"));
+            assertNotNull(registry.get(1));
+            assertNotNull(registry.get(2));
+            assertTrue(registry.categories().contains("A"));
+        } finally {
+            unrestrict(dir);
+        }
+    }
+
+    @Test
+    void failed_move_reports_and_keeps_old_copy() throws IOException {
+        legacy("A", "3.json", "Three");
+        QuestRegistry registry = loaded();
+        Path dir = root().resolve("A");
+        try {
+            restrict(dir, "r-xr-xr-x");
+            Quest moved = registry.get(3);
+            assertThrows(UncheckedIOException.class, () -> registry.save("B", moved));
+            assertEquals("A", registry.get(3).category);
+            assertFalse(Files.exists(root().resolve("B/3.json")), "the new copy is removed");
+            assertTrue(Files.exists(dir.resolve("3.json")));
+        } finally {
+            unrestrict(dir);
+        }
+    }
+
+    @Test
+    void unreadable_category_is_logged_and_others_load() throws IOException {
+        legacy("A", "1.json", "One");
+        legacy("B", "2.json", "Two");
+        Path dir = root().resolve("A");
+        try {
+            restrict(dir, "---------");
+            QuestRegistry registry = loaded();
+            assertNotNull(registry.get(2));
+            assertTrue(registry.problems().stream().anyMatch(p -> p.contains("Could not list") && p.contains("A")),
+                    "unreadable folder reported: " + registry.problems());
+        } finally {
+            unrestrict(dir);
+        }
     }
 }
