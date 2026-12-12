@@ -491,7 +491,8 @@ in `CmdClone`. Known flakes seen while building 2d-2 (green on re-run): `day_she
 login import, `LegacyPlayerImport`); shared file code in `noppes.npcs.util` (`NpcFiles`, `LegacyItems`, `CategoryFolder`,
 `CategoryRegistry`), which the clone code now uses too. Files: `<world>/customnpcs/dialogs|quests/<category>/<id>.json`
 in the 2d-2 text format, loaded on `ServerStartingEvent`; player progress in the `dialog_data` and `quest_data`
-attachments (and the 2b `faction_points`) under the 1.12.2 keys, copied on death. `/noppes dialog read|unread <players>
+attachments (and the 2b `faction_points`) under the 1.12.2 keys, plus `legacy_import` (when the 1.12.2 player file
+was imported), all copied on death. `/noppes dialog read|unread <players>
 <dialog> | reload | list [<category>]` and `/noppes quest start|finish|stop|remove <players> <quest> | objective <player>
 <quest> [<objective> [<value>]] | reload | list [<category>]`, gamemaster level; `<quest>` is an id or a title (quoted)
 and tab-completes both. Player messages are translatable keys with the 1.12.2 English in `en_us.json`.
@@ -542,16 +543,21 @@ events only, not completion or `quest objective`; an `AREAKILL` bystander also c
 only when the killer has a matching `AREAKILL`; `ShowProgressInChat` (default true) gates the kill and craft lines;
 `startedAt` is set on start (wall clock, as 1.12.2); `objective` range errors keep the 1.12.2 texts; CRAFT `LeaveItem`
 (1.12.2 shrank the crafted stack a tick later) is not ported; symlinked category folders are not checked beyond the
-lexical root check. Task 10: an import fills an attachment only when the file has its key (`DialogData`, `QuestData` or
-the top-level `ActiveQuests`/`CompletedQuests`, `FactionData`); a `<uuid>/` folder file wins over an older
-`<uuid>.json`; a player file with an int `DataVersion` is not upgraded; the item/dialog poll creates every online
-player's `quest_data`, so 1.12.2 `playerdata/` must be copied in before the players join.
+lexical root check. Task 10: ruling 9 is read as "the first login where a 1.12.2 file exists, never twice": the
+`legacy_import` attachment records the import, and with no file nothing is recorded, so a `playerdata/` folder copied
+in after the players already played still imports at their next login; each section (`DialogData`, `QuestData` or the
+top-level `ActiveQuests`/`CompletedQuests`, `FactionData`) is filled only when the file has its key and the player's
+attachment is absent or holds no data (attachments that the item poll, a kill, a faction check or a command created
+empty do not block it, while read dialogs, quests or faction entries the player already has are kept); a
+`<uuid>/` folder file wins over an older `<uuid>.json`; a player file with an int `DataVersion` is not upgraded.
 Review fixes (2d-3): (T1) `CloneStore.file` regained its empty-name guard; (T4) failed deletes and moves are logged and
 reported instead of reported as done, and a category folder that cannot be listed is logged and skipped instead of
 failing the server start; (T6) the turn-in reentrancy guard is tested (`self_chained_item_quest_turns_in_once`), plus
 `@dp`/`@npc`, the command-block refusal, `startedAt` and suppressed command output; (T7) `ShowProgressInChat` honoured,
 `area_kill_counts_once_per_player` pins one count per objective, the once-a-second poll gate is tested
-(`item_poll_waits_for_its_tick`); (T8) the dialog list and reload tests assert no registry-wide counts.
+(`item_poll_waits_for_its_tick`); (T8) the dialog list and reload tests assert no registry-wide counts; (T10) the
+import is recorded by `legacy_import` instead of inferred from absent attachments, which every `getData` path created
+(`import_fills_attachments_created_empty`), and the login test removes the shared `playerdata/` folder it leaves empty.
 Exit tests: `legacy_items_upgraded_and_logged` and `legacy_cross_references_intact` (the fixture loads with items
 upgraded and references intact), `instant_kill_quest_turns_in`, `craft_counts_toward_quest`,
 `item_poll_completes_item_quest`, and `exit_legacy_world_quest_completes` (fixture quests and dialogs reloaded into the
@@ -563,23 +569,44 @@ quest root, creating a folder on load and no `DataVersion` stamp are each caught
 fails `area_kill_counts_once_per_player`; disabling the `Step` 1 gate fails `step_one_orders_kill_progress`; removing the
 poll gate fails `item_poll_waits_for_its_tick`; not upgrading `Rewards[].Item` fails `exit_legacy_world_quest_completes`
 (the bread reward alone did not: a 1.12.2 `Count`/`Damage` bread still decodes, so the fixture's quest 9001 also gives a
-1.12.2 `red_flower`); dropping the import's attachment guards fails `import_runs_once` and
-`import_skips_existing_faction_points`, and skipping the `Crafts` upgrade fails `import_fills_attachments`.
-Deferred minors from 2d-3: `CloneStore.list` sorts twice; `NpcFilesTest` lacks missing-parent and excluding-filter
-cases; root checks are lexical only (symlinks); malformed `Options`/`Dialogs` entries are dropped on save and `save()`
-writes default title, text, quest and command when absent (1.12.2 `saveToPartial`); a faction entry without `Points`
-loads 100 (1.12.2: 0); a stale `TargetPart`/`TargetTitle` stays when the target name is emptied; `DimensionID` is read
-without a type check; a missing `NextQuestId` reads 0 (1.12.2); `categoryDir` lists the root per call; `StoryUpgrader`
-copies `LegacyItems.isEmptyStack`; `DialogRegistry`/`QuestRegistry` repeat their static holders; a rollback delete that
-fails after a failed move is only logged; `entryOrNew` overwrites a non-list `ExtraData` key; `PlayerQuestData.active()`
-returns the live map; `DIALOG` `setProgress` lacks the unchanged early return; the 1.12.2 op notification on a refused
-quest command is not ported; `ShowProgressInWindow` and achievement packets wait for stages 3/4 (key kept); display-name
-and `TargetPart` matching are not isolated by tests; a `CRAFT` objective's item is decoded per craft event; `dialog
-unread` does not re-check quests (1.12.2); `CmdQuest` reads `quest_data` directly; the max-1 objective range message
-and setting a `DIALOG` objective by command are untested; several test gaps listed in the ledger (`deleteCategory`,
-cross-category moves, setProgress errors, faction decrease, chat messages); an empty `<world>/customnpcs-gt/` is left
-after a run. Tests: JUnit 150 → 197, GameTests 343 → 390. Known flakes seen while building 2d-3 (green on re-run):
-`day_shelter_seeker_finds_shade`, `exit_kill_loot_xp_respawn`, `wanderer_outside_range_walks_home` (a mutation run) and
+1.12.2 `red_flower`); dropping the import's section guards fails `import_runs_once` and
+`import_skips_existing_faction_points`, gating sections on attachment absence again fails
+`import_fills_attachments_created_empty`, ignoring `legacy_import` fails `import_runs_once` (stopped quests came back),
+and skipping the `Crafts` upgrade fails `import_fills_attachments`.
+Deferred minors from 2d-3: (T1) `CloneStore.list` sorts twice without a comment; `NpcFilesTest` lacks missing-parent
+and excluding-filter cases; root checks are lexical only (symlinks), as before; the full gate was not re-run on the T1
+fix commit; `..` is not asserted at `CloneStore.file` level (`validName` rejects it first). (T2) malformed
+`Options`/`Dialogs` entries (non-compound, duplicate `OptionSlot`) are dropped on save; `save()` writes default title,
+text, quest and command when absent (1.12.2 `saveToPartial`); no test for both `Dialog` and `Dialogs` present; no
+mutation on `unknown_keys_survive_save`. (T3) a faction entry without `Points` loads 100 (1.12.2: 0); a stale
+`TargetPart`/`TargetTitle` stays when the target name is emptied; `DimensionID` is read with `contains()` and no type
+check; the save round-trip test lacks removal cases; old `Type` 1 entries read `Slot`/`Integer` (1.12.2) with a `Value`
+fallback; a missing `NextQuestId` reads 0 (1.12.2). (T4) `categoryDir` re-lists the root per call; `StoryUpgrader`
+copies `LegacyItems.isEmptyStack`; `DialogRegistry`/`QuestRegistry` repeat their static `get`/`unload` holders;
+`registry_loads_on_server_start` cannot tell an eager from a lazy load; no tests for `deleteCategory`, cross-category
+moves, `nextId` counting malformed files or an invalid category on save; fixture `Files.copy` without
+`REPLACE_EXISTING`; an empty `<world>/customnpcs-gt/` is left after a run; a rollback delete that fails after a failed
+move is only logged; the permission tests skip on non-POSIX systems or as root; a listing failure mid-iteration is
+untested. (T5) `entryOrNew` overwrites a non-list `ExtraData` key; one `Targets`/`Crafts`/`Locations` entry per
+`ObjectPos` (1.12.2 objectives have one target each); the dense `INT_STREAM` codec for `OptionRead`; `active()` returns
+the live map; "a finished quest that is also active is dropped" is untested; its RED was a compile failure. (T6)
+`DIALOG` `setProgress` lacks the unchanged early return; missing tests for `setProgress` range and `ITEM` errors, an
+inactive quest, faction decrease, negative and hidden factions, the `RLDAILY`/`RLWEEKLY` finish millis and the chat
+messages; `logSkippedRewards` copies the quest through `save()`; import order in `NpcStoryGameTests`; the `Step` 1 half
+of `step_rules` is weak (T7 owns ordering); the 1.12.2 op notification on a refused quest command is not ported (log
+only); the fix-round code came before its tests (red by mutation). (T7) `ShowProgressInWindow` and the achievement
+packets wait for stages 3/4 (key kept); display-name matching and `TargetPart` are not isolated by tests; `earlierDone`
+is computed for every objective even when `Step` is not 1; a `CRAFT` objective's item is decoded per craft event; the
+`craft.0` partial path and its clamp are untested; the poll test sets `tickCount` on an unticked mock player. (T8)
+`dialog unread` does not re-check quests (1.12.2). (T9) `CmdQuest` reads `quest_data` directly instead of a
+`PlayerQuests` helper; the max-1 range message and setting a `DIALOG` objective by command are untested; `( 0<>-1)` is
+shown for a quest with no objectives (unreachable). (T10) a corrupt player file logs an ERROR at every login (no
+`legacy_import` is set); the newest-modified pick is fragile after copies (the current name as tie-breaker would be
+better); the partial-decode branch, the int-`DataVersion` branch, a corrupt file and a file without `FactionData` are
+untested; `FactionChecks.points` stores a faction's default points (1.12.2 `get`), so a player who met a faction NPC
+before the file appeared has faction entries and keeps them instead of the file's. Tests: JUnit 150 → 197, GameTests
+343 → 391. Known flakes seen while building 2d-3 (green on re-run): `day_shelter_seeker_finds_shade`,
+`exit_kill_loot_xp_respawn`, `wanderer_outside_range_walks_home` (a mutation run) and
 `pausing_wanderer_starts_at_1122_pace`.
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
 and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; **2d-4**

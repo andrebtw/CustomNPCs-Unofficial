@@ -40,6 +40,11 @@ public final class PlayerFactionPoints {
         set(faction.id, (int) Math.min(total, Integer.MAX_VALUE));
     }
 
+    /** True when no faction has stored points (not even a default stored by {@link #get}). */
+    public boolean isEmpty() {
+        return points.isEmpty();
+    }
+
     /** Forgets the faction's points; they read back as the faction's default. */
     public void remove(int factionId) {
         points.remove(factionId);

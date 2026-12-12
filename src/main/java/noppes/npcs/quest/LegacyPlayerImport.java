@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
@@ -32,7 +33,9 @@ import noppes.npcs.util.NpcFiles;
 /**
  * Ruling 9: at a player's login, the 1.12.2 player file ({@code playerdata/<uuid>/<name>.json}, any name, the newest
  * wins; else the older {@code playerdata/<uuid>.json}) fills the {@code DialogData}, {@code QuestData} and
- * {@code FactionData} attachments, each only if the player has none yet, so a player is imported once. The rest of the
+ * {@code FactionData} attachments. A player is imported at the first login where a file exists, never twice (the
+ * {@code legacy_import} attachment records it); each section is filled only if the player's attachment is absent or
+ * holds no data (attachments that game code created empty do not block it). The rest of the
  * file (banks, mail, transport...) is not read, and the file is never written. {@code QuestData} may also be the
  * 1.12.2 top-level {@code ActiveQuests}/{@code CompletedQuests}; crafted items in {@code ExtraData.Crafts[].Item} are
  * upgraded through {@link LegacyItems} (a file with an int {@code DataVersion} is not 1.12.2 data and is not upgraded).
@@ -48,10 +51,12 @@ public final class LegacyPlayerImport {
         return server.getWorldPath(LevelResource.ROOT).resolve("customnpcs/playerdata");
     }
 
-    /** Imports the player's 1.12.2 file from {@code playerdataRoot}; true if any attachment was filled. */
+    /**
+     * Imports the player's 1.12.2 file from {@code playerdataRoot} unless one was imported before; true if any
+     * attachment was filled. A file that was read marks the player as imported even when every section was kept.
+     */
     public static boolean importIfNew(ServerPlayer p, Path playerdataRoot) {
-        if (p.hasData(NpcAttachments.DIALOG_DATA) && p.hasData(NpcAttachments.QUEST_DATA)
-                && p.hasData(NpcAttachments.FACTION_POINTS)) {
+        if (p.hasData(NpcAttachments.LEGACY_IMPORT)) {
             return false;
         }
         Optional<Path> found = findFile(playerdataRoot, p.getUUID());
@@ -68,11 +73,12 @@ public final class LegacyPlayerImport {
         }
         List<String> imported = new ArrayList<>();
         if (data.get("DialogData") instanceof ListTag dialogs
+                && holdsNoData(p, NpcAttachments.DIALOG_DATA, d -> d.readIds().isEmpty())
                 && fill(p, NpcAttachments.DIALOG_DATA, PlayerDialogData.CODEC, "DialogData", dialogs, file)) {
             imported.add("dialogs");
         }
         Optional<CompoundTag> quests = questSection(data);
-        if (quests.isPresent() && !p.hasData(NpcAttachments.QUEST_DATA)) {
+        if (quests.isPresent() && holdsNoData(p, NpcAttachments.QUEST_DATA, PlayerQuestData::isEmpty)) {
             CompoundTag section = quests.get().copy();
             if (!(data.get(CategoryFolder.DATA_VERSION) instanceof IntTag)) {
                 upgradeCrafts(p, section, file);
@@ -82,10 +88,14 @@ public final class LegacyPlayerImport {
             }
         }
         if (data.get("FactionData") instanceof ListTag factions
+                && holdsNoData(p, NpcAttachments.FACTION_POINTS, PlayerFactionPoints::isEmpty)
                 && fill(p, NpcAttachments.FACTION_POINTS, PlayerFactionPoints.CODEC, "FactionData", factions, file)) {
             imported.add("faction points");
         }
+        p.setData(NpcAttachments.LEGACY_IMPORT, System.currentTimeMillis());
         if (imported.isEmpty()) {
+            CustomNpcs.LOGGER.info("1.12.2 player file {} not imported: {} already has dialogs, quests and faction points",
+                    file, p.getName().getString());
             return false;
         }
         CustomNpcs.LOGGER.info("Imported 1.12.2 {} of {} from {}", String.join(", ", imported),
@@ -93,12 +103,15 @@ public final class LegacyPlayerImport {
         return true;
     }
 
-    /** Decodes {@code {key: value}} with the attachment's codec and sets it, unless the player already has one. */
+    /** True if the player has no such attachment, or one that holds no data (created empty by a {@code getData}). */
+    private static <T> boolean holdsNoData(ServerPlayer p, Supplier<AttachmentType<T>> type, Predicate<T> empty) {
+        T existing = p.getExistingDataOrNull(type);
+        return existing == null || empty.test(existing);
+    }
+
+    /** Decodes {@code {key: value}} with the attachment's codec and sets it. */
     private static <T> boolean fill(ServerPlayer p, Supplier<AttachmentType<T>> type, MapCodec<T> codec, String key,
             Tag value, Path file) {
-        if (p.hasData(type)) {
-            return false;
-        }
         CompoundTag wrapper = new CompoundTag();
         wrapper.put(key, value);
         Optional<T> decoded = codec.codec().parse(NbtOps.INSTANCE, wrapper).resultOrPartial(

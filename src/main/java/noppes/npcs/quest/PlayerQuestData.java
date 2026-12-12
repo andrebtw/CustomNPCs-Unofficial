@@ -123,6 +123,9 @@ public final class PlayerQuestData {
 
     public boolean removeFinished(int questId) { return finished.remove(questId) != null; }
 
+    /** True when the player has no active and no finished quest. */
+    public boolean isEmpty() { return active.isEmpty() && finished.isEmpty(); }
+
     public void clear() {
         active.clear();
         finished.clear();

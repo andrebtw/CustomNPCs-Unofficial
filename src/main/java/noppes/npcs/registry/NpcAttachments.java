@@ -1,5 +1,6 @@
 package noppes.npcs.registry;
 
+import com.mojang.serialization.Codec;
 import java.util.function.Supplier;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import noppes.npcs.dialog.PlayerDialogData;
@@ -27,6 +28,17 @@ public final class NpcAttachments {
             NpcRegistries.ATTACHMENT_TYPES.register("quest_data", () -> AttachmentType
                     .builder(PlayerQuestData::new)
                     .serialize(PlayerQuestData.CODEC)
+                    .copyOnDeath()
+                    .build());
+
+    /**
+     * When the player's 1.12.2 {@code playerdata/} file was imported (epoch millis); absent until a file was found, so
+     * a file copied in later is still imported, once ({@code LegacyPlayerImport}).
+     */
+    public static final Supplier<AttachmentType<Long>> LEGACY_IMPORT =
+            NpcRegistries.ATTACHMENT_TYPES.register("legacy_import", () -> AttachmentType
+                    .builder(() -> 0L)
+                    .serialize(Codec.LONG.fieldOf("LegacyImport"))
                     .copyOnDeath()
                     .build());
 

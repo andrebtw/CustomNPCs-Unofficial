@@ -125,6 +125,7 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("import_fills_attachments", () -> NpcStoryGameTests::importFillsAttachments);
         FUNCTIONS.register("import_runs_once", () -> NpcStoryGameTests::importRunsOnce);
         FUNCTIONS.register("import_skips_existing_faction_points", () -> NpcStoryGameTests::importSkipsExistingFactionPoints);
+        FUNCTIONS.register("import_fills_attachments_created_empty", () -> NpcStoryGameTests::importFillsAttachmentsCreatedEmpty);
         FUNCTIONS.register("login_imports_legacy_player", () -> NpcStoryGameTests::loginImportsLegacyPlayer);
         RELOAD.register("exit_legacy_world_quest_completes", () -> NpcStoryGameTests::exitLegacyWorldQuestCompletes);
         NO_COMMAND_BLOCKS.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
@@ -1443,6 +1444,10 @@ public final class NpcStoryGameTests {
 
             h.assertFalse(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "second import");
             h.assertValueEqual(2, questData(player).active().get(9001).count(0), "progress since the first import kept");
+
+            questData(player).clear();
+            h.assertFalse(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "import after the quests emptied");
+            h.assertTrue(questData(player).isEmpty(), "quests stopped since the import do not come back");
             h.succeed();
         } finally {
             removePlayer(h, player);
@@ -1484,6 +1489,49 @@ public final class NpcStoryGameTests {
                 removePlayer(h, player);
             }
             deleteTree(playerdata.resolve(uuid.toString()));
+            try {
+                Files.deleteIfExists(playerdata);
+            } catch (java.nio.file.DirectoryNotEmptyException e) {
+                // another test's player folder is still there; that test deletes it
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+    }
+
+    /**
+     * Fix round 1 ruling: a returning player who played before {@code playerdata/} was copied in has attachments that
+     * game code created empty (the item poll, a kill, a {@code getData}); the file appearing later still imports
+     * fully, and only once.
+     */
+    private static void importFillsAttachmentsCreatedEmpty(GameTestHelper h) {
+        Path root = privateRoot(h, "import_fills_attachments_created_empty");
+        ServerPlayer player = questPlayerAt(h, "GtImportEmptyP", "GtImportEmptyPlayer", 16.5d, new ArrayList<>());
+        try {
+            player.tickCount = 0;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0)));
+            player.getData(NpcAttachments.DIALOG_DATA);
+            player.getData(NpcAttachments.FACTION_POINTS);
+            h.assertTrue(player.hasData(NpcAttachments.QUEST_DATA) && player.hasData(NpcAttachments.DIALOG_DATA)
+                    && player.hasData(NpcAttachments.FACTION_POINTS), "attachments created empty before the file");
+            h.assertFalse(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "no file yet");
+
+            installPlayerFile(root.resolve("playerdata"), player.getUUID());
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported once the file is there");
+            var dialogs = player.getData(NpcAttachments.DIALOG_DATA);
+            h.assertTrue(dialogs.has(9001) && dialogs.has(9002), "dialogs imported: " + dialogs.readIds());
+            h.assertValueEqual(1, questData(player).active().get(9001).count(0), "quest 9001 imported with its count");
+            h.assertValueEqual(OptionalLong.of(1234L), questData(player).finishedAt(9003), "quest 9003 imported");
+            h.assertValueEqual(1500, factionPoints(h, player), "faction points imported");
+
+            questData(player).active().get(9001).setCount(0, "zombie", 2);
+            h.assertFalse(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "second import");
+            h.assertValueEqual(2, questData(player).active().get(9001).count(0), "nothing imported twice");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            deleteTree(root);
         }
     }
 
