@@ -126,6 +126,17 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("banks_import_without_json", () -> NpcEconomyGameTests::banksImportWithoutJson);
         FUNCTIONS.register("imported_old_mail_survives_expiry_check", () -> NpcEconomyGameTests::importedOldMailSurvives);
         FUNCTIONS.register("unreadable_bank_file_retries_only_banks", () -> NpcEconomyGameTests::unreadableBankFileRetries);
+        FUNCTIONS.register("money_get_set_add", () -> NpcEconomyGameTests::moneyGetSetAdd);
+        FUNCTIONS.register("money_pay_takes_commission", () -> NpcEconomyGameTests::moneyPayTakesCommission);
+        FUNCTIONS.register("money_pay_short_is_an_error", () -> NpcEconomyGameTests::moneyPayShort);
+        FUNCTIONS.register("money_pay_self_refused", () -> NpcEconomyGameTests::moneyPaySelfRefused);
+        FUNCTIONS.register("money_set_needs_gamemaster", () -> NpcEconomyGameTests::moneySetNeedsGamemaster);
+        FUNCTIONS.register("transport_list_shows_location", () -> NpcEconomyGameTests::transportListShowsLocation);
+        FUNCTIONS.register("transport_unlock_lock_travel", () -> NpcEconomyGameTests::transportUnlockLockTravel);
+        FUNCTIONS.register("transport_unknown_is_an_error", () -> NpcEconomyGameTests::transportUnknownIsAnError);
+        FUNCTIONS.register("bank_list_shows_bank", () -> NpcEconomyGameTests::bankListShowsBank);
+        FUNCTIONS.register("mail_send_and_list", () -> NpcEconomyGameTests::mailSendAndList);
+        FUNCTIONS.register("economy_commands_need_gamemaster", () -> NpcEconomyGameTests::economyCommandsNeedGamemaster);
     }
 
     private NpcEconomyGameTests() {}
@@ -1612,6 +1623,349 @@ public final class NpcEconomyGameTests {
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
             NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    // ---- commands (Task 11) ----
+
+    private static final Vec3 COMMAND_SOURCE = new Vec3(8.5d, 1.0d, 8.5d);
+
+    /** The outcome of a command run as a player: the replies as components, and the error if it failed. */
+    private record Run(int result, List<net.minecraft.network.chat.Component> replies,
+            net.minecraft.network.chat.Component error) {
+        boolean said(String key) {
+            return replies.stream().anyMatch(m -> m.getContents() instanceof TranslatableContents t && t.getKey().equals(key));
+        }
+
+        boolean failedWith(String key) {
+            return error != null && error.getContents() instanceof TranslatableContents t && t.getKey().equals(key);
+        }
+
+        /** The arguments of the first reply with this key, as text. */
+        List<String> args(String key) {
+            for (var m : replies) {
+                if (m.getContents() instanceof TranslatableContents t && t.getKey().equals(key)) {
+                    return Arrays.stream(t.getArgs()).map(String::valueOf).toList();
+                }
+            }
+            return List.of();
+        }
+    }
+
+    /** Runs {@code command} with {@code player} as the source (position, name and entity) and these permissions. */
+    private static Run runAs(GameTestHelper h, ServerPlayer player, String command,
+            net.minecraft.server.permissions.PermissionSet permissions) {
+        List<net.minecraft.network.chat.Component> replies = new ArrayList<>();
+        net.minecraft.commands.CommandSource recorder = new net.minecraft.commands.CommandSource() {
+            @Override
+            public void sendSystemMessage(net.minecraft.network.chat.Component component) { replies.add(component); }
+
+            @Override
+            public boolean acceptsSuccess() { return true; }
+
+            @Override
+            public boolean acceptsFailure() { return true; }
+
+            @Override
+            public boolean shouldInformAdmins() { return false; }
+        };
+        var server = h.getLevel().getServer();
+        var source = new net.minecraft.commands.CommandSourceStack(recorder, player.position(),
+                net.minecraft.world.phys.Vec2.ZERO, h.getLevel(), permissions, player.getName().getString(),
+                player.getName(), server, player);
+        try {
+            return new Run(server.getCommands().getDispatcher().execute(command, source), replies, null);
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+            net.minecraft.network.chat.Component error = e.getRawMessage() instanceof net.minecraft.network.chat.Component c
+                    ? c : net.minecraft.network.chat.Component.literal(e.getRawMessage().getString());
+            return new Run(-1, replies, error);
+        }
+    }
+
+    private static Run runAsGamemaster(GameTestHelper h, ServerPlayer player, String command) {
+        return runAs(h, player, command, net.minecraft.server.permissions.LevelBasedPermissionSet.GAMEMASTER);
+    }
+
+    private static Run runAsEveryone(GameTestHelper h, ServerPlayer player, String command) {
+        return runAs(h, player, command, net.minecraft.server.permissions.LevelBasedPermissionSet.ALL);
+    }
+
+    private static NpcCommandGameTests.CommandRun console(GameTestHelper h, String command) {
+        return NpcCommandGameTests.run(h, COMMAND_SOURCE, command);
+    }
+
+    private static void moneyGetSetAdd(GameTestHelper h) {
+        List<net.minecraft.network.chat.Component> told = new ArrayList<>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMoneyGetP", told::add);
+        ServerPlayer admin = NpcCommandGameTests.survivalServerPlayer(h, "GtMoneyGetAdmin");
+        player.addTag("GtMoneyGet");
+        try {
+            Run set = runAsGamemaster(h, admin, "moneynpc set money @a[tag=GtMoneyGet] 50");
+            h.assertValueEqual(1, set.result(), "set result: " + set.error());
+            h.assertValueEqual(50L, PlayerMoney.of(player).coins(), "coins set");
+            h.assertTrue(set.said("command.money.set.money.player"), "source told: " + set.replies());
+            h.assertValueEqual(List.of("GtMoneyGetP", "50", "\u20ac"), set.args("command.money.set.money.player"),
+                    "set reply args");
+            h.assertTrue(said(told, "command.money.set.money"), "the player is told");
+
+            Run add = runAsGamemaster(h, admin, "moneynpc add money @a[tag=GtMoneyGet] 25");
+            h.assertValueEqual(75L, PlayerMoney.of(player).coins(), "coins added");
+            h.assertValueEqual(List.of("GtMoneyGetP", "25", "75", "\u20ac"), add.args("command.money.add.money.player"),
+                    "add reply args");
+            h.assertTrue(said(told, "command.money.add.money"), "the player is told of the add");
+
+            runAsGamemaster(h, admin, "moneynpc set donat @a[tag=GtMoneyGet] 7");
+            runAsGamemaster(h, admin, "moneynpc add donat @a[tag=GtMoneyGet] 3");
+            h.assertValueEqual(10L, PlayerMoney.of(player).donat(), "donations");
+            h.assertValueEqual(75L, PlayerMoney.of(player).coins(), "coins untouched by donat");
+
+            Run overflow = runAsGamemaster(h, admin, "moneynpc add money @a[tag=GtMoneyGet] " + PlayerMoney.MAX);
+            h.assertTrue(overflow.error() != null, "add past MAX is refused");
+            h.assertTrue(overflow.error().getString().contains("exceed"), "error text: " + overflow.error().getString());
+            h.assertValueEqual(75L, PlayerMoney.of(player).coins(), "coins unchanged by the refused add");
+
+            Run own = runAsEveryone(h, player, "moneynpc get money");
+            h.assertValueEqual(List.of("75", "\u20ac"), own.args("command.money.get.money"), "own coins: " + own.replies());
+            Run ownDonat = runAsEveryone(h, player, "moneynpc get donat");
+            h.assertValueEqual(List.of("10", "\u20b1"), ownDonat.args("command.money.get.donat"),
+                    "get donat shows donations: " + ownDonat.replies());
+            Run other = runAsGamemaster(h, admin, "moneynpc get donat @a[tag=GtMoneyGet,limit=1]");
+            h.assertValueEqual(List.of("GtMoneyGetP", "10", "\u20b1"), other.args("command.money.get.donat.player"),
+                    "get donat of another player: " + other.replies());
+            var console = console(h, "moneynpc get money @a[tag=GtMoneyGet,limit=1]");
+            h.assertTrue(console.messages().size() == 1, "console can get another player: " + console.error());
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.removePlayer(h, admin);
+        }
+    }
+
+    private static void moneyPayTakesCommission(GameTestHelper h) {
+        ServerPlayer a = NpcCommandGameTests.survivalServerPlayer(h, "GtPayA");
+        ServerPlayer b = NpcCommandGameTests.survivalServerPlayer(h, "GtPayB");
+        try {
+            PlayerMoney.of(a).setCoins(100);
+            Run pay = runAsEveryone(h, a, "moneynpc pay GtPayB 40");
+            h.assertTrue(pay.error() == null, "pay runs at level 0: " + (pay.error() == null ? "" : pay.error().getString()));
+            h.assertValueEqual(58L, PlayerMoney.of(a).coins(), "payer: 40 plus 5 percent (2)");
+            h.assertValueEqual(40L, PlayerMoney.of(b).coins(), "recipient");
+
+            PlayerMoney.of(a).setCoins(10);
+            PlayerMoney.of(b).setCoins(0);
+            runAsEveryone(h, a, "moneynpc pay GtPayB 5");
+            h.assertValueEqual(4L, PlayerMoney.of(a).coins(), "the commission is at least 1: 5 + 1");
+            h.assertValueEqual(5L, PlayerMoney.of(b).coins(), "recipient of the small pay");
+
+            PlayerMoney.of(a).setCoins(100);
+            PlayerMoney.of(b).setCoins(PlayerMoney.MAX - 10);
+            Run over = runAsEveryone(h, a, "moneynpc pay GtPayB 40");
+            h.assertTrue(over.error() != null, "refused when the recipient would overflow");
+            h.assertValueEqual(100L, PlayerMoney.of(a).coins(), "payer charged nothing");
+            h.assertValueEqual(PlayerMoney.MAX - 10, PlayerMoney.of(b).coins(), "recipient unchanged");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, a);
+            NpcStoryGameTests.removePlayer(h, b);
+        }
+    }
+
+    private static void moneyPayShort(GameTestHelper h) {
+        ServerPlayer a = NpcCommandGameTests.survivalServerPlayer(h, "GtPayShortA");
+        ServerPlayer b = NpcCommandGameTests.survivalServerPlayer(h, "GtPayShortB");
+        try {
+            PlayerMoney.of(a).setCoins(41);
+            Run pay = runAsEveryone(h, a, "moneynpc pay GtPayShortB 40");
+            h.assertTrue(pay.error() != null, "41 coins cannot pay 40 plus 2");
+            h.assertTrue(pay.error().getString().contains("command.money.not.balance.1")
+                    || pay.error().getContents() instanceof TranslatableContents t && t.getKey().equals("command.money.not.balance.1"),
+                    "error is not.balance.1: " + pay.error());
+            h.assertValueEqual(41L, PlayerMoney.of(a).coins(), "nothing charged");
+            h.assertValueEqual(0L, PlayerMoney.of(b).coins(), "nothing received");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, a);
+            NpcStoryGameTests.removePlayer(h, b);
+        }
+    }
+
+    private static void moneyPaySelfRefused(GameTestHelper h) {
+        ServerPlayer a = NpcCommandGameTests.survivalServerPlayer(h, "GtPaySelf");
+        try {
+            PlayerMoney.of(a).setCoins(100);
+            Run pay = runAsEveryone(h, a, "moneynpc pay GtPaySelf 10");
+            h.assertTrue(pay.failedWith("argument.entity.selector.not_allowed"), "refused: " + pay.error());
+            h.assertValueEqual(100L, PlayerMoney.of(a).coins(), "nothing charged");
+            var console = console(h, "moneynpc pay GtPaySelf 10");
+            h.assertTrue(console.error() != null, "players only");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, a);
+        }
+    }
+
+    private static void moneySetNeedsGamemaster(GameTestHelper h) {
+        ServerPlayer a = NpcCommandGameTests.survivalServerPlayer(h, "GtMoneyPerm");
+        a.addTag("GtMoneyPerm");
+        try {
+            PlayerMoney.of(a).setCoins(5);
+            h.assertTrue(runAsEveryone(h, a, "moneynpc set money GtMoneyPerm 999").error() != null, "set refused");
+            h.assertTrue(runAsEveryone(h, a, "moneynpc add donat GtMoneyPerm 999").error() != null, "add refused");
+            h.assertTrue(runAsEveryone(h, a, "moneynpc get money GtMoneyPerm").error() != null, "get of a named player refused");
+            h.assertValueEqual(5L, PlayerMoney.of(a).coins(), "unchanged");
+            h.assertValueEqual(0L, PlayerMoney.of(a).donat(), "unchanged donat");
+            Run own = runAsEveryone(h, a, "moneynpc get money");
+            h.assertTrue(own.error() == null && own.said("command.money.get.money"), "own get works: " + own.replies());
+            h.assertTrue(runAsGamemaster(h, a, "moneynpc set money @a[tag=GtMoneyPerm] -1").error() != null, "negative refused");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, a);
+        }
+    }
+
+    private static void transportListShowsLocation(GameTestHelper h) {
+        String category = "GtTrList";
+        TransportLocation loc = travelLocation(h, category, "GtTrListPort", 0, 0);
+        try {
+            String line = loc.id() + ": " + category + "/GtTrListPort 0 0 " + loc.pos().getX() + " " + loc.pos().getY()
+                    + " " + loc.pos().getZ();
+            var all = console(h, "noppes transport list");
+            h.assertTrue(all.messages().contains("--- Transport ---"), "header in " + all.messages());
+            h.assertTrue(all.messages().contains(line), "line '" + line + "' in " + all.messages());
+            h.assertTrue(all.messages().contains("------------------------------------"), "footer");
+            var one = console(h, "noppes transport list " + category);
+            h.assertTrue(one.messages().contains(line), "category list has it: " + one.messages());
+            h.assertValueEqual(1, one.result(), "one location in the category");
+            h.assertTrue(one.messages().stream().noneMatch(m -> m.contains("/GtTrListOther")), "only that category");
+            h.succeed();
+        } finally {
+            removeCategory(h, category, loc);
+        }
+    }
+
+    private static void transportUnlockLockTravel(GameTestHelper h) {
+        String category = "GtTrUse";
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtTrUseP", "GtTrUsePlayer");
+        TransportLocation loc = travelLocation(h, category, "GtTrUsePort", 0, 0);
+        try {
+            var travelLocked = console(h, "noppes transport travel @a[tag=GtTrUseP] " + loc.id());
+            h.assertTrue(travelLocked.messages().contains("Player \"GtTrUsePlayer\" could not travel to " + loc.id() + ": LOCKED"),
+                    "locked reply: " + travelLocked.messages() + travelLocked.error());
+
+            var unlock = console(h, "noppes transport unlock @a[tag=GtTrUseP] " + loc.id());
+            h.assertTrue(unlock.messages().contains("Player \"GtTrUsePlayer\" unlocked location " + loc.id()),
+                    "unlock reply: " + unlock.messages() + unlock.error());
+            h.assertTrue(Transports.data(player).has(loc.id()), "unlocked");
+
+            var travel = console(h, "noppes transport travel @a[tag=GtTrUseP] GtTrUsePort");
+            h.assertTrue(travel.messages().contains("Player \"GtTrUsePlayer\" travelled to " + loc.id()),
+                    "travel reply (by name): " + travel.messages() + travel.error());
+            h.assertValueEqual(h.absoluteVec(new Vec3(4.5, 1, 4.5)), player.position(), "arrived");
+
+            var lock = console(h, "noppes transport lock @a[tag=GtTrUseP] " + loc.id());
+            h.assertTrue(lock.messages().contains("Player \"GtTrUsePlayer\" locked location " + loc.id()),
+                    "lock reply: " + lock.messages() + lock.error());
+            h.assertFalse(Transports.data(player).has(loc.id()), "locked again");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeCategory(h, category, loc);
+        }
+    }
+
+    private static void transportUnknownIsAnError(GameTestHelper h) {
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtTrUnkP", "GtTrUnkPlayer");
+        try {
+            var location = console(h, "noppes transport unlock @a[tag=GtTrUnkP] GtNoSuchLocation");
+            h.assertValueEqual("Unknown transport location \"GtNoSuchLocation\"", location.error(), "unknown location");
+            var id = console(h, "noppes transport travel @a[tag=GtTrUnkP] 987654");
+            h.assertValueEqual("Unknown transport location \"987654\"", id.error(), "unknown id");
+            var category = console(h, "noppes transport list GtNoSuchCategory");
+            h.assertValueEqual("Unknown transport category \"GtNoSuchCategory\"", category.error(), "unknown category");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+    }
+
+    private static void bankListShowsBank(GameTestHelper h) {
+        Bank bank = saveBank(h, "GtBankList", plainCell(9, 27), plainCell(9, 27), plainCell(9, 27));
+        try {
+            var run = console(h, "noppes bank list");
+            String line = bank.id() + ": GtBankList (private, 3 cells)";
+            h.assertTrue(run.messages().contains(line), "line '" + line + "' in " + run.messages() + run.error());
+            h.succeed();
+        } finally {
+            removeBank(h, bank);
+        }
+    }
+
+    private static void mailSendAndList(GameTestHelper h) {
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtMailCmdP", "GtMailCmdPlayer");
+        ServerPlayer sender = NpcStoryGameTests.questPlayer(h, "GtMailCmdS", "GtMailCmdSender");
+        try {
+            var send = console(h, "noppes mail send @a[tag=GtMailCmdP] GtMailSubject Hello there, friend");
+            h.assertTrue(send.messages().contains("Mail sent to \"GtMailCmdPlayer\""), "reply: " + send.messages() + send.error());
+            PlayerMail mail = player.getData(NpcAttachments.MAIL_DATA).mails().get(0);
+            h.assertValueEqual("GtMailSubject", mail.subject(), "subject");
+            h.assertValueEqual("test", mail.sender(), "sender is the source name");
+            h.assertValueEqual(List.of("Hello there, friend"), mail.pages(), "one page of text");
+            h.assertTrue(mail.senderUuid() == null, "a non-player source has no UUID");
+
+            var list = console(h, "noppes mail list @a[tag=GtMailCmdP,limit=1]");
+            String line = mail.receivedAt() + ": \"GtMailSubject\" from test (on its way)";
+            h.assertTrue(list.messages().contains(line), "line '" + line + "' in " + list.messages() + list.error());
+
+            runAsGamemaster(h, sender, "noppes mail send @a[tag=GtMailCmdP] \"Second subject\" Hi");
+            var both = console(h, "noppes mail list @a[tag=GtMailCmdP,limit=1]");
+            h.assertTrue(both.messages().stream().anyMatch(m -> m.endsWith(": \"Second subject\" from GtMailCmdSender (on its way)")),
+                    "player source is the sender: " + both.messages());
+            PlayerMail second = player.getData(NpcAttachments.MAIL_DATA).mails().get(1);
+            h.assertValueEqual(sender.getUUID(), second.senderUuid(), "a player source sets SenderUUID");
+
+            second.setReceivedAt(System.currentTimeMillis() - second.delay() - 1000L);
+            var arrived = console(h, "noppes mail list @a[tag=GtMailCmdP,limit=1]");
+            h.assertTrue(arrived.messages().stream().anyMatch(m -> m.endsWith("\"Second subject\" from GtMailCmdSender (unread)")),
+                    "arrived mail is unread: " + arrived.messages());
+            second.setRead(true);
+            h.assertTrue(console(h, "noppes mail list @a[tag=GtMailCmdP,limit=1]").messages().stream()
+                    .anyMatch(m -> m.endsWith("\"Second subject\" from GtMailCmdSender (read)")), "read mail");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.removePlayer(h, sender);
+        }
+    }
+
+    private static void economyCommandsNeedGamemaster(GameTestHelper h) {
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtEcoPermP", "GtEcoPermPlayer");
+        try {
+            var all = net.minecraft.server.permissions.LevelBasedPermissionSet.ALL;
+            for (String command : List.of("noppes transport list", "noppes bank list",
+                    "noppes mail list @a[tag=GtEcoPermP]", "noppes mail send @a[tag=GtEcoPermP] s t",
+                    "noppes transport unlock @a[tag=GtEcoPermP] 1", "noppes transport lock @a[tag=GtEcoPermP] 1",
+                    "noppes transport travel @a[tag=GtEcoPermP] 1")) {
+                h.assertTrue(NpcCommandGameTests.run(h, COMMAND_SOURCE, command, all).error() != null,
+                        command + " refused at level 0");
+            }
+            h.assertTrue(player.getData(NpcAttachments.MAIL_DATA).mails().isEmpty(), "no mail was sent");
+            var help = console(h, "noppes help");
+            for (String line : List.of("transport: Transport operations", "bank: Bank operations", "mail: Mail operations")) {
+                h.assertTrue(help.messages().contains(line), "help lists '" + line + "': " + help.messages());
+            }
+            for (var entry : List.of(
+                    List.of("transport", "list", "unlock", "lock", "travel"),
+                    List.of("bank", "list"), List.of("mail", "list", "send"))) {
+                var sub = console(h, "noppes help " + entry.get(0));
+                h.assertValueEqual(1, sub.result(), "help " + entry.get(0) + ": " + sub.error());
+                for (String name : entry.subList(1, entry.size())) {
+                    h.assertTrue(sub.messages().stream().anyMatch(m -> m.startsWith(name + ": ")),
+                            "help " + entry.get(0) + " lists " + name + ": " + sub.messages());
+                }
+            }
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
         }
     }
 }

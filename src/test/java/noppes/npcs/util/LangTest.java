@@ -78,4 +78,31 @@ class LangTest {
         assertTrue(lang.get("mailbox.error.return.offline").getAsString()
                 .equals("\u00a7e[\u00a72CustomNPCs\u00a7e]\u00a77: %s\u00a77 is not online; the letter stays in your mailbox"));
     }
+
+    /** The 14 {@code /moneynpc} replies (stage 2d-4), the 1.12.2 texts: argument counts per key. */
+    @Test
+    void moneyCommandMessagesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        java.util.Map<String, Integer> keys = new java.util.LinkedHashMap<>();
+        for (String kind : new String[] {"money", "donat"}) {
+            keys.put("command.money.add." + kind, 2 + 1);
+            keys.put("command.money.add." + kind + ".player", 3 + 1);
+            keys.put("command.money.get." + kind, 1 + 1);
+            keys.put("command.money.get." + kind + ".player", 2 + 1);
+            keys.put("command.money.set." + kind, 1 + 1);
+            keys.put("command.money.set." + kind + ".player", 2 + 1);
+        }
+        keys.put("command.money.not.balance.0", 0);
+        keys.put("command.money.not.balance.1", 2);
+        assertTrue(keys.size() == 14);
+        for (var key : keys.entrySet()) {
+            assertTrue(lang.has(key.getKey()), key.getKey());
+            String text = lang.get(key.getKey()).getAsString().replace("%%", "");
+            int count = text.split("%s", -1).length - 1;
+            assertTrue(count == key.getValue(), key.getKey() + " has " + count + " arguments");
+        }
+        assertTrue(lang.get("command.money.get.money").getAsString().equals("\u00a77Your\u00a7e coin\u00a77 balance:\u00a7r %s%s"));
+    }
 }

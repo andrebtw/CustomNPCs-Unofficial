@@ -35,5 +35,19 @@
   "hover.operation.not.donat": "§cYou don't have enough donat for this operation",
   "mailbox.returned": "(refunds)",
   "mailbox.error.return.player": "§e[§2CustomNPCs§e]§7: Player %s§7, has permanently left this world. There is no one to return the letter to, it has been deleted",
-  "mailbox.error.return.offline": "§e[§2CustomNPCs§e]§7: %s§7 is not online; the letter stays in your mailbox"
+  "mailbox.error.return.offline": "§e[§2CustomNPCs§e]§7: %s§7 is not online; the letter stays in your mailbox",
+  "command.money.add.donat": "§7You have been issued§9 donations§7:§r %s§7. Your balance is now:§r %s%s",
+  "command.money.add.donat.player": "§7Player: \"§r%s§7\" has been issued§9 donations§7:§r %s§7. Now his balance is:§r %s%s",
+  "command.money.add.money": "§7You have been issued§e coins§7:§r %s§7. Your balance is now:§r %s%s",
+  "command.money.add.money.player": "§7Player: \"§r%s§7\" has been issued§e coins§7:§r %s§7. Their balance is now:§r %s%s",
+  "command.money.get.donat": "§7Your§9 donation§7 balance:§r %s%s",
+  "command.money.get.donat.player": "§7Player: \"§r%s§7\"§9 donation§7 balance:§r %s%s",
+  "command.money.get.money": "§7Your§e coin§7 balance:§r %s%s",
+  "command.money.get.money.player": "§7Player: \"§r%s§7\"§e coin§7 balance:§r %s%s",
+  "command.money.not.balance.0": "§cYou don't have that many coins!",
+  "command.money.not.balance.1": "§cYou don't have that many coins! Server fee:§r %s%%§c, total coins needed:§r %s§c.",
+  "command.money.set.donat": "§7Your§9 donation§7 balance is set to:§r %s%s",
+  "command.money.set.donat.player": "§7Player: \"§r%s§7\"§9 donation§7 balance is set to:§r %s%s",
+  "command.money.set.money": "§7Your§e coin§7 balance is set:§r %s%s",
+  "command.money.set.money.player": "§7Player: \"§r%s§7\"§e coin§7 balance is set:§r %s%s"
 }

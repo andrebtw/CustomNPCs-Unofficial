@@ -50,6 +50,8 @@ public final class CustomNpcs {
         NeoForge.EVENT_BUS.register(this);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.entity.EntityCustomNpc::onUseTotem);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.command.CommandNoppes::register);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.RegisterCommandsEvent e) ->
+                noppes.npcs.money.CmdMoney.register(e.getDispatcher()));
         // Lowest priority: a death another listener cancels (a totem, say) is no kill.
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, noppes.npcs.quest.QuestEvents::onDeath);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onCraft);

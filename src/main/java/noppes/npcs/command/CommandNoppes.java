@@ -56,6 +56,16 @@ public final class CommandNoppes {
                     new String[] {"objective", "get/set objectives for quests progress"},
                     new String[] {"reload", "reload quests from disk"},
                     new String[] {"list", "list quests"})),
+            new HelpEntry("transport", "Transport operations", List.of(
+                    new String[] {"list", "list transport locations"},
+                    new String[] {"unlock", "Unlock a location for players"},
+                    new String[] {"lock", "Lock a location for players"},
+                    new String[] {"travel", "Send players to a location"})),
+            new HelpEntry("bank", "Bank operations", List.<String[]>of(
+                    new String[] {"list", "list banks"})),
+            new HelpEntry("mail", "Mail operations", List.of(
+                    new String[] {"list", "list a player's mail"},
+                    new String[] {"send", "Send a letter to players"})),
             new HelpEntry("slay", "Kills given entity within range. Also has all, mobs, animal options. Can have multiple types",
                     List.of()),
             new HelpEntry("config", "Some config things you can set", List.<String[]>of(
@@ -86,6 +96,9 @@ public final class CommandNoppes {
                 .then(CmdClone.build())
                 .then(CmdDialog.build())
                 .then(CmdQuest.build())
+                .then(CmdTransport.build())
+                .then(CmdBank.build())
+                .then(CmdMail.build())
                 .then(CmdSlay.build())
                 .then(CmdConfig.build()));
     }
