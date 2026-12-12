@@ -27,5 +27,10 @@
   "transporter.go.way": "We're leaving now",
   "transporter.hover.not.money": "§cYou don't have enough money to pay for the move",
   "transporter.hover.not.item": "§cYou don't have enough items to pay for the move",
-  "transporter.unlock": "Transport to %s from %s is now unlocked"
+  "transporter.unlock": "Transport to %s from %s is now unlocked",
+  "message.bank.not.access": "§e[§2CustomNPCs§e]§7:§c You cannot use this bank",
+  "bank.hover.changed.false": "Only the owner can purchase new bank cells and upgrade them",
+  "hover.operation.not.items": "§cYou don't have enough items for this operation",
+  "hover.operation.not.money": "§cYou don't have enough money for this operation",
+  "hover.operation.not.donat": "§cYou don't have enough donat for this operation"
 }

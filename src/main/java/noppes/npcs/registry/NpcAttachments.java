@@ -3,6 +3,7 @@ package noppes.npcs.registry;
 import com.mojang.serialization.Codec;
 import java.util.function.Supplier;
 import net.neoforged.neoforge.attachment.AttachmentType;
+import noppes.npcs.bank.PlayerBankData;
 import noppes.npcs.dialog.PlayerDialogData;
 import noppes.npcs.faction.PlayerFactionPoints;
 import noppes.npcs.money.PlayerMoney;
@@ -44,6 +45,13 @@ public final class NpcAttachments {
             NpcRegistries.ATTACHMENT_TYPES.register("transport_data", () -> AttachmentType
                     .builder(PlayerTransportData::new)
                     .serialize(PlayerTransportData.CODEC)
+                    .copyOnDeath()
+                    .build());
+
+    public static final Supplier<AttachmentType<PlayerBankData>> BANK_DATA =
+            NpcRegistries.ATTACHMENT_TYPES.register("bank_data", () -> AttachmentType
+                    .builder(PlayerBankData::new)
+                    .serialize(PlayerBankData.CODEC)
                     .copyOnDeath()
                     .build());
 

@@ -49,4 +49,18 @@ class LangTest {
         assertTrue(lang.get("transporter.hover.not.money").getAsString().startsWith("\u00a7c"));
         assertTrue(lang.get("transporter.hover.not.item").getAsString().startsWith("\u00a7c"));
     }
+
+    /** Bank messages (stage 2d-4); the 1.12.2 texts. */
+    @Test
+    void bankMessagesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        for (String key : new String[] {"message.bank.not.access", "bank.hover.changed.false",
+                "hover.operation.not.items", "hover.operation.not.money", "hover.operation.not.donat"}) {
+            assertTrue(lang.has(key), key);
+        }
+        assertTrue(lang.get("hover.operation.not.money").getAsString().startsWith("\u00a7c"));
+        assertTrue(lang.get("message.bank.not.access").getAsString().contains("You cannot use this bank"));
+    }
 }

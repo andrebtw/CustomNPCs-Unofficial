@@ -22,6 +22,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import noppes.npcs.bank.Bank;
+import noppes.npcs.bank.Banks;
+import noppes.npcs.bank.Banks.CellResult;
 import noppes.npcs.bank.BankContents;
 import noppes.npcs.bank.BankRegistry;
 import noppes.npcs.bank.CellSettings;
@@ -77,6 +79,13 @@ public final class NpcEconomyGameTests {
                 () -> NpcEconomyGameTests::travelTwicePaysTwice);
         FUNCTIONS.register("travel_blocked_takes_nothing", () -> NpcEconomyGameTests::travelBlockedTakesNothing);
         FUNCTIONS.register("fix_inventory_upgrades_and_drops", () -> NpcEconomyGameTests::fixInventoryUpgradesAndDrops);
+        FUNCTIONS.register("open_first_cell_pays_and_starts_at_start_slots", () -> NpcEconomyGameTests::openFirstCell);
+        FUNCTIONS.register("open_needs_previous_full_or_free", () -> NpcEconomyGameTests::openNeedsPreviousFullOrFree);
+        FUNCTIONS.register("upgrade_charges_per_slot_and_stops_at_max", () -> NpcEconomyGameTests::upgradeCharges);
+        FUNCTIONS.register("upgrade_short_takes_nothing", () -> NpcEconomyGameTests::upgradeShortTakesNothing);
+        FUNCTIONS.register("public_bank_shared_and_access_list", () -> NpcEconomyGameTests::publicBankShared);
+        FUNCTIONS.register("only_owner_opens_public_cells", () -> NpcEconomyGameTests::onlyOwnerOpensPublicCells);
+        FUNCTIONS.register("shrunk_settings_keep_items", () -> NpcEconomyGameTests::shrunkSettingsKeepItems);
     }
 
     private NpcEconomyGameTests() {}
@@ -603,6 +612,288 @@ public final class NpcEconomyGameTests {
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
             removeCategory(h, category, loc);
+        }
+    }
+
+    // ---- banks: access, cells and upgrades
+
+    /** A 1.12.2 item compound ({@code Count} byte, {@code Damage}), as {@code Bank.load} keeps it. */
+    private static CompoundTag legacyStack(String id, int count) {
+        CompoundTag t = new CompoundTag();
+        t.putString("id", id);
+        t.putByte("Count", (byte) count);
+        t.putShort("Damage", (short) 0);
+        return t;
+    }
+
+    /** A bank cell in the 1.12.2 shape: start and max slots, open and upgrade costs. */
+    private static CompoundTag cellTag(int start, int max, CompoundTag openItem, int openMoney, int openDonat,
+            CompoundTag upgradeItem, int upgradeMoney, int upgradeDonat, boolean free) {
+        CompoundTag c = new CompoundTag();
+        c.putInt("StartCeil", start);
+        c.putInt("MaxCeil", max);
+        if (openItem != null) { c.put("CeilCurrency", openItem); }
+        if (upgradeItem != null) { c.put("CeilUpgrade", upgradeItem); }
+        c.putInt("CeilCurrencyMoney", openMoney);
+        c.putInt("CeilCurrencyDonat", openDonat);
+        c.putInt("CeilUpgradeMoney", upgradeMoney);
+        c.putInt("CeilUpgradeDonat", upgradeDonat);
+        c.putBoolean("Free", free);
+        return c;
+    }
+
+    private static CompoundTag plainCell(int start, int max) {
+        return cellTag(start, max, null, 0, 0, null, 0, 0, false);
+    }
+
+    private static CompoundTag bankTag(int id, String name, boolean isPublic, boolean whiteList, String owner,
+            List<String> access, CompoundTag... cells) {
+        CompoundTag b = new CompoundTag();
+        if (id >= 0) { b.putInt("BankID", id); }
+        b.putString("Username", name);
+        b.putBoolean("IsPublic", isPublic);
+        b.putBoolean("IsWhiteList", whiteList);
+        b.putString("Owner", owner);
+        ListTag names = new ListTag();
+        for (String a : access) { names.add(net.minecraft.nbt.StringTag.valueOf(a)); }
+        b.put("BankNamesPlayersAccess", names);
+        ListTag list = new ListTag();
+        for (CompoundTag c : cells) { list.add(c); }
+        b.put("BankCells", list);
+        return b;
+    }
+
+    /** A private bank saved into the server registry; remove it with {@link #removeBank}. */
+    private static Bank saveBank(GameTestHelper h, String name, CompoundTag... cells) {
+        return BankRegistry.get(h.getLevel().getServer()).save(Bank.load(bankTag(-1, name, false, false, "", List.of(), cells)));
+    }
+
+    private static void removeBank(GameTestHelper h, Bank... banks) {
+        for (Bank bank : banks) { BankRegistry.get(h.getLevel().getServer()).remove(bank.id()); }
+    }
+
+    private static int count(ServerPlayer player, net.minecraft.world.item.Item item) {
+        int count = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.is(item)) { count += stack.getCount(); }
+        }
+        return count;
+    }
+
+    private static boolean said(List<net.minecraft.network.chat.Component> messages, String key) {
+        return messages.stream().anyMatch(m -> m.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t
+                && t.getKey().equals(key));
+    }
+
+    private static void openFirstCell(GameTestHelper h) {
+        List<net.minecraft.network.chat.Component> messages = new ArrayList<>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtBankOpenPlayer", messages::add);
+        Bank bank = saveBank(h, "GtBankOpen", cellTag(27, 54, legacyStack("minecraft:diamond", 1), 10, 2, null, 0, 0, false));
+        try {
+            PlayerMoney money = PlayerMoney.of(player);
+            h.assertValueEqual(CellResult.NO_ITEMS, Banks.openCell(player, bank, 0), "no diamond");
+            h.assertTrue(said(messages, "hover.operation.not.items"), "items message");
+            player.getInventory().add(new ItemStack(Items.DIAMOND, 1));
+            h.assertValueEqual(CellResult.NO_MONEY, Banks.openCell(player, bank, 0), "no coins");
+            h.assertTrue(said(messages, "hover.operation.not.money"), "money message");
+            money.setCoins(10);
+            h.assertValueEqual(CellResult.NO_DONAT, Banks.openCell(player, bank, 0), "no donations");
+            h.assertTrue(said(messages, "hover.operation.not.donat"), "donat message");
+            h.assertValueEqual(1, count(player, Items.DIAMOND), "diamond kept");
+            h.assertValueEqual(10L, money.coins(), "coins kept");
+            h.assertValueEqual(0, Banks.contents(player, bank).slots(0), "still locked");
+
+            money.addDonat(2);
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, bank, 0), "opened");
+            h.assertValueEqual(27, Banks.contents(player, bank).slots(0), "start slots");
+            h.assertValueEqual(0, count(player, Items.DIAMOND), "diamond taken");
+            h.assertValueEqual(0L, money.coins(), "coins taken");
+            h.assertValueEqual(0L, money.donat(), "donations taken");
+
+            player.getInventory().add(new ItemStack(Items.DIAMOND, 1));
+            money.setCoins(10);
+            money.setDonat(2);
+            h.assertValueEqual(CellResult.ALREADY_OPEN, Banks.openCell(player, bank, 0), "again");
+            h.assertValueEqual(1, count(player, Items.DIAMOND), "second diamond kept");
+            h.assertValueEqual(10L, money.coins(), "second coins kept");
+            h.assertValueEqual(2L, money.donat(), "second donations kept");
+            h.assertValueEqual(CellResult.NO_SUCH_CELL, Banks.openCell(player, bank, 5), "no such cell");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeBank(h, bank);
+        }
+    }
+
+    private static void openNeedsPreviousFullOrFree(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtBankPrevPlayer");
+        Bank strict = saveBank(h, "GtBankPrevStrict", cellTag(9, 27, null, 0, 0, null, 0, 0, false), plainCell(9, 27));
+        Bank loose = saveBank(h, "GtBankPrevFree", cellTag(9, 27, null, 0, 0, null, 0, 0, true), plainCell(9, 27));
+        try {
+            h.assertValueEqual(CellResult.PREVIOUS_NOT_DONE, Banks.openCell(player, strict, 1), "cell 0 locked");
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, strict, 0), "cell 0 opens");
+            h.assertValueEqual(CellResult.PREVIOUS_NOT_DONE, Banks.openCell(player, strict, 1), "cell 0 not full");
+            h.assertValueEqual(0, Banks.contents(player, strict).slots(1), "cell 1 still locked");
+            h.assertValueEqual(CellResult.DONE, Banks.upgradeCell(player, strict, 0, 18), "cell 0 filled");
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, strict, 1), "cell 1 after a full cell 0");
+
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, loose, 0), "free cell 0 opens");
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, loose, 1), "cell 1 after a free cell 0");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeBank(h, strict, loose);
+        }
+    }
+
+    private static void upgradeCharges(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtBankUpPlayer");
+        Bank bank = saveBank(h, "GtBankUp", cellTag(27, 30, null, 0, 0, legacyStack("minecraft:gold_ingot", 1), 2, 0, false));
+        try {
+            PlayerMoney money = PlayerMoney.of(player);
+            h.assertValueEqual(CellResult.NOT_OPEN, Banks.upgradeCell(player, bank, 0, 1), "locked cell");
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, bank, 0), "opened");
+            player.getInventory().add(new ItemStack(Items.GOLD_INGOT, 5));
+            money.setCoins(10);
+
+            h.assertValueEqual(CellResult.DONE, Banks.upgradeCell(player, bank, 0, 5), "upgraded");
+            h.assertValueEqual(30, Banks.contents(player, bank).slots(0), "stops at the max");
+            h.assertValueEqual(2, count(player, Items.GOLD_INGOT), "3 gold taken for the 3 slots added");
+            h.assertValueEqual(4L, money.coins(), "6 coins taken");
+
+            h.assertValueEqual(CellResult.FULL, Banks.upgradeCell(player, bank, 0, 5), "again");
+            h.assertValueEqual(2, count(player, Items.GOLD_INGOT), "gold kept");
+            h.assertValueEqual(4L, money.coins(), "coins kept");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeBank(h, bank);
+        }
+    }
+
+    private static void upgradeShortTakesNothing(GameTestHelper h) {
+        List<net.minecraft.network.chat.Component> messages = new ArrayList<>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtBankShortPlayer", messages::add);
+        Bank bank = saveBank(h, "GtBankShort", cellTag(9, 54, null, 0, 0, legacyStack("minecraft:gold_ingot", 1), 2, 3, false));
+        try {
+            PlayerMoney money = PlayerMoney.of(player);
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, bank, 0), "opened");
+            player.getInventory().add(new ItemStack(Items.GOLD_INGOT, 1));
+            money.setCoins(10);
+            money.setDonat(10);
+            h.assertValueEqual(CellResult.NO_ITEMS, Banks.upgradeCell(player, bank, 0, 2), "1 gold for 2 slots");
+            h.assertValueEqual(1, count(player, Items.GOLD_INGOT), "gold kept");
+            h.assertValueEqual(10L, money.coins(), "coins kept");
+            h.assertValueEqual(10L, money.donat(), "donations kept");
+            h.assertTrue(said(messages, "hover.operation.not.items"), "items message");
+
+            player.getInventory().add(new ItemStack(Items.GOLD_INGOT, 1));
+            money.setCoins(3);
+            h.assertValueEqual(CellResult.NO_MONEY, Banks.upgradeCell(player, bank, 0, 2), "3 coins for 4");
+            h.assertValueEqual(2, count(player, Items.GOLD_INGOT), "gold kept");
+            h.assertValueEqual(3L, money.coins(), "coins kept");
+            h.assertTrue(said(messages, "hover.operation.not.money"), "money message");
+
+            money.setCoins(4);
+            money.setDonat(5);
+            h.assertValueEqual(CellResult.NO_DONAT, Banks.upgradeCell(player, bank, 0, 2), "5 donations for 6");
+            h.assertValueEqual(2, count(player, Items.GOLD_INGOT), "gold kept");
+            h.assertValueEqual(4L, money.coins(), "coins kept");
+            h.assertValueEqual(5L, money.donat(), "donations kept");
+            h.assertTrue(said(messages, "hover.operation.not.donat"), "donat message");
+            h.assertValueEqual(9, Banks.contents(player, bank).slots(0), "slots unchanged");
+
+            money.setDonat(6);
+            h.assertValueEqual(CellResult.DONE, Banks.upgradeCell(player, bank, 0, 2), "affordable");
+            h.assertValueEqual(11, Banks.contents(player, bank).slots(0), "2 slots");
+            h.assertValueEqual(0, count(player, Items.GOLD_INGOT), "gold taken");
+            h.assertValueEqual(0L, money.coins(), "coins taken");
+            h.assertValueEqual(0L, money.donat(), "donations taken");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeBank(h, bank);
+        }
+    }
+
+    private static void publicBankShared(GameTestHelper h) {
+        List<net.minecraft.network.chat.Component> messagesB = new ArrayList<>();
+        ServerPlayer a = NpcCommandGameTests.survivalServerPlayer(h, "GtBankA");
+        ServerPlayer b = NpcCommandGameTests.survivalServerPlayer(h, "GtBankB", messagesB::add);
+        ServerPlayer admin = h.makeMockServerPlayerInLevel();
+        BankRegistry registry = BankRegistry.get(h.getLevel().getServer());
+        Bank white = registry.save(Bank.load(bankTag(-1, "GtBankPub", true, true, "", List.of("GTBANKA"), plainCell(9, 27))));
+        try {
+            h.assertTrue(Banks.canAccess(a, white), "listed player, any case");
+            h.assertFalse(Banks.canAccess(b, white), "not on the white list");
+            h.assertTrue(Banks.canAccess(admin, white), "creative is let in");
+            CompoundTag item = legacyStack("minecraft:diamond", 1);
+            item.putByte("Slot", (byte) 0);
+            Banks.contents(a, white).items(0).add(item);
+            h.assertValueEqual(CellResult.NO_ACCESS, Banks.openCell(b, white, 0), "refused");
+            h.assertTrue(said(messagesB, "message.bank.not.access"), "refusal message");
+            h.assertValueEqual(0, Banks.contents(a, white).slots(0), "nothing opened");
+
+            Bank black = registry.save(Bank.load(bankTag(white.id(), "GtBankPub", true, false, "", List.of("GtBankA"),
+                    plainCell(9, 27))));
+            h.assertTrue(Banks.canAccess(b, black), "not on the black list");
+            h.assertFalse(Banks.canAccess(a, black), "on the black list");
+            h.assertValueEqual(1, Banks.contents(b, black).items(0).size(), "B sees A's item");
+            h.assertValueEqual("minecraft:diamond", Banks.contents(b, black).items(0).getCompoundOrEmpty(0)
+                    .getStringOr("id", "?"), "the same item");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, a);
+            NpcStoryGameTests.removePlayer(h, b);
+            removeBank(h, white);
+        }
+    }
+
+    private static void onlyOwnerOpensPublicCells(GameTestHelper h) {
+        List<net.minecraft.network.chat.Component> messages = new ArrayList<>();
+        ServerPlayer owner = NpcCommandGameTests.survivalServerPlayer(h, "GtOwner");
+        ServerPlayer other = NpcCommandGameTests.survivalServerPlayer(h, "GtOwnerOther", messages::add);
+        Bank bank = BankRegistry.get(h.getLevel().getServer())
+                .save(Bank.load(bankTag(-1, "GtBankOwned", true, false, "gtowner", List.of(), plainCell(9, 27))));
+        try {
+            h.assertValueEqual(CellResult.NOT_OWNER, Banks.openCell(other, bank, 0), "another player");
+            h.assertTrue(said(messages, "bank.hover.changed.false"), "owner message");
+            h.assertValueEqual(0, Banks.contents(other, bank).slots(0), "still locked");
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(owner, bank, 0), "the owner, any case");
+            h.assertValueEqual(CellResult.NOT_OWNER, Banks.upgradeCell(other, bank, 0, 3), "no upgrade either");
+            h.assertValueEqual(9, Banks.contents(other, bank).slots(0), "unchanged");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, owner);
+            NpcStoryGameTests.removePlayer(h, other);
+            removeBank(h, bank);
+        }
+    }
+
+    /** Review Focus 3: lowering a cell's max, or removing the cell, hides slots but never drops an item. */
+    private static void shrunkSettingsKeepItems(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtBankShrinkPlayer");
+        Bank wide = Bank.load(bankTag(4001, "GtBankShrink", false, false, "", List.of(), plainCell(9, 30)));
+        Bank narrow = Bank.load(bankTag(4001, "GtBankShrink", false, false, "", List.of(), plainCell(9, 27)));
+        Bank gone = Bank.load(bankTag(4001, "GtBankShrink", false, false, "", List.of()));
+        try {
+            noppes.npcs.bank.BankContents contents = Banks.contents(player, wide);
+            contents.setSlots(0, 30);
+            CompoundTag item = legacyStack("minecraft:diamond", 1);
+            item.putByte("Slot", (byte) 29);
+            contents.items(0).add(item);
+
+            h.assertValueEqual(30, Banks.visibleSlots(wide, contents, 0), "wide");
+            h.assertValueEqual(27, Banks.visibleSlots(narrow, Banks.contents(player, narrow), 0), "narrowed");
+            h.assertValueEqual(1, Banks.contents(player, narrow).items(0).size(), "item kept");
+            h.assertValueEqual(30, Banks.visibleSlots(wide, Banks.contents(player, wide), 0), "visible again");
+            h.assertValueEqual(0, Banks.visibleSlots(gone, Banks.contents(player, gone), 0), "cell removed");
+            h.assertValueEqual(1, Banks.contents(player, gone).items(0).size(), "removed cell keeps its item");
+            h.assertValueEqual(CellResult.NO_SUCH_CELL, Banks.upgradeCell(player, gone, 0, 1), "no such cell");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
         }
     }
 }
