@@ -114,8 +114,9 @@ public final class Mails {
             return false;
         }
         PlayerMoney money = PlayerMoney.of(player);
-        long coins = mail.money();
-        long donat = mail.donat();
+        // a negative amount (a malformed imported mail) is never taken from the reader
+        long coins = Math.max(0, mail.money());
+        long donat = Math.max(0, mail.donat());
         if (money.coins() + coins > PlayerMoney.MAX || money.donat() + donat > PlayerMoney.MAX) {
             return false;
         }

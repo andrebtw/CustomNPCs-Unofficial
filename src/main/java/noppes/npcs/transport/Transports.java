@@ -1,8 +1,6 @@
 package noppes.npcs.transport;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import net.minecraft.nbt.CompoundTag;
@@ -12,7 +10,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -20,6 +17,7 @@ import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.phys.Vec3;
 import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.registry.NpcAttachments;
+import noppes.npcs.util.CostItems;
 
 /** Unlocking transport locations and travelling to them (1.12.2 {@code RoleTransporter.unlock/transport}). */
 public final class Transports {
@@ -86,45 +84,33 @@ public final class Transports {
         }
     }
 
-    /** The cost items by item type (components ignored, ruling 6); entries that do not decode are skipped. */
+    /**
+     * The cost items by item type (components ignored, ruling 6); an entry that does not decode is skipped and logged
+     * once.
+     */
     private static Map<Item, Integer> neededItems(ServerPlayer player, TransportLocation loc) {
         Map<Item, Integer> needed = new LinkedHashMap<>();
         var ops = player.level().registryAccess().createSerializationContext(NbtOps.INSTANCE);
-        List<CompoundTag> entries = new ArrayList<>();
-        for (int i = 0; i < loc.costItems().size(); i++) { entries.add(loc.costItems().getCompoundOrEmpty(i)); }
-        for (CompoundTag entry : entries) {
+        for (int i = 0; i < loc.costItems().size(); i++) {
+            CompoundTag entry = loc.costItems().getCompoundOrEmpty(i);
             ItemStack stack = ItemStack.CODEC.parse(ops, entry).result().orElse(ItemStack.EMPTY);
-            if (!stack.isEmpty()) { needed.merge(stack.getItem(), stack.getCount(), Integer::sum); }
+            if (!stack.isEmpty()) {
+                needed.merge(stack.getItem(), stack.getCount(), Integer::sum);
+            } else if (!CostItems.isNoItem(entry)) {
+                CostItems.warnUndecodable("transport location " + loc.id() + " (" + loc.name() + ")", entry);
+            }
         }
         return needed;
     }
 
     private static boolean hasItems(ServerPlayer player, Map<Item, Integer> needed) {
-        Inventory inventory = player.getInventory();
         for (Map.Entry<Item, Integer> want : needed.entrySet()) {
-            long have = 0;
-            for (int i = 0; i < inventory.getContainerSize(); i++) {
-                ItemStack stack = inventory.getItem(i);
-                if (stack.is(want.getKey())) { have += stack.getCount(); }
-            }
-            if (have < want.getValue()) { return false; }
+            if (CostItems.count(player.getInventory(), want.getKey()) < want.getValue()) { return false; }
         }
         return true;
     }
 
     private static void takeItems(ServerPlayer player, Map<Item, Integer> needed) {
-        Inventory inventory = player.getInventory();
-        for (Map.Entry<Item, Integer> want : needed.entrySet()) {
-            int left = want.getValue();
-            for (int i = 0; i < inventory.getContainerSize() && left > 0; i++) {
-                ItemStack stack = inventory.getItem(i);
-                if (stack.is(want.getKey())) {
-                    int taken = Math.min(left, stack.getCount());
-                    stack.shrink(taken);
-                    left -= taken;
-                }
-            }
-        }
-        inventory.setChanged();
+        needed.forEach((item, amount) -> CostItems.take(player.getInventory(), item, amount));
     }
 }

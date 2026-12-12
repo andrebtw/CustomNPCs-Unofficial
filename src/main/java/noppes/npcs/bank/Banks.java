@@ -5,11 +5,10 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.registry.NpcAttachments;
+import noppes.npcs.util.CostItems;
 import noppes.npcs.util.LegacyItems;
 
 /**
@@ -69,7 +68,8 @@ public final class Banks {
             if (!previous.free() && contents.slots(cell - 1) < previous.maxSlots()) { return CellResult.PREVIOUS_NOT_DONE; }
         }
         if (pays) {
-            CellResult shortfall = charge(player, settings.openItem(), 1, settings.openMoney(), settings.openDonat());
+            CellResult shortfall = charge(player, bank, settings.openItem(), 1, settings.openMoney(),
+                    settings.openDonat());
             if (shortfall != null) { return shortfall; }
         }
         contents.setSlots(cell, start);
@@ -86,7 +86,8 @@ public final class Banks {
         int added = Math.min(slots, settings.maxSlots() - current);
         if (added <= 0) { return CellResult.FULL; }
         if (!player.isCreative()) {
-            CellResult shortfall = charge(player, settings.upgradeItem(), added, settings.upgradeMoney(), settings.upgradeDonat());
+            CellResult shortfall = charge(player, bank, settings.upgradeItem(), added, settings.upgradeMoney(),
+                    settings.upgradeDonat());
             if (shortfall != null) { return shortfall; }
         }
         contents.setSlots(cell, current + added);
@@ -115,13 +116,17 @@ public final class Banks {
      * Checks the item (times {@code times}), coins (times {@code times}) and donations (times {@code times}) in that
      * order and takes all of them only when every one is there. Returns the shortfall, or null once paid.
      */
-    private static CellResult charge(ServerPlayer player, CompoundTag itemTag, int times, int money, int donat) {
+    private static CellResult charge(ServerPlayer player, Bank bank, CompoundTag itemTag, int times, int money,
+            int donat) {
         PlayerMoney balance = PlayerMoney.of(player);
         ItemStack item = decode(player, itemTag);
+        if (item.isEmpty() && !CostItems.isNoItem(itemTag)) {
+            CostItems.warnUndecodable("bank " + bank.id() + " (" + bank.name() + ")", itemTag);
+        }
         long needItems = (long) item.getCount() * times;
         long needCoins = (long) Math.max(0, money) * times;
         long needDonat = (long) Math.max(0, donat) * times;
-        if (!item.isEmpty() && countOf(player, item.getItem()) < needItems) {
+        if (!item.isEmpty() && CostItems.count(player.getInventory(), item.getItem()) < needItems) {
             player.sendSystemMessage(Component.translatable("hover.operation.not.items"));
             return CellResult.NO_ITEMS;
         }
@@ -133,7 +138,7 @@ public final class Banks {
             player.sendSystemMessage(Component.translatable("hover.operation.not.donat"));
             return CellResult.NO_DONAT;
         }
-        if (!item.isEmpty()) { take(player, item.getItem(), needItems); }
+        if (!item.isEmpty()) { CostItems.take(player.getInventory(), item.getItem(), needItems); }
         balance.addCoins(-needCoins);
         balance.addDonat(-needDonat);
         return null;
@@ -146,30 +151,5 @@ public final class Banks {
         Optional<CompoundTag> tag = raw.contains("Count") ? new LegacyItems(registries).fix(raw) : Optional.of(raw);
         return tag.flatMap(t -> ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), t).result())
                 .orElse(ItemStack.EMPTY);
-    }
-
-    /** Counts across the 36 main inventory slots, matching by item. */
-    private static long countOf(ServerPlayer player, Item item) {
-        Inventory inventory = player.getInventory();
-        long have = 0;
-        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
-            ItemStack stack = inventory.getItem(i);
-            if (stack.is(item)) { have += stack.getCount(); }
-        }
-        return have;
-    }
-
-    private static void take(ServerPlayer player, Item item, long amount) {
-        Inventory inventory = player.getInventory();
-        long left = amount;
-        for (int i = 0; i < Inventory.INVENTORY_SIZE && left > 0; i++) {
-            ItemStack stack = inventory.getItem(i);
-            if (stack.is(item)) {
-                int taken = (int) Math.min(left, stack.getCount());
-                stack.shrink(taken);
-                left -= taken;
-            }
-        }
-        inventory.setChanged();
     }
 }

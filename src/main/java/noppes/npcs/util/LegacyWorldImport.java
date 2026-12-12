@@ -25,10 +25,22 @@ public final class LegacyWorldImport {
 
     private LegacyWorldImport() {}
 
+    /**
+     * Runs each import on its own: a malformed file is logged and never fails the server start, and one import's
+     * failure never skips the other.
+     */
     public static void run(MinecraftServer server) {
         Path root = server.getWorldPath(LevelResource.ROOT).resolve("customnpcs");
-        importTransport(TransportRegistry.get(server), root, server.registryAccess());
-        importBanks(BankRegistry.get(server), root, server.registryAccess());
+        try {
+            importTransport(TransportRegistry.get(server), root, server.registryAccess());
+        } catch (RuntimeException e) {
+            CustomNpcs.LOGGER.error("The 1.12.2 transport import from {} failed", root.resolve(TRANSPORT_FILE), e);
+        }
+        try {
+            importBanks(BankRegistry.get(server), root, server.registryAccess());
+        } catch (RuntimeException e) {
+            CustomNpcs.LOGGER.error("The 1.12.2 bank import from {} failed", root.resolve(BANK_FILE), e);
+        }
     }
 
     /**

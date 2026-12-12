@@ -21,7 +21,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.TagValueInput;
 import noppes.npcs.CustomNpcs;
-import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.constants.EnumQuestCompletion;
 import noppes.npcs.constants.EnumQuestRepeat;
 import noppes.npcs.constants.EnumQuestTask;
@@ -33,6 +32,7 @@ import noppes.npcs.faction.Faction;
 import noppes.npcs.faction.FactionRegistry;
 import noppes.npcs.faction.PlayerFactionPoints;
 import noppes.npcs.mail.Mails;
+import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.quest.PlayerQuestData.ActiveQuest;
 import noppes.npcs.registry.NpcAttachments;
 

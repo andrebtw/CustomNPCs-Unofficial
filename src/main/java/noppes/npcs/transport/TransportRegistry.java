@@ -2,8 +2,10 @@ package noppes.npcs.transport;
 
 import com.mojang.logging.LogUtils;
 import com.mojang.serialization.Codec;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.TreeMap;
@@ -174,6 +176,9 @@ public final class TransportRegistry extends SavedData {
         if (tag.contains("Imported1122")) { reg.imported1122 = OptionalLong.of(tag.getLongOr("Imported1122", 0L)); }
         ListTag list = tag.getListOrEmpty("NPCTransportCategories");
         if (!list.isEmpty()) { reg.categories.clear(); }
+        // locations without an id get one after every stored id is in, so none can take a later location's id
+        List<TransportLocation> unnumbered = new ArrayList<>();
+        List<TransportCategory> unnumberedIn = new ArrayList<>();
         for (Tag t : list) {
             if (!(t instanceof CompoundTag entry)) { continue; }
             TransportCategory category = new TransportCategory(
@@ -186,12 +191,25 @@ public final class TransportRegistry extends SavedData {
             for (Tag l : entry.getListOrEmpty("CategoryLocations")) {
                 if (!(l instanceof CompoundTag locTag)) { continue; }
                 TransportLocation loc = new TransportLocation(locTag);
-                if (reg.locations.containsKey(loc.id())) { continue; }
-                if (loc.id() < 0) { loc.setId(reg.nextLocationId()); }
+                if (loc.id() < 0) {
+                    unnumbered.add(loc);
+                    unnumberedIn.add(category);
+                    continue;
+                }
+                if (reg.locations.containsKey(loc.id())) {
+                    LOGGER.warn("Duplicate transport location id {} ignored ({})", loc.id(), loc.name());
+                    continue;
+                }
                 category.locations().put(loc.id(), loc);
                 reg.locations.put(loc.id(), loc);
                 reg.lastId = Math.max(reg.lastId, loc.id());
             }
+        }
+        for (int i = 0; i < unnumbered.size(); i++) {
+            TransportLocation loc = unnumbered.get(i);
+            loc.setId(reg.nextLocationId());
+            unnumberedIn.get(i).locations().put(loc.id(), loc);
+            reg.locations.put(loc.id(), loc);
         }
         if (reg.categories.isEmpty()) { reg.categories.put(1, new TransportCategory(1, "Default")); }
         reg.setDirty(false);
