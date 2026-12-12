@@ -34,5 +34,6 @@
   "hover.operation.not.money": "§cYou don't have enough money for this operation",
   "hover.operation.not.donat": "§cYou don't have enough donat for this operation",
   "mailbox.returned": "(refunds)",
-  "mailbox.error.return.player": "§e[§2CustomNPCs§e]§7: Player %s§7, has permanently left this world. There is no one to return the letter to, it has been deleted"
+  "mailbox.error.return.player": "§e[§2CustomNPCs§e]§7: Player %s§7, has permanently left this world. There is no one to return the letter to, it has been deleted",
+  "mailbox.error.return.offline": "§e[§2CustomNPCs§e]§7: %s§7 is not online; the letter stays in your mailbox"
 }

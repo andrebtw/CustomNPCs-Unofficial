@@ -70,10 +70,12 @@ class LangTest {
         var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
         assertNotNull(stream);
         JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
-        for (String key : new String[] {"mailbox.returned", "mailbox.error.return.player"}) {
+        for (String key : new String[] {"mailbox.returned", "mailbox.error.return.player", "mailbox.error.return.offline"}) {
             assertTrue(lang.has(key), key);
         }
         assertTrue(lang.get("mailbox.returned").getAsString().equals("(refunds)"));
         assertTrue(lang.get("mailbox.error.return.player").getAsString().contains("has permanently left this world"));
+        assertTrue(lang.get("mailbox.error.return.offline").getAsString()
+                .equals("\u00a7e[\u00a72CustomNPCs\u00a7e]\u00a77: %s\u00a77 is not online; the letter stays in your mailbox"));
     }
 }

@@ -2,14 +2,12 @@ package noppes.npcs.mail;
 
 import java.nio.file.Files;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.players.NameAndId;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -32,6 +30,9 @@ import noppes.npcs.util.NpcFiles;
 public final class Mails {
 
     public enum DeleteMode { ONE, READ, ALL }
+
+    /** What {@link #returnToSender} did. */
+    public enum ReturnResult { RETURNED, KEPT_SENDER_OFFLINE, DELETED_NO_SENDER, REFUSED }
 
     /** 1.12.2 {@code MailTimeWhenLettersWillBeReceived}: 120 to 300 seconds. */
     static final int MIN_DELAY_SECONDS = 120;
@@ -146,56 +147,51 @@ public final class Mails {
     }
 
     /**
-     * Sends an arrived mail back to its sender (by {@code SenderUUID}, else by name), unread, its sender suffixed
-     * {@code mailbox.returned}, its ransom cleared; it leaves this mailbox either way. With no such player it is
-     * deleted and the player told ({@code mailbox.error.return.player}), as 1.12.2 did. A mail already returned, or
-     * whose money was taken or ransom paid, cannot be returned (1.12.2 hid the button).
+     * Sends an arrived mail back to its sender, unread, its sender suffixed {@code mailbox.returned}, its ransom
+     * cleared. Never looks a name up in the server's name cache (that can block on a Mojang request):
+     * <ul>
+     * <li>with a {@code SenderUUID}: online or with a player file, the mail goes to them (offline through the outbox);
+     * a UUID no player has is deleted and the reader told ({@code mailbox.error.return.player}, as 1.12.2);</li>
+     * <li>without one (1.12.2, quest and dialog mail): an online player whose name is the sender name, ignoring case,
+     * gets it; otherwise it stays unchanged with the reader, who is told ({@code mailbox.error.return.offline}).</li>
+     * </ul>
+     * Refused for a mail missing, not arrived, or already returned, its money taken or ransom paid (1.12.2 hid the
+     * button).
      */
-    public static boolean returnToSender(ServerPlayer player, long id) {
+    public static ReturnResult returnToSender(ServerPlayer player, long id) {
         PlayerMail mail = arrivedMail(player, id);
         if (mail == null || mail.returned()) {
-            return false;
+            return ReturnResult.REFUSED;
         }
         MinecraftServer server = player.level().getServer();
-        UUID sender = findSender(server, mail);
-        mailbox(player).mails().remove(mail);
+        UUID sender = mail.senderUuid();
         if (sender == null) {
+            ServerPlayer online = server.getPlayerList().getPlayers().stream()
+                    .filter(p -> p.getScoreboardName().equalsIgnoreCase(mail.sender()))
+                    .findFirst().orElse(null);
+            if (online == null || mail.sender().isEmpty()) {
+                player.sendSystemMessage(Component.translatable("mailbox.error.return.offline", mail.sender()));
+                return ReturnResult.KEPT_SENDER_OFFLINE;
+            }
+            sender = online.getUUID();
+        } else if (!isKnownPlayer(server, sender)) {
+            mailbox(player).mails().remove(mail);
             if (!mail.sender().isEmpty()) {
                 player.sendSystemMessage(Component.translatable("mailbox.error.return.player", mail.sender()));
             }
-            return false;
+            return ReturnResult.DELETED_NO_SENDER;
         }
+        mailbox(player).mails().remove(mail);
         PlayerMail back = mail.copy();
         back.setSender(mail.sender() + Language.getInstance().getOrDefault("mailbox.returned"));
         back.setReturned(true);
         back.setRansom(0);
         back.setRead(false);
         send(server, sender, back, player.getRandom());
-        return true;
+        return ReturnResult.RETURNED;
     }
 
-    /**
-     * The sender's UUID when it names a player this server knows (online, or with a player file): the
-     * {@code SenderUUID}, else the sender name through the online players and the server's name cache.
-     */
-    @Nullable
-    private static UUID findSender(MinecraftServer server, PlayerMail mail) {
-        UUID uuid = mail.senderUuid();
-        if (uuid != null && isKnownPlayer(server, uuid)) {
-            return uuid;
-        }
-        String name = mail.sender();
-        if (name.isEmpty()) {
-            return null;
-        }
-        ServerPlayer online = server.getPlayerList().getPlayerByName(name);
-        if (online != null) {
-            return online.getUUID();
-        }
-        Optional<NameAndId> cached = server.services().nameToIdCache().get(name);
-        return cached.map(NameAndId::id).filter(id -> isKnownPlayer(server, id)).orElse(null);
-    }
-
+    /** Online, or with a player file in {@code playerdata/}. */
     private static boolean isKnownPlayer(MinecraftServer server, UUID uuid) {
         if (server.getPlayerList().getPlayer(uuid) != null) {
             return true;

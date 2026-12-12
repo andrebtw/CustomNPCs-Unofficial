@@ -109,6 +109,9 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("take_money_twice_pays_once", () -> NpcEconomyGameTests::takeMoneyTwicePaysOnce);
         FUNCTIONS.register("ransom_blocks_items_until_paid", () -> NpcEconomyGameTests::ransomBlocksItems);
         FUNCTIONS.register("return_to_sender", () -> NpcEconomyGameTests::returnToSender);
+        FUNCTIONS.register("return_without_uuid_to_offline_sender_keeps_mail",
+                () -> NpcEconomyGameTests::returnWithoutUuidKeepsMail);
+        FUNCTIONS.register("returned_mail_cannot_be_returned_again", () -> NpcEconomyGameTests::returnedNotReturnedAgain);
         FUNCTIONS.register("delete_modes", () -> NpcEconomyGameTests::deleteModes);
         FUNCTIONS.register("outbox_delivers_once_at_login", () -> NpcEconomyGameTests::outboxDeliversOnceAtLogin);
         FUNCTIONS.register("expired_mail_removed_on_check", () -> NpcEconomyGameTests::expiredMailRemovedOnCheck);
@@ -1189,8 +1192,9 @@ public final class NpcEconomyGameTests {
     }
 
     /**
-     * B returns A's mail: it reaches A unread, its sender suffixed and its ransom cleared, by UUID or by name. A mail
-     * whose sender is no known player is deleted with the 1.12.2 message.
+     * B returns A's mail: it reaches A unread, its sender suffixed and its ransom cleared, by UUID or by the name of
+     * an online player (ignoring case). By UUID an offline player with a player file gets it through the outbox; a
+     * mail whose UUID is no known player is deleted with the 1.12.2 message.
      */
     private static void returnToSender(GameTestHelper h) {
         List<Component> messages = new ArrayList<>();
@@ -1204,7 +1208,7 @@ public final class NpcEconomyGameTests {
             byUuid.setRead(true);
             PlayerMail sent = deliverArrived(b, byUuid, 1000L);
 
-            h.assertTrue(Mails.returnToSender(b, sent.receivedAt()), "returned by UUID");
+            h.assertValueEqual(Mails.ReturnResult.RETURNED, Mails.returnToSender(b, sent.receivedAt()), "by UUID");
             h.assertTrue(bySubject(b, "GtMailRetUuid") == null, "gone from B");
             PlayerMail back = bySubject(a, "GtMailRetUuid");
             h.assertTrue(back != null, "reached A");
@@ -1214,16 +1218,82 @@ public final class NpcEconomyGameTests {
             h.assertTrue(back.returned(), "marked returned");
             h.assertFalse(suffix.equals("mailbox.returned"), "suffix translated: " + suffix);
 
-            PlayerMail byName = deliverArrived(b, new PlayerMail(mailTag("GtMailRetName", "GtMailRetA")), 2000L);
-            h.assertTrue(Mails.returnToSender(b, byName.receivedAt()), "returned by name");
+            PlayerMail byName = deliverArrived(b, new PlayerMail(mailTag("GtMailRetName", "gtmailreta")), 2000L);
+            h.assertValueEqual(Mails.ReturnResult.RETURNED, Mails.returnToSender(b, byName.receivedAt()), "by name");
             h.assertTrue(bySubject(a, "GtMailRetName") != null, "reached A by name");
 
             PlayerMail ghost = new PlayerMail(mailTag("GtMailRetGhost", "GtMailRetGhost"));
             ghost.setSenderUuid(UUID.randomUUID());
             PlayerMail lost = deliverArrived(b, ghost, 3000L);
-            h.assertFalse(Mails.returnToSender(b, lost.receivedAt()), "no such sender");
+            h.assertValueEqual(Mails.ReturnResult.DELETED_NO_SENDER, Mails.returnToSender(b, lost.receivedAt()),
+                    "no such sender");
             h.assertTrue(bySubject(b, "GtMailRetGhost") == null, "deleted");
             h.assertTrue(saidWith(messages, "mailbox.error.return.player", "GtMailRetGhost"), "error message");
+
+            UUID offline = UUID.randomUUID();
+            NpcStoryGameTests.removePlayer(h, NpcCommandGameTests.survivalServerPlayer(h, "GtMailRetOff", offline,
+                    m -> {})); // logged out: their player file exists
+            PlayerMail toOffline = new PlayerMail(mailTag("GtMailRetOffline", "GtMailRetOff"));
+            toOffline.setSenderUuid(offline);
+            PlayerMail kept = deliverArrived(b, toOffline, 4000L);
+            h.assertValueEqual(Mails.ReturnResult.RETURNED, Mails.returnToSender(b, kept.receivedAt()),
+                    "offline known sender");
+            List<PlayerMail> waiting = MailOutbox.get(h.getLevel().getServer()).take(offline);
+            h.assertTrue(waiting.stream().anyMatch(m -> m.subject().equals("GtMailRetOffline")), "in the outbox");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, a);
+            NpcStoryGameTests.removePlayer(h, b);
+        }
+    }
+
+    /** No {@code SenderUUID} and nobody online by that name: the mail stays as it was, and the reader is told. */
+    private static void returnWithoutUuidKeepsMail(GameTestHelper h) {
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer b = NpcCommandGameTests.survivalServerPlayer(h, "GtMailKeepB", messages::add);
+        try {
+            PlayerMail letter = new PlayerMail(mailTag("GtMailKeep", "GtMailKeepNobody"));
+            letter.setMoney(7);
+            letter.setRansom(3);
+            ListTag items = new ListTag();
+            CompoundTag stick = new CompoundTag();
+            stick.putByte("Slot", (byte) 0);
+            stick.putString("id", "minecraft:stick");
+            stick.putInt("count", 2);
+            items.add(stick);
+            letter.setItems(items);
+            PlayerMail mail = deliverArrived(b, letter, 1000L);
+            CompoundTag before = mail.save();
+
+            h.assertValueEqual(Mails.ReturnResult.KEPT_SENDER_OFFLINE, Mails.returnToSender(b, mail.receivedAt()),
+                    "kept");
+            PlayerMail still = bySubject(b, "GtMailKeep");
+            h.assertTrue(still != null, "still in the mailbox");
+            h.assertValueEqual(before, still.save(), "unchanged");
+            h.assertTrue(saidWith(messages, "mailbox.error.return.offline", "GtMailKeepNobody"), "offline message");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, b);
+        }
+    }
+
+    /** The copy A gets back is marked returned: returning it again is refused and it stays with A. */
+    private static void returnedNotReturnedAgain(GameTestHelper h) {
+        ServerPlayer a = NpcCommandGameTests.survivalServerPlayer(h, "GtMailTwiceA");
+        ServerPlayer b = NpcCommandGameTests.survivalServerPlayer(h, "GtMailTwiceB");
+        try {
+            PlayerMail letter = new PlayerMail(mailTag("GtMailTwice", "GtMailTwiceA"));
+            letter.setSenderUuid(a.getUUID());
+            PlayerMail sent = deliverArrived(b, letter, 1000L);
+            h.assertValueEqual(Mails.ReturnResult.RETURNED, Mails.returnToSender(b, sent.receivedAt()), "first");
+            PlayerMail back = bySubject(a, "GtMailTwice");
+            h.assertTrue(back != null, "reached A");
+            back.setDelay(0L); // arrived
+
+            h.assertValueEqual(Mails.ReturnResult.REFUSED, Mails.returnToSender(a, back.receivedAt()), "again");
+            h.assertTrue(bySubject(a, "GtMailTwice") != null, "kept by A");
+            h.assertTrue(bySubject(b, "GtMailTwice") == null, "not back at B");
+            h.assertValueEqual(Mails.ReturnResult.REFUSED, Mails.returnToSender(a, back.receivedAt() + 99L), "missing");
             h.succeed();
         } finally {
             NpcStoryGameTests.removePlayer(h, a);
