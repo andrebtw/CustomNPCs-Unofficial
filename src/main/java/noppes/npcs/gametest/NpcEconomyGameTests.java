@@ -127,6 +127,8 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("delete_modes", () -> NpcEconomyGameTests::deleteModes);
         FUNCTIONS.register("outbox_delivers_once_at_login", () -> NpcEconomyGameTests::outboxDeliversOnceAtLogin);
         FUNCTIONS.register("expired_mail_removed_on_check", () -> NpcEconomyGameTests::expiredMailRemovedOnCheck);
+        FUNCTIONS.register("old_outbox_mail_survives_check_after_login",
+                () -> NpcEconomyGameTests::oldOutboxMailSurvivesCheck);
         FUNCTIONS.register("import_fills_economy_attachments", () -> NpcEconomyGameTests::importFillsEconomyAttachments);
         FUNCTIONS.register("original_bank_list_imports", () -> NpcEconomyGameTests::originalBankListImports);
         FUNCTIONS.register("import_after_2d3_adds_new_sections_once", () -> NpcEconomyGameTests::importAfter2d3);
@@ -1492,6 +1494,33 @@ public final class NpcEconomyGameTests {
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
             MailOutbox.get(server).take(player.getUUID());
+        }
+    }
+
+    /**
+     * Final review F1: outbox mail sent 31 days ago (the player stayed offline) arrives at the login and the 30-day
+     * deletion counts from there, so the next 200-tick check keeps it.
+     */
+    private static void oldOutboxMailSurvivesCheck(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        UUID uuid = UUID.randomUUID();
+        PlayerMail old = new PlayerMail(mailTag("GtMailOldOutbox", "Mayor"));
+        old.setDelay(120_000L);
+        old.setReceivedAt(System.currentTimeMillis() - 31 * DAY);
+        MailOutbox.get(server).add(uuid, old);
+
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailOldOutboxP", uuid, m -> {});
+        try {
+            h.assertTrue(bySubject(player, "GtMailOldOutbox") != null, "delivered at login");
+            player.tickCount = 400;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            PlayerMail mail = bySubject(player, "GtMailOldOutbox");
+            h.assertTrue(mail != null, "the 31-day-old outbox mail survives the check after login");
+            h.assertTrue(Mails.arrived(mail, System.currentTimeMillis(), false), "it has arrived");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            MailOutbox.get(server).take(uuid);
         }
     }
 

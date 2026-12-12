@@ -237,14 +237,22 @@ public final class Mails {
         }
     }
 
-    /** The outbox is emptied for the player before their mail is added. */
+    /**
+     * The outbox is emptied for the player before their mail is added. Each mail arrives now at the latest (its delay
+     * raised to the time it waited, as the 1.12.2 import does), so the 30-day deletion counts from the delivery, not
+     * from the send.
+     */
     private static void deliverWaiting(ServerPlayer player) {
         List<PlayerMail> waiting = MailOutbox.get(player.level().getServer()).take(player.getUUID());
         if (waiting.isEmpty()) {
             return;
         }
         PlayerMailData box = mailbox(player);
-        waiting.forEach(box::add);
+        long now = System.currentTimeMillis();
+        for (PlayerMail mail : waiting) {
+            mail.setDelay(Math.max(mail.delay(), now - mail.receivedAt()));
+            box.add(mail);
+        }
     }
 
     // ---- helpers ----
