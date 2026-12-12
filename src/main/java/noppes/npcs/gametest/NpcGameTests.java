@@ -125,6 +125,7 @@ public final class NpcGameTests {
         NpcStoryGameTests.FUNCTIONS.register(modBus);
         NpcStoryGameTests.RELOAD.register(modBus);
         NpcStoryGameTests.NO_COMMAND_BLOCKS.register(modBus);
+        NpcEconomyGameTests.FUNCTIONS.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
     }
 
@@ -176,6 +177,7 @@ public final class NpcGameTests {
                 NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
         registerAll(event, NpcWorldGameTests.RAIN, arenaAt(event, "rain", 6000, TestEnvironmentDefinition.Weather.Type.RAIN));
         registerAll(event, NpcStoryGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcEconomyGameTests.FUNCTIONS, arena);
         // Reloading the dialog and quest registries is server-wide: its own environment is its own batch, run alone.
         registerAll(event, NpcStoryGameTests.RELOAD, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "story_reload"),

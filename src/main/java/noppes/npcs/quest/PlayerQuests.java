@@ -21,6 +21,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.TagValueInput;
 import noppes.npcs.CustomNpcs;
+import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.constants.EnumQuestCompletion;
 import noppes.npcs.constants.EnumQuestRepeat;
 import noppes.npcs.constants.EnumQuestTask;
@@ -279,6 +280,7 @@ public final class PlayerQuests {
                     0.1f, 0.5f * ((r.nextFloat() - r.nextFloat()) * 0.7f + 1.8f));
             p.giveExperiencePoints(q.rewardExp());
         }
+        payMoney(p, q);
         logSkippedRewards(q);
         addFactionPoints(p, q);
         for (ItemStack stack : items) {
@@ -386,13 +388,25 @@ public final class PlayerQuests {
     }
 
     /** Money, donat and mail rewards come with 2d-4 (ruling 5). */
+    /** 1.12.2 order: coins, then donations, after the experience; a credit that leaves the balance range is refused. */
+    private static void payMoney(ServerPlayer p, Quest q) {
+        PlayerMoney money = PlayerMoney.of(p);
+        if (q.rewardMoney() > 0 && !money.addCoins(q.rewardMoney())) {
+            CustomNpcs.LOGGER.warn("Quest {}: coin reward {} refused for {}, the balance would pass {}", q.id,
+                    q.rewardMoney(), p.getScoreboardName(), PlayerMoney.MAX);
+        }
+        if (q.rewardDonat() > 0 && !money.addDonat(q.rewardDonat())) {
+            CustomNpcs.LOGGER.warn("Quest {}: donation reward {} refused for {}, the balance would pass {}", q.id,
+                    q.rewardDonat(), p.getScoreboardName(), PlayerMoney.MAX);
+        }
+    }
+
     private static void logSkippedRewards(Quest q) {
         CompoundTag mail = q.save().getCompoundOrEmpty("QuestMail");
         boolean hasMail = !mail.getStringOr("Subject", "").isEmpty() && !mail.getStringOr("Sender", "").isEmpty()
                 && !mail.getCompoundOrEmpty("Message").isEmpty();
-        if (q.rewardMoney() > 0 || q.rewardDonat() > 0 || hasMail) {
-            CustomNpcs.LOGGER.info("Quest {}: money ({}), donat ({}) and mail ({}) rewards are not given yet",
-                    q.id, q.rewardMoney(), q.rewardDonat(), hasMail);
+        if (hasMail) {
+            CustomNpcs.LOGGER.info("Quest {}: the mail reward is not given yet", q.id);
         }
     }
 

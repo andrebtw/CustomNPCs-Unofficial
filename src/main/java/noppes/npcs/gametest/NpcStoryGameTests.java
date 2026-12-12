@@ -284,22 +284,22 @@ public final class NpcStoryGameTests {
     // ---- quest rules (Task 6) ----
 
     /** A survival player standing in the test's arena, so {@code @p} from its position is this player. */
-    private static ServerPlayer questPlayer(GameTestHelper h, String tag) {
+    static ServerPlayer questPlayer(GameTestHelper h, String tag) {
         return questPlayer(h, tag, "test-survival-player");
     }
 
-    private static ServerPlayer questPlayer(GameTestHelper h, String tag, String name) {
+    static ServerPlayer questPlayer(GameTestHelper h, String tag, String name) {
         ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name);
         player.snapTo(h.absoluteVec(new Vec3(16.5d, 1.0d, 16.5d)));
         player.addTag(tag);
         return player;
     }
 
-    private static void removePlayer(GameTestHelper h, ServerPlayer player) {
+    static void removePlayer(GameTestHelper h, ServerPlayer player) {
         h.getLevel().getServer().getPlayerList().remove(player);
     }
 
-    private static QuestRegistry quests(GameTestHelper h) {
+    static QuestRegistry quests(GameTestHelper h) {
         return QuestRegistry.get(h.getLevel().getServer());
     }
 
@@ -323,7 +323,7 @@ public final class NpcStoryGameTests {
         return out.buildResult();
     }
 
-    private static QuestObjective objective(EnumQuestTask type, String target, int max) {
+    static QuestObjective objective(EnumQuestTask type, String target, int max) {
         QuestObjective o = new QuestObjective(type);
         o.targetName = target;
         o.maxProgress = max;
@@ -331,7 +331,7 @@ public final class NpcStoryGameTests {
     }
 
     /** A new quest (id allocated by the registry on save). */
-    private static Quest newQuest(String title, EnumQuestCompletion completion, QuestObjective... objectives) {
+    static Quest newQuest(String title, EnumQuestCompletion completion, QuestObjective... objectives) {
         Quest q = Quest.load(-1, "unsaved", new CompoundTag());
         q.setTitle(title);
         q.setCompletion(completion);

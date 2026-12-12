@@ -5,6 +5,7 @@ import java.util.function.Supplier;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import noppes.npcs.dialog.PlayerDialogData;
 import noppes.npcs.faction.PlayerFactionPoints;
+import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.quest.PlayerQuestData;
 
 /** Data attachments (replace the 1.12.2 PlayerData capability, piece by piece). */
@@ -28,6 +29,13 @@ public final class NpcAttachments {
             NpcRegistries.ATTACHMENT_TYPES.register("quest_data", () -> AttachmentType
                     .builder(PlayerQuestData::new)
                     .serialize(PlayerQuestData.CODEC)
+                    .copyOnDeath()
+                    .build());
+
+    public static final Supplier<AttachmentType<PlayerMoney>> PLAYER_MONEY =
+            NpcRegistries.ATTACHMENT_TYPES.register("player_money", () -> AttachmentType
+                    .builder(PlayerMoney::new)
+                    .serialize(PlayerMoney.CODEC)
                     .copyOnDeath()
                     .build());
 
