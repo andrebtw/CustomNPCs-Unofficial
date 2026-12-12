@@ -35,4 +35,18 @@ class LangTest {
             assertTrue(lang.has(key), key);
         }
     }
+
+    /** Transporter messages (stage 2d-4); the 1.12.2 texts, with the broken colour codes written as {@code §c}. */
+    @Test
+    void transporterMessagesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        for (String key : new String[] {"transporter.go.way", "transporter.hover.not.money",
+                "transporter.hover.not.item", "transporter.unlock"}) {
+            assertTrue(lang.has(key), key);
+        }
+        assertTrue(lang.get("transporter.hover.not.money").getAsString().startsWith("\u00a7c"));
+        assertTrue(lang.get("transporter.hover.not.item").getAsString().startsWith("\u00a7c"));
+    }
 }

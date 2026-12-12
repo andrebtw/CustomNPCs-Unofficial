@@ -7,6 +7,7 @@ import noppes.npcs.dialog.PlayerDialogData;
 import noppes.npcs.faction.PlayerFactionPoints;
 import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.quest.PlayerQuestData;
+import noppes.npcs.transport.PlayerTransportData;
 
 /** Data attachments (replace the 1.12.2 PlayerData capability, piece by piece). */
 public final class NpcAttachments {
@@ -36,6 +37,13 @@ public final class NpcAttachments {
             NpcRegistries.ATTACHMENT_TYPES.register("player_money", () -> AttachmentType
                     .builder(PlayerMoney::new)
                     .serialize(PlayerMoney.CODEC)
+                    .copyOnDeath()
+                    .build());
+
+    public static final Supplier<AttachmentType<PlayerTransportData>> TRANSPORT_DATA =
+            NpcRegistries.ATTACHMENT_TYPES.register("transport_data", () -> AttachmentType
+                    .builder(PlayerTransportData::new)
+                    .serialize(PlayerTransportData.CODEC)
                     .copyOnDeath()
                     .build());
 

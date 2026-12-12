@@ -18,6 +18,10 @@ import noppes.npcs.clone.CloneText;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.DimensionDataStorage;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.Vec3;
+import noppes.npcs.transport.Transports;
 import noppes.npcs.transport.TransportLocation;
 import noppes.npcs.transport.TransportRegistry;
 import noppes.npcs.util.LegacyItems;
@@ -53,6 +57,15 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("import_refused_over_admin_data", () -> NpcEconomyGameTests::importRefusedOverAdminData);
         IMPORT.register("server_start_imports_transport", () -> NpcEconomyGameTests::serverStartImportsTransport);
         FUNCTIONS.register("quest_pays_money_and_donat", () -> NpcEconomyGameTests::questPaysMoneyAndDonat);
+        FUNCTIONS.register("travel_pays_and_teleports", () -> NpcEconomyGameTests::travelPaysAndTeleports);
+        FUNCTIONS.register("travel_locked_refused", () -> NpcEconomyGameTests::travelLockedRefused);
+        FUNCTIONS.register("travel_short_of_money_or_items_takes_nothing",
+                () -> NpcEconomyGameTests::travelShortTakesNothing);
+        FUNCTIONS.register("travel_to_missing_level_charges_nothing", () -> NpcEconomyGameTests::travelMissingLevel);
+        FUNCTIONS.register("creative_travel_is_free", () -> NpcEconomyGameTests::creativeTravelIsFree);
+        FUNCTIONS.register("travel_across_dimensions", () -> NpcEconomyGameTests::travelAcrossDimensions);
+        FUNCTIONS.register("travel_twice_pays_twice_only_when_affordable",
+                () -> NpcEconomyGameTests::travelTwicePaysTwice);
         FUNCTIONS.register("fix_inventory_upgrades_and_drops", () -> NpcEconomyGameTests::fixInventoryUpgradesAndDrops);
     }
 
@@ -251,6 +264,190 @@ public final class NpcEconomyGameTests {
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
             NpcStoryGameTests.quests(h).deleteCategory(category);
+        }
+    }
+
+    // ---- transport: unlocking and travelling
+
+    private static TransportLocation travelLocation(GameTestHelper h, String category, String name, int type,
+            int dimension) {
+        TransportRegistry registry = TransportRegistry.get(h.getLevel().getServer());
+        int categoryId = registry.saveCategory(-1, category).id;
+        TransportLocation loc = new TransportLocation();
+        loc.setName(name);
+        loc.setType(type);
+        loc.setDimension(dimension);
+        loc.setPos(h.absolutePos(new BlockPos(4, 1, 4)));
+        return registry.saveLocation(categoryId, loc);
+    }
+
+    private static void costs(TransportLocation loc, long coins, int dirt) {
+        loc.setCost(coins);
+        if (dirt > 0) {
+            CompoundTag item = new CompoundTag();
+            item.putString("id", "minecraft:dirt");
+            item.putInt("count", dirt);
+            ListTag list = new ListTag();
+            list.add(item);
+            loc.setCostItems(list);
+        }
+    }
+
+    private static void removeCategory(GameTestHelper h, String category, TransportLocation... locs) {
+        TransportRegistry registry = TransportRegistry.get(h.getLevel().getServer());
+        for (TransportLocation loc : locs) { registry.removeLocation(loc.id()); }
+        for (var c : new ArrayList<>(registry.categories())) {
+            if (c.title().equals(category)) { registry.removeCategory(c.id); }
+        }
+    }
+
+    private static int dirt(ServerPlayer player) {
+        int count = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.is(Items.DIRT)) { count += stack.getCount(); }
+        }
+        return count;
+    }
+
+    private static void travelPaysAndTeleports(GameTestHelper h) {
+        String category = "GtTravelA";
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtTravelAP", "GtTravelAPlayer");
+        TransportLocation loc = travelLocation(h, category, "GtTravelAPort", 0, 0);
+        try {
+            loc.setYawPitch(90f, 10f);
+            costs(loc, 5, 2);
+            Transports.unlock(player, loc.id());
+            PlayerMoney.of(player).setCoins(8);
+            player.getInventory().add(new ItemStack(Items.DIRT, 3));
+
+            h.assertValueEqual(Transports.TravelResult.TRAVELLED, Transports.travel(player, loc.id()), "result");
+
+            h.assertTrue(player.level() == h.getLevel(), "in the overworld test level");
+            h.assertValueEqual(h.absoluteVec(new Vec3(4.5, 1, 4.5)), player.position(), "block centre");
+            h.assertValueEqual(90f, player.getYRot(), "yaw");
+            h.assertValueEqual(3L, PlayerMoney.of(player).coins(), "coins");
+            h.assertValueEqual(1, dirt(player), "dirt");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeCategory(h, category, loc);
+        }
+    }
+
+    private static void travelLockedRefused(GameTestHelper h) {
+        String category = "GtTravelLock";
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtTravelLockP", "GtTravelLockPlayer");
+        TransportLocation locked = travelLocation(h, category, "GtTravelLockA", 0, 0);
+        TransportLocation open = travelLocation(h, category, "GtTravelLockB", 1, 0);
+        try {
+            h.assertValueEqual(Transports.TravelResult.LOCKED, Transports.travel(player, locked.id()), "type 0");
+            h.assertValueEqual(Transports.TravelResult.TRAVELLED, Transports.travel(player, open.id()), "type 1");
+            h.assertValueEqual(Transports.TravelResult.UNKNOWN, Transports.travel(player, 987654), "unknown id");
+            h.assertFalse(Transports.unlock(player, 987654), "unknown id cannot be unlocked");
+            h.assertTrue(Transports.unlock(player, locked.id()), "unlock");
+            h.assertFalse(Transports.unlock(player, locked.id()), "already unlocked");
+            h.assertValueEqual(Transports.TravelResult.TRAVELLED, Transports.travel(player, locked.id()), "unlocked");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeCategory(h, category, locked, open);
+        }
+    }
+
+    private static void travelShortTakesNothing(GameTestHelper h) {
+        String category = "GtTravelShort";
+        List<net.minecraft.network.chat.Component> messages = new ArrayList<>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtTravelShortPlayer", messages::add);
+        TransportLocation loc = travelLocation(h, category, "GtTravelShortPort", 1, 0);
+        try {
+            costs(loc, 5, 2);
+            player.getInventory().add(new ItemStack(Items.DIRT, 3));
+            PlayerMoney.of(player).setCoins(4);
+
+            h.assertValueEqual(Transports.TravelResult.NO_MONEY, Transports.travel(player, loc.id()), "money");
+            h.assertValueEqual(4L, PlayerMoney.of(player).coins(), "coins kept");
+            h.assertValueEqual(3, dirt(player), "dirt kept");
+            h.assertTrue(messages.stream().anyMatch(m -> m.getString().contains("enough money")), "money message");
+
+            player.getInventory().clearContent();
+            player.getInventory().add(new ItemStack(Items.DIRT, 1));
+            PlayerMoney.of(player).setCoins(8);
+            h.assertValueEqual(Transports.TravelResult.NO_ITEMS, Transports.travel(player, loc.id()), "items");
+            h.assertValueEqual(8L, PlayerMoney.of(player).coins(), "coins kept");
+            h.assertValueEqual(1, dirt(player), "dirt kept");
+            h.assertTrue(messages.stream().anyMatch(m -> m.getString().contains("enough items")), "item message");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeCategory(h, category, loc);
+        }
+    }
+
+    /** Review Focus 2: an unusable level is refused before anything is charged. */
+    private static void travelMissingLevel(GameTestHelper h) {
+        String category = "GtTravelNoLevel";
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtTravelNoLevelP", "GtTravelNoLevelPlayer");
+        TransportLocation loc = travelLocation(h, category, "GtTravelNoLevelPort", 1, 7);
+        try {
+            costs(loc, 5, 2);
+            player.getInventory().add(new ItemStack(Items.DIRT, 3));
+            PlayerMoney.of(player).setCoins(8);
+
+            h.assertValueEqual(Transports.TravelResult.NO_LEVEL, Transports.travel(player, loc.id()), "result");
+            h.assertValueEqual(8L, PlayerMoney.of(player).coins(), "coins kept");
+            h.assertValueEqual(3, dirt(player), "dirt kept");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeCategory(h, category, loc);
+        }
+    }
+
+    private static void creativeTravelIsFree(GameTestHelper h) {
+        String category = "GtTravelFree";
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        TransportLocation loc = travelLocation(h, category, "GtTravelFreePort", 1, 0);
+        try {
+            costs(loc, 5, 2);
+            h.assertValueEqual(0L, PlayerMoney.of(player).coins(), "no coins");
+            h.assertValueEqual(Transports.TravelResult.TRAVELLED, Transports.travel(player, loc.id()), "result");
+            h.assertValueEqual(0L, PlayerMoney.of(player).coins(), "still no coins");
+            h.succeed();
+        } finally {
+            removeCategory(h, category, loc);
+        }
+    }
+
+    private static void travelAcrossDimensions(GameTestHelper h) {
+        String category = "GtTravelNether";
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtTravelNetherP", "GtTravelNetherPlayer");
+        TransportLocation loc = travelLocation(h, category, "GtTravelNetherPort", 1, -1);
+        try {
+            h.assertValueEqual(Transports.TravelResult.TRAVELLED, Transports.travel(player, loc.id()), "result");
+            h.assertValueEqual(net.minecraft.world.level.Level.NETHER, player.level().dimension(), "level");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeCategory(h, category, loc);
+        }
+    }
+
+    /** Travelling twice charges twice only while the player can afford it. */
+    private static void travelTwicePaysTwice(GameTestHelper h) {
+        String category = "GtTravelTwice";
+        ServerPlayer player = NpcStoryGameTests.questPlayer(h, "GtTravelTwiceP", "GtTravelTwicePlayer");
+        TransportLocation loc = travelLocation(h, category, "GtTravelTwicePort", 1, 0);
+        try {
+            costs(loc, 5, 0);
+            PlayerMoney.of(player).setCoins(8);
+            h.assertValueEqual(Transports.TravelResult.TRAVELLED, Transports.travel(player, loc.id()), "first");
+            h.assertValueEqual(Transports.TravelResult.NO_MONEY, Transports.travel(player, loc.id()), "second");
+            h.assertValueEqual(3L, PlayerMoney.of(player).coins(), "charged once");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeCategory(h, category, loc);
         }
     }
 }

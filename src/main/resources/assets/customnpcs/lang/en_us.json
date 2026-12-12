@@ -23,5 +23,9 @@
   "quest.message.manual.0": "§7Task \",%s§7\" - %s§7/%s§7. Quest: %s",
   "quest.message.manual.1": "§7Task \",%s§7\" -§2 Done§7Quest: %s",
   "faction.decreasepoints": "Faction %s decreased by %s points",
-  "faction.increasepoints": "Faction %s increased by %s points"
+  "faction.increasepoints": "Faction %s increased by %s points",
+  "transporter.go.way": "We're leaving now",
+  "transporter.hover.not.money": "§cYou don't have enough money to pay for the move",
+  "transporter.hover.not.item": "§cYou don't have enough items to pay for the move",
+  "transporter.unlock": "Transport to %s from %s is now unlocked"
 }

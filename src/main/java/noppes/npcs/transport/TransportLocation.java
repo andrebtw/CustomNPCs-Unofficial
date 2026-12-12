@@ -99,6 +99,22 @@ public final class TransportLocation {
         return tag.getCompoundOrEmpty("CostInv").getListOrEmpty("NpcMiscInv");
     }
 
+    public void setCost(long cost) {
+        tag.putLong("Cost", cost);
+    }
+
+    public void setYawPitch(float yaw, float pitch) {
+        tag.putFloat("PlayerYaw", yaw);
+        tag.putFloat("PlayerPitch", pitch);
+    }
+
+    /** Sets the cost items ({@code CostInv.NpcMiscInv}), in the 1.21.11 item format. */
+    public void setCostItems(ListTag items) {
+        CompoundTag inv = new CompoundTag();
+        inv.put("NpcMiscInv", items);
+        tag.put("CostInv", inv);
+    }
+
     public CompoundTag save() {
         return tag.copy();
     }
