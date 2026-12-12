@@ -71,4 +71,11 @@ class NpcFilesTest {
     void missing_dat_is_empty() {
         assertEquals(Optional.empty(), NpcFiles.readLegacyDat(dir.resolve("none.dat")));
     }
+
+    @Test
+    void corrupt_dat_without_old_is_empty() throws IOException {
+        Path file = dir.resolve("bank.dat");
+        Files.write(file, new byte[] {9, 8, 7, 6, 5, 4, 3, 2, 1, 0});
+        assertEquals(Optional.empty(), NpcFiles.readLegacyDat(file));
+    }
 }

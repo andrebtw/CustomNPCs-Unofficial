@@ -88,6 +88,7 @@ public final class NpcFiles {
         try {
             return Optional.of(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()));
         } catch (IOException | RuntimeException e) {
+            CustomNpcs.LOGGER.warn("Could not read legacy file {}", file, e);
             return Optional.empty();
         }
     }
