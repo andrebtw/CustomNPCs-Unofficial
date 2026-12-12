@@ -6,6 +6,7 @@ import net.neoforged.neoforge.attachment.AttachmentType;
 import noppes.npcs.bank.PlayerBankData;
 import noppes.npcs.dialog.PlayerDialogData;
 import noppes.npcs.faction.PlayerFactionPoints;
+import noppes.npcs.mail.PlayerMailData;
 import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.quest.PlayerQuestData;
 import noppes.npcs.transport.PlayerTransportData;
@@ -52,6 +53,13 @@ public final class NpcAttachments {
             NpcRegistries.ATTACHMENT_TYPES.register("bank_data", () -> AttachmentType
                     .builder(PlayerBankData::new)
                     .serialize(PlayerBankData.CODEC)
+                    .copyOnDeath()
+                    .build());
+
+    public static final Supplier<AttachmentType<PlayerMailData>> MAIL_DATA =
+            NpcRegistries.ATTACHMENT_TYPES.register("mail_data", () -> AttachmentType
+                    .builder(PlayerMailData::new)
+                    .serialize(PlayerMailData.CODEC)
                     .copyOnDeath()
                     .build());
 

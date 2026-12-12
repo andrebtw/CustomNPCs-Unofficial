@@ -32,6 +32,7 @@ import noppes.npcs.entity.data.DropSet;
 import noppes.npcs.faction.Faction;
 import noppes.npcs.faction.FactionRegistry;
 import noppes.npcs.faction.PlayerFactionPoints;
+import noppes.npcs.mail.Mails;
 import noppes.npcs.quest.PlayerQuestData.ActiveQuest;
 import noppes.npcs.registry.NpcAttachments;
 
@@ -252,7 +253,8 @@ public final class PlayerQuests {
 
     /**
      * {@code SPacketQuestCompletionCheck} order: roll the rewards, take the {@code LeaveItem} objective items, XP,
-     * faction points, reward items, the quest command, finish (forgetting), the next quest, the finished message.
+     * money, faction points, mail, reward items, the quest command, finish (forgetting), the next quest, the finished
+     * message.
      * Does nothing unless the quest is active and its objectives are done; waits while the player is dead (the quest
      * stays completed and the recheck in {@link QuestEvents} turns it in after the respawn).
      */
@@ -281,8 +283,8 @@ public final class PlayerQuests {
             p.giveExperiencePoints(q.rewardExp());
         }
         payMoney(p, q);
-        logSkippedRewards(q);
         addFactionPoints(p, q);
+        Mails.sendQuestMail(p, q);
         for (ItemStack stack : items) {
             givePlayerItem(p, stack);
         }
@@ -387,7 +389,6 @@ public final class PlayerQuests {
         }
     }
 
-    /** Money, donat and mail rewards come with 2d-4 (ruling 5). */
     /** 1.12.2 order: coins, then donations, after the experience; a credit that leaves the balance range is refused. */
     private static void payMoney(ServerPlayer p, Quest q) {
         PlayerMoney money = PlayerMoney.of(p);
@@ -398,15 +399,6 @@ public final class PlayerQuests {
         if (q.rewardDonat() > 0 && !money.addDonat(q.rewardDonat())) {
             CustomNpcs.LOGGER.warn("Quest {}: donation reward {} refused for {}, the balance would pass {}", q.id,
                     q.rewardDonat(), p.getScoreboardName(), PlayerMoney.MAX);
-        }
-    }
-
-    private static void logSkippedRewards(Quest q) {
-        CompoundTag mail = q.save().getCompoundOrEmpty("QuestMail");
-        boolean hasMail = !mail.getStringOr("Subject", "").isEmpty() && !mail.getStringOr("Sender", "").isEmpty()
-                && !mail.getCompoundOrEmpty("Message").isEmpty();
-        if (hasMail) {
-            CustomNpcs.LOGGER.info("Quest {}: the mail reward is not given yet", q.id);
         }
     }
 

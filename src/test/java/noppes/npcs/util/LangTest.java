@@ -63,4 +63,17 @@ class LangTest {
         assertTrue(lang.get("hover.operation.not.money").getAsString().startsWith("\u00a7c"));
         assertTrue(lang.get("message.bank.not.access").getAsString().contains("You cannot use this bank"));
     }
+
+    /** Mail messages (stage 2d-4); the 1.12.2 texts. */
+    @Test
+    void mailMessagesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        for (String key : new String[] {"mailbox.returned", "mailbox.error.return.player"}) {
+            assertTrue(lang.has(key), key);
+        }
+        assertTrue(lang.get("mailbox.returned").getAsString().equals("(refunds)"));
+        assertTrue(lang.get("mailbox.error.return.player").getAsString().contains("has permanently left this world"));
+    }
 }

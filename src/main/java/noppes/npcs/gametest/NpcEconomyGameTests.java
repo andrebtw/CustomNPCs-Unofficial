@@ -42,6 +42,20 @@ import noppes.npcs.constants.EnumQuestTask;
 import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.quest.PlayerQuests;
 import noppes.npcs.quest.Quest;
+import noppes.npcs.constants.EnumQuestRepeat;
+import noppes.npcs.dialog.Dialog;
+import noppes.npcs.dialog.DialogRegistry;
+import noppes.npcs.mail.MailOutbox;
+import noppes.npcs.mail.Mails;
+import noppes.npcs.mail.PlayerMail;
+import noppes.npcs.mail.PlayerMailData;
+import noppes.npcs.registry.NpcAttachments;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import java.util.UUID;
 
 /**
  * GameTests for money, transport, banks and mail (stage 2d-4), run in the combat arena. Tests share one level and
@@ -88,6 +102,16 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("public_bank_shared_and_access_list", () -> NpcEconomyGameTests::publicBankShared);
         FUNCTIONS.register("only_owner_opens_public_cells", () -> NpcEconomyGameTests::onlyOwnerOpensPublicCells);
         FUNCTIONS.register("shrunk_settings_keep_items", () -> NpcEconomyGameTests::shrunkSettingsKeepItems);
+        FUNCTIONS.register("quest_mail_delivered_at_turn_in", () -> NpcEconomyGameTests::questMailDelivered);
+        FUNCTIONS.register("dialog_mail_sent_by_hook", () -> NpcEconomyGameTests::dialogMailSentByHook);
+        FUNCTIONS.register("read_starts_quest_once", () -> NpcEconomyGameTests::readStartsQuestOnce);
+        FUNCTIONS.register("unarrived_mail_cannot_be_read", () -> NpcEconomyGameTests::unarrivedMailCannotBeRead);
+        FUNCTIONS.register("take_money_twice_pays_once", () -> NpcEconomyGameTests::takeMoneyTwicePaysOnce);
+        FUNCTIONS.register("ransom_blocks_items_until_paid", () -> NpcEconomyGameTests::ransomBlocksItems);
+        FUNCTIONS.register("return_to_sender", () -> NpcEconomyGameTests::returnToSender);
+        FUNCTIONS.register("delete_modes", () -> NpcEconomyGameTests::deleteModes);
+        FUNCTIONS.register("outbox_delivers_once_at_login", () -> NpcEconomyGameTests::outboxDeliversOnceAtLogin);
+        FUNCTIONS.register("expired_mail_removed_on_check", () -> NpcEconomyGameTests::expiredMailRemovedOnCheck);
     }
 
     private NpcEconomyGameTests() {}
@@ -928,6 +952,357 @@ public final class NpcEconomyGameTests {
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
             removeBank(h, bank);
+        }
+    }
+
+    // ---- mail (Task 9)
+
+    private static final long DAY = 86_400_000L;
+
+    private static PlayerMailData mailbox(ServerPlayer player) {
+        return player.getData(NpcAttachments.MAIL_DATA);
+    }
+
+    /** A valid mail compound (subject, sender, one page). */
+    private static CompoundTag mailTag(String subject, String sender) {
+        PlayerMail mail = new PlayerMail();
+        mail.setSubject(subject);
+        mail.setSender(sender);
+        mail.setPages(List.of("Dear " + subject));
+        return mail.save();
+    }
+
+    /** Puts a copy of the mail straight into the mailbox, arrived {@code agoMillis} ago; returns the stored mail. */
+    private static PlayerMail deliverArrived(ServerPlayer player, PlayerMail mail, long agoMillis) {
+        PlayerMail copy = mail.copy();
+        copy.setDelay(120_000L);
+        copy.setReceivedAt(System.currentTimeMillis() - 120_000L - agoMillis);
+        mailbox(player).add(copy);
+        return copy;
+    }
+
+    private static PlayerMail arrivedMail(ServerPlayer player, String subject, String sender) {
+        return deliverArrived(player, new PlayerMail(mailTag(subject, sender)), 1000L);
+    }
+
+    private static PlayerMail bySubject(ServerPlayer player, String subject) {
+        return mailbox(player).mails().stream().filter(m -> m.subject().equals(subject)).findFirst().orElse(null);
+    }
+
+    private static long countSubject(ServerPlayer player, String subject) {
+        return mailbox(player).mails().stream().filter(m -> m.subject().equals(subject)).count();
+    }
+
+    private static Quest mailQuest(String title, CompoundTag questMail) {
+        CompoundTag file = new CompoundTag();
+        file.put("QuestMail", questMail);
+        Quest q = Quest.load(-1, "unsaved", file);
+        q.setTitle(title);
+        q.setCompletion(EnumQuestCompletion.Instant);
+        q.setRepeat(EnumQuestRepeat.NONE);
+        q.setNextQuestId(-1);
+        q.objectives().add(NpcStoryGameTests.objective(EnumQuestTask.MANUAL, title + "Task", 1));
+        return q;
+    }
+
+    /** A valid {@code QuestMail} reaches the player at turn-in; one without a message sends nothing. */
+    private static void questMailDelivered(GameTestHelper h) {
+        String category = "GtQMail";
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtQMailPlayer");
+        try {
+            CompoundTag invalid = mailTag("GtQMailBad", "Mayor");
+            invalid.remove("Message");
+            Quest good = NpcStoryGameTests.quests(h).save(category, mailQuest("GtQMailGood", mailTag("GtQMailOk", "Mayor")));
+            Quest bad = NpcStoryGameTests.quests(h).save(category, mailQuest("GtQMailBadQ", invalid));
+            for (Quest q : List.of(good, bad)) {
+                h.assertValueEqual(PlayerQuests.StartResult.STARTED, PlayerQuests.start(player, q, false), "start " + q.id);
+                PlayerQuests.setProgress(player, q, q.objectives().get(0), 1);
+                h.assertFalse(player.getData(NpcAttachments.QUEST_DATA).active().containsKey(q.id), "turned in " + q.id);
+            }
+
+            PlayerMail mail = bySubject(player, "GtQMailOk");
+            h.assertTrue(mail != null, "quest mail delivered");
+            h.assertValueEqual("Mayor", mail.sender(), "sender");
+            h.assertValueEqual(List.of("Dear GtQMailOk"), mail.pages(), "pages");
+            h.assertTrue(mail.senderUuid() == null, "no sender UUID");
+            h.assertTrue(mail.delay() >= 120_000L && mail.delay() <= 300_000L, "delay " + mail.delay());
+            h.assertTrue(bySubject(player, "GtQMailBad") == null, "invalid quest mail not sent");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.quests(h).deleteCategory(category);
+        }
+    }
+
+    /** {@code sendDialogMail} sends a valid {@code DialogMail}; {@code /noppes dialog read} alone sends none. */
+    private static void dialogMailSentByHook(GameTestHelper h) {
+        String category = "GtDMail";
+        DialogRegistry dialogs = DialogRegistry.get(h.getLevel().getServer());
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtDMailPlayer");
+        player.addTag("GtDMailP");
+        try {
+            CompoundTag file = new CompoundTag();
+            file.putString("DialogTitle", "GtDMailDialog");
+            file.put("DialogMail", mailTag("GtDMailLetter", "Clerk"));
+            Dialog dialog = dialogs.save(category, Dialog.load(-1, category, file));
+
+            var read = NpcCommandGameTests.run(h, new Vec3(8.5d, 1.0d, 8.5d), "noppes dialog read @a[tag=GtDMailP] " + dialog.id);
+            h.assertValueEqual(1, read.result(), "read result: " + read.error());
+            h.assertTrue(bySubject(player, "GtDMailLetter") == null, "dialog read sends no mail");
+
+            Mails.sendDialogMail(player, dialog);
+            PlayerMail mail = bySubject(player, "GtDMailLetter");
+            h.assertTrue(mail != null, "dialog mail delivered");
+            h.assertValueEqual("Clerk", mail.sender(), "sender");
+
+            CompoundTag noMail = new CompoundTag();
+            noMail.putString("DialogTitle", "GtDMailNone");
+            CompoundTag invalid = mailTag("GtDMailInvalid", "");
+            noMail.put("DialogMail", invalid);
+            Mails.sendDialogMail(player, dialogs.save(category, Dialog.load(-1, category, noMail)));
+            h.assertTrue(bySubject(player, "GtDMailInvalid") == null, "invalid dialog mail not sent");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            dialogs.deleteCategory(category);
+        }
+    }
+
+    /** Reading marks the mail read before its quest starts: a second read starts nothing, even for a repeatable quest. */
+    private static void readStartsQuestOnce(GameTestHelper h) {
+        String category = "GtMailQuest";
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailQuestPlayer");
+        try {
+            Quest q = NpcStoryGameTests.newQuest("GtMailQuestQ", EnumQuestCompletion.Npc,
+                    NpcStoryGameTests.objective(EnumQuestTask.MANUAL, "GtMailQuestTask", 1));
+            q.setRepeat(EnumQuestRepeat.REPEATABLE);
+            q = NpcStoryGameTests.quests(h).save(category, q);
+            PlayerMail letter = new PlayerMail(mailTag("GtMailQuestLetter", "Mayor"));
+            letter.setQuestId(q.id);
+            PlayerMail mail = deliverArrived(player, letter, 1000L);
+            var active = player.getData(NpcAttachments.QUEST_DATA).active();
+
+            h.assertTrue(Mails.read(player, mail.receivedAt()), "first read");
+            h.assertTrue(mail.read(), "mail read");
+            h.assertTrue(active.containsKey(q.id), "quest started");
+
+            PlayerQuests.finish(player, q, true);
+            h.assertFalse(active.containsKey(q.id), "quest finished");
+            h.assertFalse(Mails.read(player, mail.receivedAt()), "second read");
+            h.assertFalse(active.containsKey(q.id), "quest not started again");
+            h.assertFalse(Mails.read(player, mail.receivedAt() + 77L), "no such mail");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.quests(h).deleteCategory(category);
+        }
+    }
+
+    /** {@code send} to an online survival player: in the mailbox with a 120-300 s delay, not readable yet. */
+    private static void unarrivedMailCannotBeRead(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailEarlyPlayer");
+        try {
+            long before = System.currentTimeMillis();
+            Mails.send(h.getLevel().getServer(), player.getUUID(), new PlayerMail(mailTag("GtMailEarly", "Mayor")),
+                    player.getRandom());
+            PlayerMail mail = bySubject(player, "GtMailEarly");
+            h.assertTrue(mail != null, "delivered to the online player");
+            h.assertTrue(mail.receivedAt() >= before - 10 && mail.receivedAt() <= System.currentTimeMillis(),
+                    "stamped now: " + mail.receivedAt());
+            h.assertTrue(mail.delay() >= 120_000L && mail.delay() <= 300_000L, "delay " + mail.delay());
+            h.assertFalse(Mails.read(player, mail.receivedAt()), "not arrived");
+            h.assertFalse(mail.read(), "still unread");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+    }
+
+    /** Money and donations are taken once; a credit that would pass the maximum takes nothing. */
+    private static void takeMoneyTwicePaysOnce(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailMoneyPlayer");
+        try {
+            PlayerMoney money = PlayerMoney.of(player);
+            PlayerMail paid = new PlayerMail(mailTag("GtMailMoney", "Mayor"));
+            paid.setMoney(30);
+            paid.setDonat(2);
+            PlayerMail mail = deliverArrived(player, paid, 1000L);
+
+            h.assertTrue(Mails.takeMoney(player, mail.receivedAt()), "taken");
+            h.assertValueEqual(30L, money.coins(), "coins");
+            h.assertValueEqual(2L, money.donat(), "donations");
+            h.assertValueEqual(0, mail.money(), "mail money zeroed");
+            h.assertValueEqual(0, mail.donat(), "mail donations zeroed");
+            h.assertFalse(Mails.takeMoney(player, mail.receivedAt()), "again");
+            h.assertValueEqual(30L, money.coins(), "coins once");
+            h.assertValueEqual(2L, money.donat(), "donations once");
+
+            PlayerMail full = deliverArrived(player, paid, 2000L);
+            money.setCoins(PlayerMoney.MAX - 10);
+            h.assertFalse(Mails.takeMoney(player, full.receivedAt()), "coins would overflow");
+            h.assertValueEqual(30, full.money(), "mail keeps its money");
+            h.assertValueEqual(2, full.donat(), "mail keeps its donations");
+            h.assertValueEqual(PlayerMoney.MAX - 10, money.coins(), "coins unchanged");
+            h.assertValueEqual(2L, money.donat(), "donations unchanged");
+
+            money.setCoins(0);
+            money.setDonat(PlayerMoney.MAX - 1);
+            h.assertFalse(Mails.takeMoney(player, full.receivedAt()), "donations would overflow");
+            h.assertValueEqual(0L, money.coins(), "no coins taken when the donations do not fit");
+            h.assertValueEqual(30, full.money(), "mail still keeps its money");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+    }
+
+    /** The items stay locked until the ransom is paid in full; paying twice charges once. */
+    private static void ransomBlocksItems(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailRansomPlayer");
+        try {
+            PlayerMoney money = PlayerMoney.of(player);
+            PlayerMail ransomed = new PlayerMail(mailTag("GtMailRansom", "Mayor"));
+            ransomed.setRansom(20);
+            PlayerMail mail = deliverArrived(player, ransomed, 1000L);
+            money.setCoins(15);
+
+            h.assertFalse(Mails.payRansom(player, mail.receivedAt()), "short");
+            h.assertFalse(Mails.canTakeItems(mail), "locked");
+            h.assertValueEqual(15L, money.coins(), "nothing taken");
+            h.assertValueEqual(20, mail.ransom(), "ransom kept");
+
+            money.setCoins(25);
+            h.assertTrue(Mails.payRansom(player, mail.receivedAt()), "paid");
+            h.assertValueEqual(5L, money.coins(), "coins");
+            h.assertTrue(Mails.canTakeItems(mail), "unlocked");
+            h.assertFalse(Mails.payRansom(player, mail.receivedAt()), "again");
+            h.assertValueEqual(5L, money.coins(), "charged once");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+    }
+
+    private static boolean saidWith(List<Component> messages, String key, String arg) {
+        return messages.stream().anyMatch(m -> m.getContents() instanceof TranslatableContents t
+                && t.getKey().equals(key) && Arrays.asList(t.getArgs()).contains(arg));
+    }
+
+    /**
+     * B returns A's mail: it reaches A unread, its sender suffixed and its ransom cleared, by UUID or by name. A mail
+     * whose sender is no known player is deleted with the 1.12.2 message.
+     */
+    private static void returnToSender(GameTestHelper h) {
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer a = NpcCommandGameTests.survivalServerPlayer(h, "GtMailRetA");
+        ServerPlayer b = NpcCommandGameTests.survivalServerPlayer(h, "GtMailRetB", messages::add);
+        try {
+            String suffix = Language.getInstance().getOrDefault("mailbox.returned");
+            PlayerMail byUuid = new PlayerMail(mailTag("GtMailRetUuid", "GtMailRetA"));
+            byUuid.setSenderUuid(a.getUUID());
+            byUuid.setRansom(10);
+            byUuid.setRead(true);
+            PlayerMail sent = deliverArrived(b, byUuid, 1000L);
+
+            h.assertTrue(Mails.returnToSender(b, sent.receivedAt()), "returned by UUID");
+            h.assertTrue(bySubject(b, "GtMailRetUuid") == null, "gone from B");
+            PlayerMail back = bySubject(a, "GtMailRetUuid");
+            h.assertTrue(back != null, "reached A");
+            h.assertFalse(back.read(), "unread");
+            h.assertValueEqual("GtMailRetA" + suffix, back.sender(), "sender suffixed");
+            h.assertValueEqual(0, back.ransom(), "ransom cleared");
+            h.assertTrue(back.returned(), "marked returned");
+            h.assertFalse(suffix.equals("mailbox.returned"), "suffix translated: " + suffix);
+
+            PlayerMail byName = deliverArrived(b, new PlayerMail(mailTag("GtMailRetName", "GtMailRetA")), 2000L);
+            h.assertTrue(Mails.returnToSender(b, byName.receivedAt()), "returned by name");
+            h.assertTrue(bySubject(a, "GtMailRetName") != null, "reached A by name");
+
+            PlayerMail ghost = new PlayerMail(mailTag("GtMailRetGhost", "GtMailRetGhost"));
+            ghost.setSenderUuid(UUID.randomUUID());
+            PlayerMail lost = deliverArrived(b, ghost, 3000L);
+            h.assertFalse(Mails.returnToSender(b, lost.receivedAt()), "no such sender");
+            h.assertTrue(bySubject(b, "GtMailRetGhost") == null, "deleted");
+            h.assertTrue(saidWith(messages, "mailbox.error.return.player", "GtMailRetGhost"), "error message");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, a);
+            NpcStoryGameTests.removePlayer(h, b);
+        }
+    }
+
+    private static void deleteModes(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailDelPlayer");
+        try {
+            PlayerMail one = arrivedMail(player, "GtMailDel1", "Mayor");
+            arrivedMail(player, "GtMailDel2", "Mayor");
+            arrivedMail(player, "GtMailDel3", "Mayor").setRead(true);
+            arrivedMail(player, "GtMailDel4", "Mayor");
+
+            h.assertValueEqual(1, Mails.delete(player, Mails.DeleteMode.ONE, one.receivedAt()), "one");
+            h.assertTrue(bySubject(player, "GtMailDel1") == null, "one deleted");
+            h.assertValueEqual(0, Mails.delete(player, Mails.DeleteMode.ONE, one.receivedAt()), "one again");
+            h.assertValueEqual(1, Mails.delete(player, Mails.DeleteMode.READ, 0L), "read");
+            h.assertTrue(bySubject(player, "GtMailDel3") == null, "read one deleted");
+            h.assertTrue(bySubject(player, "GtMailDel2") != null, "unread kept");
+            h.assertValueEqual(2, Mails.delete(player, Mails.DeleteMode.ALL, 0L), "all");
+            h.assertTrue(mailbox(player).isEmpty(), "empty");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+    }
+
+    /** Mail for an offline player waits in the outbox and reaches them at their next login, once. */
+    private static void outboxDeliversOnceAtLogin(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        UUID uuid = UUID.randomUUID();
+        h.assertTrue(server.getPlayerList().getPlayer(uuid) == null, "nobody online");
+        Mails.send(server, uuid, new PlayerMail(mailTag("GtMailOutbox", "Mayor")), server.overworld().getRandom());
+
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailOutboxP", uuid, m -> {});
+        ServerPlayer again = null;
+        try {
+            h.assertValueEqual(1L, countSubject(player, "GtMailOutbox"), "delivered at login");
+            h.assertTrue(MailOutbox.get(server).take(uuid).isEmpty(), "outbox emptied");
+            NpcStoryGameTests.removePlayer(h, player);
+            player = null;
+
+            again = NpcCommandGameTests.returningSurvivalPlayer(h, "GtMailOutboxP", uuid, m -> {});
+            h.assertValueEqual(1L, countSubject(again, "GtMailOutbox"), "still one mail after the next login");
+            h.succeed();
+        } finally {
+            if (player != null) { NpcStoryGameTests.removePlayer(h, player); }
+            if (again != null) { NpcStoryGameTests.removePlayer(h, again); }
+            MailOutbox.get(server).take(uuid);
+        }
+    }
+
+    /** The 200-tick check drops mail 30 days past arrival and delivers outbox mail of an online player. */
+    private static void expiredMailRemovedOnCheck(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailExpirePlayer");
+        try {
+            deliverArrived(player, new PlayerMail(mailTag("GtMailOld", "Mayor")), 31 * DAY);
+            deliverArrived(player, new PlayerMail(mailTag("GtMailRecent", "Mayor")), 29 * DAY);
+            PlayerMail waiting = new PlayerMail(mailTag("GtMailLate", "Mayor"));
+            waiting.setReceivedAt(System.currentTimeMillis());
+            MailOutbox.get(server).add(player.getUUID(), waiting);
+
+            player.tickCount = 401;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertTrue(bySubject(player, "GtMailOld") != null, "not checked off the 200-tick beat");
+
+            player.tickCount = 400;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertTrue(bySubject(player, "GtMailOld") == null, "31 days: removed");
+            h.assertTrue(bySubject(player, "GtMailRecent") != null, "29 days: kept");
+            h.assertTrue(bySubject(player, "GtMailLate") != null, "outbox re-check delivered");
+            h.assertTrue(MailOutbox.get(server).take(player.getUUID()).isEmpty(), "outbox emptied");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            MailOutbox.get(server).take(player.getUUID());
         }
     }
 }

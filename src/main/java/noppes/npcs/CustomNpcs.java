@@ -55,6 +55,9 @@ public final class CustomNpcs {
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onCraft);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onPlayerTick);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onLogin);
+        // Low priority: outbox mail is delivered after the 1.12.2 player import above (ruling P3).
+        NeoForge.EVENT_BUS.addListener(EventPriority.LOW, noppes.npcs.mail.Mails::onLogin);
+        NeoForge.EVENT_BUS.addListener(noppes.npcs.mail.Mails::onPlayerTick);
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {

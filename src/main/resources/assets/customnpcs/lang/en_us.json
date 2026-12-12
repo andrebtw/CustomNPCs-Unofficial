@@ -32,5 +32,7 @@
   "bank.hover.changed.false": "Only the owner can purchase new bank cells and upgrade them",
   "hover.operation.not.items": "§cYou don't have enough items for this operation",
   "hover.operation.not.money": "§cYou don't have enough money for this operation",
-  "hover.operation.not.donat": "§cYou don't have enough donat for this operation"
+  "hover.operation.not.donat": "§cYou don't have enough donat for this operation",
+  "mailbox.returned": "(refunds)",
+  "mailbox.error.return.player": "§e[§2CustomNPCs§e]§7: Player %s§7, has permanently left this world. There is no one to return the letter to, it has been deleted"
 }

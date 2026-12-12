@@ -436,6 +436,21 @@ public final class NpcCommandGameTests {
     /** A survival player with this name and UUID (logging in fires {@code PlayerLoggedInEvent}). */
     static ServerPlayer survivalServerPlayer(GameTestHelper h, String name, java.util.UUID uuid,
             java.util.function.Consumer<net.minecraft.network.chat.Component> messages) {
+        return survivalServerPlayer(h, name, uuid, messages, false);
+    }
+
+    /**
+     * A survival player logging in again: as {@link #survivalServerPlayer(GameTestHelper, String, java.util.UUID,
+     * java.util.function.Consumer)}, with the player file saved at their last logout loaded first, as the vanilla
+     * {@code PrepareSpawnTask} does (the mock login skips it).
+     */
+    static ServerPlayer returningSurvivalPlayer(GameTestHelper h, String name, java.util.UUID uuid,
+            java.util.function.Consumer<net.minecraft.network.chat.Component> messages) {
+        return survivalServerPlayer(h, name, uuid, messages, true);
+    }
+
+    private static ServerPlayer survivalServerPlayer(GameTestHelper h, String name, java.util.UUID uuid,
+            java.util.function.Consumer<net.minecraft.network.chat.Component> messages, boolean loadSaved) {
         var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(
                 new com.mojang.authlib.GameProfile(uuid, name), false);
         var player = new ServerPlayer(h.getLevel().getServer(), h.getLevel(), cookie.gameProfile(), cookie.clientInformation()) {
@@ -450,9 +465,16 @@ public final class NpcCommandGameTests {
                 super.sendSystemMessage(message, overlay);
             }
         };
+        var server = h.getLevel().getServer();
+        if (loadSaved) {
+            server.getPlayerList().loadPlayerData(player.nameAndId())
+                    .map(tag -> net.minecraft.world.level.storage.TagValueInput.create(
+                            net.minecraft.util.ProblemReporter.DISCARDING, server.registryAccess(), tag))
+                    .ifPresent(player::load);
+        }
         var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         new io.netty.channel.embedded.EmbeddedChannel(connection);
-        h.getLevel().getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
+        server.getPlayerList().placeNewPlayer(connection, player, cookie);
         return player;
     }
 
