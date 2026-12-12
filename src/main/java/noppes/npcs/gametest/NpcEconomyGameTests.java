@@ -21,6 +21,10 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
+import noppes.npcs.bank.Bank;
+import noppes.npcs.bank.BankContents;
+import noppes.npcs.bank.BankRegistry;
+import noppes.npcs.bank.CellSettings;
 import noppes.npcs.transport.Transports;
 import noppes.npcs.transport.TransportLocation;
 import noppes.npcs.transport.TransportRegistry;
@@ -56,6 +60,11 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("transport_import_runs_once", () -> NpcEconomyGameTests::transportImportRunsOnce);
         FUNCTIONS.register("import_refused_over_admin_data", () -> NpcEconomyGameTests::importRefusedOverAdminData);
         IMPORT.register("server_start_imports_transport", () -> NpcEconomyGameTests::serverStartImportsTransport);
+        FUNCTIONS.register("bank_dat_imports_with_items_upgraded", () -> NpcEconomyGameTests::bankDatImports);
+        FUNCTIONS.register("missing_mod_cell_item_dropped_and_logged", () -> NpcEconomyGameTests::missingModCellItem);
+        FUNCTIONS.register("original_bank_form_imports", () -> NpcEconomyGameTests::originalBankFormImports);
+        FUNCTIONS.register("bank_import_runs_once_and_not_over_admin_data",
+                () -> NpcEconomyGameTests::bankImportOnceAndNotOverAdminData);
         FUNCTIONS.register("quest_pays_money_and_donat", () -> NpcEconomyGameTests::questPaysMoneyAndDonat);
         FUNCTIONS.register("travel_pays_and_teleports", () -> NpcEconomyGameTests::travelPaysAndTeleports);
         FUNCTIONS.register("travel_locked_refused", () -> NpcEconomyGameTests::travelLockedRefused);
@@ -188,6 +197,128 @@ public final class NpcEconomyGameTests {
             h.succeed();
         } finally {
             NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void bankDatImports(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "bank_dat_imports_with_items_upgraded");
+        try {
+            Path bankFile = root.resolve("bank.dat");
+            Path publicFile = root.resolve("banks").resolve("9001.dat");
+            installDat("bank", bankFile);
+            installDat("banks/9001", publicFile);
+            byte[] bankBefore = Files.readAllBytes(bankFile);
+            byte[] publicBefore = Files.readAllBytes(publicFile);
+            BankRegistry registry = new BankRegistry();
+            List<String> problems = new ArrayList<>();
+
+            h.assertTrue(LegacyWorldImport.importBanks(registry, root, h.getLevel().registryAccess(), problems),
+                    "imported");
+
+            Bank bank = registry.bank(9001);
+            h.assertTrue(bank != null, "bank 9001");
+            h.assertValueEqual("GtVault", bank.name(), "name");
+            h.assertTrue(bank.isPublic(), "public");
+            h.assertValueEqual(2, bank.cells().size(), "cells");
+            CellSettings cell0 = bank.cells().get(0);
+            h.assertValueEqual("minecraft:poppy", cell0.openItem().getStringOr("id", "?"), "1.12.2 flower upgraded");
+            h.assertValueEqual(4, cell0.openMoney(), "open price kept");
+            BankContents contents = registry.publicContents(9001);
+            h.assertValueEqual(27, contents.slots(0), "public slots");
+            h.assertValueEqual(1, contents.items(0).size(), "public items");
+            CompoundTag log = contents.items(0).getCompoundOrEmpty(0);
+            h.assertValueEqual("minecraft:oak_log", log.getStringOr("id", "?"), "1.12.2 log upgraded");
+            h.assertValueEqual(3, log.getIntOr("count", 0), "count");
+            h.assertValueEqual(4, (int) log.getByteOr("Slot", (byte) -1), "slot");
+            h.assertTrue(registry.imported1122().isPresent(), "marked");
+            h.assertTrue(Arrays.equals(bankBefore, Files.readAllBytes(bankFile)), "bank.dat untouched");
+            h.assertTrue(Arrays.equals(publicBefore, Files.readAllBytes(publicFile)), "public file untouched");
+            h.succeed();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void missingModCellItem(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "missing_mod_cell_item_dropped_and_logged");
+        try {
+            installDat("bank", root.resolve("bank.dat"));
+            BankRegistry registry = new BankRegistry();
+            List<String> problems = new ArrayList<>();
+
+            h.assertTrue(LegacyWorldImport.importBanks(registry, root, h.getLevel().registryAccess(), problems),
+                    "imported");
+
+            Bank bank = registry.bank(9001);
+            h.assertTrue(bank != null, "bank 9001");
+            CellSettings cell1 = bank.cells().get(1);
+            h.assertTrue(cell1.upgradeItem().isEmpty(), "unknown coin gone");
+            h.assertValueEqual(27, cell1.maxSlots(), "rest of the cell loaded");
+            h.assertValueEqual(7, cell1.upgradeMoney(), "upgrade price kept");
+            h.assertTrue(problems.stream().anyMatch(d -> d.contains("bank 9001") && d.contains("othermod:coin")),
+                    "dropped coin logged with the bank id");
+            h.assertTrue(problems.stream().noneMatch(d -> d.contains("minecraft:red_flower")), "flower not logged");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void originalBankFormImports(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "original_bank_form_imports");
+        try {
+            installDat("bank_original", root.resolve("bank.dat"));
+            BankRegistry registry = new BankRegistry();
+
+            h.assertTrue(LegacyWorldImport.importBanks(registry, root, h.getLevel().registryAccess()), "imported");
+
+            Bank bank = registry.bank(9002);
+            h.assertTrue(bank != null, "bank 9002");
+            h.assertValueEqual(2, bank.cells().size(), "two cells");
+            h.assertValueEqual("minecraft:poppy", bank.cells().get(0).openItem().getStringOr("id", "?"),
+                    "open item upgraded before the cells were built");
+            h.assertValueEqual("minecraft:oak_log", bank.cells().get(1).upgradeItem().getStringOr("id", "?"),
+                    "upgrade item upgraded");
+            h.assertTrue(bank.cells().get(0).upgradeItem().isEmpty(), "cell 0 has no upgrade");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void bankImportOnceAndNotOverAdminData(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "bank_import_runs_once_and_not_over_admin_data");
+        Path otherRoot = NpcStoryGameTests.privateRoot(h, "bank_import_refused_over_admin_data");
+        try {
+            installDat("bank", root.resolve("bank.dat"));
+            BankRegistry registry = new BankRegistry();
+            h.assertTrue(LegacyWorldImport.importBanks(registry, root, h.getLevel().registryAccess()), "first");
+            registry.remove(9001);
+            long stamp = registry.imported1122().getAsLong();
+
+            h.assertFalse(LegacyWorldImport.importBanks(registry, root, h.getLevel().registryAccess()), "second");
+            h.assertTrue(registry.bank(9001) == null, "the removed bank does not come back");
+            h.assertValueEqual(stamp, registry.imported1122().getAsLong(), "stamp unchanged");
+
+            installDat("bank", otherRoot.resolve("bank.dat"));
+            BankRegistry admin = new BankRegistry();
+            CompoundTag ownTag = new CompoundTag();
+            ownTag.putInt("BankID", -1);
+            ownTag.putString("Username", "GtAdminBank");
+            admin.save(Bank.load(ownTag));
+            List<String> problems = new ArrayList<>();
+            h.assertFalse(LegacyWorldImport.importBanks(admin, otherRoot, h.getLevel().registryAccess(), problems),
+                    "refused");
+            h.assertTrue(admin.bank(9001) == null, "nothing imported");
+            h.assertTrue(admin.banks().stream().anyMatch(b -> b.name().equals("GtAdminBank")), "admin bank kept");
+            h.assertTrue(admin.imported1122().isEmpty(), "not marked");
+            h.assertValueEqual(1, problems.size(), "one warning");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+            NpcStoryGameTests.deleteTree(otherRoot);
         }
     }
 

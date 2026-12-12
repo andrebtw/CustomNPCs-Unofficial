@@ -1,0 +1,32 @@
+{
+	"Data": [
+		{
+			"BankID": 9002,
+			"Username": "GtOriginal",
+			"StartSlots": 27,
+			"MaxSlots": 2,
+			"BankCurrency": {
+				"NpcMiscInv": [
+					{
+						"Slot": 0b,
+						"id": "minecraft:red_flower",
+						"Count": 1b,
+						"Damage": 0s
+					}
+				],
+				"NpcMiscInvSize": 2
+			},
+			"BankUpgrade": {
+				"NpcMiscInv": [
+					{
+						"Slot": 1b,
+						"id": "minecraft:log",
+						"Count": 1b,
+						"Damage": 0s
+					}
+				],
+				"NpcMiscInvSize": 2
+			}
+		}
+	]
+}

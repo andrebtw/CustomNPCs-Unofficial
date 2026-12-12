@@ -1,0 +1,49 @@
+{
+	"Data": [
+		{
+			"BankID": 9001,
+			"Username": "GtVault",
+			"IsPublic": 1b,
+			"IsWhiteList": 0b,
+			"IsChanging": 1b,
+			"Owner": "",
+			"BankCells": [
+				{
+					"Ceil": 0,
+					"StartCeil": 27,
+					"MaxCeil": 54,
+					"CeilId": 0,
+					"CeilUpgradeMoney": 0,
+					"CeilUpgradeDonat": 0,
+					"CeilCurrencyMoney": 4,
+					"CeilCurrencyDonat": 0,
+					"Free": 0b,
+					"CeilCurrency": {
+						"id": "minecraft:red_flower",
+						"Count": 1b,
+						"Damage": 0s
+					}
+				},
+				{
+					"Ceil": 1,
+					"StartCeil": 9,
+					"MaxCeil": 27,
+					"CeilId": 1,
+					"CeilUpgradeMoney": 7,
+					"CeilUpgradeDonat": 0,
+					"CeilCurrencyMoney": 0,
+					"CeilCurrencyDonat": 0,
+					"Free": 0b,
+					"CeilUpgrade": {
+						"id": "othermod:coin",
+						"Count": 1b,
+						"Damage": 0s
+					}
+				}
+			],
+			"BankNamesPlayersAccess": [
+			]
+		}
+	],
+	"LastBankId": 9001
+}

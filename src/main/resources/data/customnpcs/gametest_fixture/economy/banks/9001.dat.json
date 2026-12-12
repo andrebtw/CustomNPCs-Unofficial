@@ -1,0 +1,17 @@
+{
+	"id": 9001,
+	"cells": [
+		{
+			"ceil": 0,
+			"slots": 27,
+			"NpcMiscInv": [
+				{
+					"Slot": 4b,
+					"id": "minecraft:log",
+					"Count": 3b,
+					"Damage": 0s
+				}
+			]
+		}
+	]
+}
