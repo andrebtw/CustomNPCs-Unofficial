@@ -116,6 +116,8 @@ listed at the top of the spec, plus `containers/inventories/NpcMiscInventory.jav
    imported values are converted); arrival and 30-day expiry checked every 200 ticks; reading marks read before
    starting its quest; items can be taken only once the ransom is paid; returned mail goes to `SenderUUID`, else the
    sender name through the server's name cache, else is deleted with the 1.12.2 message.
+   *(Superseded at execution by controller ruling T9, see `docs/PORTING_PLAN.md`: returned mail without `SenderUUID`
+   no longer falls back to the name cache; it goes to an online player of that name, else stays with the reader.)*
 9. **Quest rewards:** `RewardMoney` and `RewardDonat` (1.12.2 never paid donat) and a valid `QuestMail` at turn-in, in
    the 1.12.2 order. `DialogMail` gets `Mails.sendDialogMail` for stage 3/4's dialog opening; `dialog read` sends none.
 10. **Commands:** `/moneynpc get|set|add|pay` ported top-level (level 0 for own `get` and `pay`, gamemaster for the

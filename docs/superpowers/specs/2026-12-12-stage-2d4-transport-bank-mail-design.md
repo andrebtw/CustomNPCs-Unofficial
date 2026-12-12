@@ -196,6 +196,8 @@ cells and mail slots by hand, the NPC roles' range unlock and speech, and the cl
   `Imported1122`, `PublicData`, the `legacy_import` section list and a mail's `SenderUUID` *(call: lets a returned
   mail find its sender after a rename; 1.12.2 mail without it falls back to the sender name through the server's
   name cache)*.
+  *(Superseded at execution by controller ruling T9, see `docs/PORTING_PLAN.md`: returned mail without `SenderUUID`
+  no longer falls back to the name cache; it goes to an online player of that name, else stays with the reader.)*
 - Reuse from 2d-2/2d-3: `NpcFiles`, `LegacyItems`, `CloneText`, `LegacyPlayerImport` and its `legacy_import`
   attachment, the `NpcAttachments` pattern, the `NpcStoryGameTests` helpers. `CategoryFolder`/`CategoryRegistry`
   do not fit (no folders here) and are not used.
