@@ -223,7 +223,11 @@ the target, round trip of a stuck shot).
   faction-point lines show translated, with their colours; `/noppes quest` completes quest ids and titles and
   `/noppes dialog` dialog ids; a real 1.12.2 world's `customnpcs/` folder copied in shows its quests in
   `/noppes quest list` and its dialogs in `/noppes dialog list`, and a returning player keeps their read dialogs,
-  active quests with their counts, finished quests and faction points).
+  active quests with their counts, finished quests and faction points); 2d-4 (the `/moneynpc` replies show translated,
+  with their colours and the `€`/`₱` symbols; the transporter chat lines (`transporter.go.way`, `transporter.hover.not.
+  money|not.item`) show translated; a real 1.12.2 world's `customnpcs/` folder copied in shows its locations in
+  `/noppes transport list`, its banks in `/noppes bank list`, and a returning player's balance in `/moneynpc get` and
+  mail in `/noppes mail list`; cross-dimension travel passed as a GameTest, so it needs no manual check).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -620,9 +624,141 @@ before the file appeared has faction entries and keeps them instead of the file'
 343 → 393 (391 before the final-review fixes). Known flakes seen while building 2d-3 (green on re-run): `day_shelter_seeker_finds_shade`,
 `exit_kill_loot_xp_respawn`, `wanderer_outside_range_walks_home` (a mutation run) and
 `pausing_wanderer_starts_at_1122_pace`.
+**2d-4 ✅ (plan `docs/superpowers/plans/2026-12-12-stage-2d4-transport-bank-mail.md`, design
+`docs/superpowers/specs/2026-12-12-stage-2d4-transport-bank-mail-design.md`):** money, transport, banks and mail,
+server half. `noppes.npcs.money` (`PlayerMoney`, the `player_money` attachment under `GameData {Money, Donat}`;
+`CmdMoney`, the top-level `/moneynpc get|set|add|pay`), `noppes.npcs.transport` (`TransportLocation`,
+`TransportCategory`, `TransportRegistry` (SavedData `customnpcs_transport`), `PlayerTransportData` (`transport_data`),
+`Transports` for unlocking and travel), `noppes.npcs.bank` (`CellSettings`, `Bank`, `BankContents`, `BankRegistry`
+(SavedData `customnpcs_banks`, public contents under `PublicData`), `PlayerBankData` (`bank_data`), `Banks` for the
+open, upgrade and access rules), `noppes.npcs.mail` (`PlayerMail`, `PlayerMailData` (`mail_data`), `MailOutbox`
+(SavedData `customnpcs_mail_outbox`), `Mails` for sending, arrival, reading, money, ransom, return, delete, quest and
+dialog mail, login delivery and the 200-tick check); `util.LegacyWorldImport` (the world `transport.dat`, `bank.dat`
+and `banks/<id>.dat` on `ServerStartingEvent`), `NpcFiles.readLegacyDat` (gzip NBT, `*.dat_old` fallback, never
+written), `LegacyItems.fixInventory`; `quest.LegacyPlayerImport` gains the `money`, `transport`, `mail` and `banks`
+sections and `legacy_import` becomes `LegacyImportRecord {LegacyImport, LegacyImportSections}`; `PlayerQuests` pays
+`RewardMoney`, `RewardDonat` and `QuestMail`. Commands: `/noppes transport list [<category>] | unlock|lock|travel
+<players> <location>`, `/noppes bank list`, `/noppes mail list <player> | send <players> <subject> <text>` (gamemaster,
+literal replies, `HELP` entries); `/moneynpc` level 0 for one's own `get` and `pay`, gamemaster for the rest,
+translatable replies (14 `command.money.*` keys). All SavedData live on the overworld; all four attachments copy on
+death and use the 1.12.2 keys; no new NBT keys on the NPC.
+User rulings (2026-12-12, all twelve approved): (1) money is in this slice, both balances `0..Integer.MAX_VALUE`,
+out-of-range payments refused, never clamped; (2) transport and bank definitions and public bank contents are
+overworld SavedData, per-player state is attachments, mail to an offline player waits in the outbox until login;
+(3) the world files import once at server start, only into registries holding just the defaults, recorded by
+`Imported1122`; a registry with admin data logs one warning per start and is not merged; (4) the player import extends
+`LegacyPlayerImport` with the sections `money, transport, mail, banks` (a 2d-3 record without a list reads as
+`dialogs, quests, factions`), `banks` covering `playerdata/<uuid>/banks/*.dat` and the original `BankData` list even
+without a `.json`; (5) lossless models: locations, banks, cell settings, bank contents and mail keep their whole
+compound; (6) transport `Type` 1 always open, 0 and 2 need an unlock, travel costs `Cost` coins and `CostInv` items
+(matched by item only) outside creative, dimensions -1/0/1 only, a missing level charges nothing; (7) banks keep the
+1.12.2 access, open and upgrade rules with the upgrade cost ×n, no stored item is ever deleted by a rule or a
+settings change, new bank ids are `max + 1`; (8) `TimeWillCome` is a delay (imported values converted), arrival and
+30-day expiry checked every 200 ticks, reading marks read before its quest starts, items only after the ransom is
+paid; (9) quest rewards pay `RewardMoney`, `RewardDonat` and a valid `QuestMail` at turn-in, `DialogMail` waits for
+stage 3/4's dialog opening (`Mails.sendDialogMail`); (10) the commands above; (11) mail timings (120–300 s delay,
+30 days, 200 ticks), the 5 % coin commission (min 1) and the `€`/`₱` symbols are constants until a config slice;
+(12) not ported: screens, containers, packets, the mail sending cost, the transporter/banker/postman roles, the
+mailbox block, client notifications, scripting events, auction and market, bank name fix-up against known players,
+offline players in commands, the 2d-3 T2 dialog minor and the `factions.dat` import.
+Controller rulings (execution): (P1) the server-start import test runs in `customnpcs:economy_import` and the exit
+test in its own `customnpcs:economy_exit`, so no two tests replace the server registries or write
+`<world>/customnpcs/` at once; (P2) travel tests store dimension 0, the GameTest level being the overworld; (P3) the
+outbox is delivered at login only after the legacy import (`Mails.onLogin` at `EventPriority.LOW`), so delivered mail
+never blocks the file's mail; (P4) every 2d-3 use of `legacy_import` moved to `LegacyImportRecord`; (P5) import and
+exit tests use a fresh random-UUID survival player with the fixture copied under that UUID. (T3) `lastID` is raised
+to the largest loaded id and a duplicate `CategoryId` is skipped, since 1.12.2 files can carry a lagging `lastID`.
+(T6) the SavedData key `LastBankId` keeps bank ids at `max + 1` after a bank with no public contents is removed.
+(T8) a cell whose clamped start is 0 is refused with `NO_SUCH_CELL` before any cost (1.12.2 charged it on every
+open). (T9) the plan's `delayFromLegacy(1000, 150000)` example contradicted its rule, and the rule won; `returnToSender`
+does no name-cache or network lookup: `SenderUUID` set → that player (online → mailbox, known player file → outbox,
+unknown → deleted with `mailbox.error.return.player`); no `SenderUUID` → an online player of that name (ignoring
+case), else the mail is kept with the new `mailbox.error.return.offline`; it returns `ReturnResult`. (T10) additive
+player sections merge instead of being skipped when the player already holds data (mail added with unique ids, the
+union of unlocked locations, banks filled per bank id the player holds no contents for), money keeps the 2d-3 section
+rule; imported mail arrives at import time (delay raised to `importMillis − received`), so the 30-day expiry counts
+from the import instead of deleting every old letter and its items at the first check; an unreadable bank file leaves
+only `banks` unrecorded (retried next login) while the other sections apply; each section is recorded right after it
+is applied. (T11) a creative player's `/moneynpc pay` credits the recipient without charging the payer (1.12.2).
+Resolved by the controller: 1.12.2 never paid donat, so coins then donat is the plan's order; 1.12.2's item-quest
+re-check after travel takes cost items is covered by the 2d-3 item poll and the 200-tick re-check; the cell id is the
+list index (1.12.2 load and save used it).
+Item paths upgraded (confirmed in the 1.12.2 save code): transport `NPCTransportCategories[].CategoryLocations[].
+CostInv.NpcMiscInv[]`; bank `Data[].BankCells[]` (or `BankCeils[]`) `.CeilCurrency` and `.CeilUpgrade`, original form
+`BankCurrency.NpcMiscInv[]` and `BankUpgrade.NpcMiscInv[]`; public `banks/<id>.dat` and player
+`playerdata/<uuid>/banks/<id>.dat` `cells[]` (or `ceils[]`) `.NpcMiscInv[]` (`BankData.getNBT`); player
+`MailData[].MailItems[]` (`PlayerMail.save`) and the original `BankData[].BankInv[].BankItems.NpcMiscInv[]`
+(`PlayerBankData.load`, `PlayerDataController`). A dropped item is logged once with its file and path.
+Fixed 1.12.2 bugs: mail never arrived for survival players (`TimeWillCome` stored absolute, read as a delay; now a
+delay, imported values converted); the original-form player bank migration was unreachable and the old-file move
+dropped `BankData` (now imported); a cell upgrade took the upgrade items only when the cell had an opening item and
+checked `CeilUpgradeDonat` once but charged it ×n (both ×n now); settings changes and bank removal deleted bank items
+and removed bank ids were reused (nothing deleted, ids `max + 1`); `/moneynpc get donat` showed coins, donations
+clamped to `Long.MAX_VALUE` on `add`, `pay` lost the difference when the recipient was capped (refused now);
+`TransportLocation.copy` copied yaw into pitch; `transporter.hover.not.money|not.item` had broken colour codes; a
+`StartCeil` 0 cell charged on every open; `pay` of 0 cost 1 coin (now 1..MAX). The player lands at the centre of the
+location's block (1.12.2 passed the raw integers).
+Review fixes (2d-4): (T2) `readLegacyDat` logs an unreadable file instead of returning empty silently; (T3) `lastID`
+raised to the largest loaded id, duplicate category ids skipped, mutations recorded; (T5) travel teleports first and
+charges only after a non-null teleport (`TravelResult.BLOCKED`, `travel_blocked_takes_nothing`); (T8) the previous
+cell counts as full when its slots reach its max (≥, so slots above a lowered max no longer block the next cell
+forever) and a zero-start cell is refused before any cost; (T9) `returnToSender` without name-cache lookups, the
+`ReturnResult` enum, UUID-less mail to an offline sender kept; (T10) imported mail arrives at import
+(`imported_old_mail_survives_expiry_check`), an unreadable bank file retries only `banks`
+(`unreadable_bank_file_retries_only_banks`), sections recorded as applied.
+Exit test `exit_legacy_world_economy` (`customnpcs:economy_exit`): the fixture `transport.dat`, `bank.dat`,
+`banks/9001.dat` and a player folder in the server's `<world>/customnpcs/`, fresh server registries,
+`LegacyWorldImport.run`, then a login: 120 coins imported; `/noppes transport travel @a[tag=…] GtPort` (type 1, 5 coins
+and 2 1.12.2 `minecraft:log`) lands at 2 1 2 and leaves 115 coins and no oak logs; bank 9001's public contents hold 3
+oak logs in slot 4; `/noppes mail list` shows the imported letter unread (it arrived at the import); a quest with
+`RewardMoney` 10 and a `QuestMail` turned in leaves 125 coins and a second letter.
+Mutation checks: not upgrading `CostInv` fails `transport_dat_imports_with_items_upgraded` and
+`exit_legacy_world_economy` (the logs stay); not paying quest money fails `quest_pays_money_and_donat`; skipping the
+public bank read fails `bank_dat_imports_with_items_upgraded`; (T3) dropping the old-category removal, the load-time and
+save-time `lastId` raises, the last-category guard and the `Imported1122` write each fail a `TransportRegistryTest`;
+(T5) debiting before `NO_LEVEL`, no `LOCKED` check, charging creative players, ignoring yaw/pitch and taking items
+before the money check each fail a travel test; (T8) the 1.12.2 upgrade-item bug fails both upgrade tests; (T9)
+dropping the "already read" check fails `read_starts_quest_once`, dropping `MailQuestTitle` on save fails
+`loads_1122_mail`, an outbox `take` that keeps its entry fails `outbox_delivers_once_at_login` and
+`expired_mail_removed_on_check`, `takeMoney` checking only coins fails `take_money_twice_pays_once`, the `returned`
+refusal and the case-insensitive name match each fail their return test; (T10) a missing section list decoding as
+empty fails `import_after_2d3_adds_new_sections_once`, and no `delayFromLegacy` fails
+`import_fills_economy_attachments`.
+Deferred minors from 2d-4: (T1) a stale "Money, donat and mail rewards come with 2d-4" javadoc above `payMoney`; the
+refused-credit path is untested; `PlayerMoney`'s decoder clamps silently; `PlayerMoneyTest` style. (T2) `fixInventory`
+edge cases (missing list, air slot, `Slot` kept) untested; import order and fully-qualified names in tests. (T3)
+location setters bypass `setDirty` and the name check (re-save through `saveLocation`); `category.locations()` is the
+live map; an unchanged save renames a pre-existing duplicate name; `npc()` is not type-checked; `saveLocation` throws on
+an unknown category; a negative-id location in a corrupt file can take a later id; the duplicate-category warning does
+not name its dropped locations. (T4) no assertion that `lastID` carries over; `LegacyWorldImport.run` has no catch-all
+around an import. (T5) no "short of both → `NO_MONEY` first" assert; `BlockPosCentre` is needless; creative travel
+lacks teleport and item asserts; the cost re-check is not atomic with handlers that change coins or items during the
+teleport; `BLOCKED` sends the player no message. (T6) banks are built only through `Bank.load`; `publicContents()` is
+live and edits do not `setDirty`; a bank with no `BankID` can take a later bank's id; `startSlots()` is not clamped in
+`CellSettings`; an empty registry gets bank 0 back on reload; duplicate cell entries are not merged (unreachable, not
+lost). (T7) a third copy of the empty-stack test; untested: a public file for an id not in `bank.dat`, a dropped item
+in a public file, the `BankCeils`/`ceils` spellings, `bank.dat_old`, a refusal leaving public files alone; public files
+are read for non-public banks too; a dropped original-form upgrade item changes the cell max to 27. (T8) a third copy
+of the inventory count/take loops; bank cost items match by item only (as ruling 6); an undecodable cost item makes the
+cost free without a log; `bank.hover.changed.false` is not red; creative open/upgrade untested; an open cell whose
+`StartCeil` is later set to 0 reports `NO_SUCH_CELL`; upgrade refusals report only the first shortfall. (T9) creative
+arrival is not persisted (1.12.2 zeroed `TimeWillCome`); a UUID-less return matches any online player of that name;
+the `returnToSender` javadoc's refusal list relies on `takeMoney`/`payRansom` setting `Returned`; `LangTest` style.
+(T10) the merge paths (existing bank kept, transport union, unknown bank id, `UnlockedSlots` fallback, locked cell
+with items, `joinCell` conflict) are untested; a `joinCell` conflict drops the list's items (logged, no count); a stray
+bank file warning and a failed bank read each log twice; no test forces a throw mid-apply; a player with only an
+unreadable bank file retries every login; the section names are repeated in 3 places; `LegacyPlayerImport` is 511
+lines. (T11) no `<Admin: name>` suffix on set/add notifications; `transport lock|unlock` replies even when nothing
+changed; `kind.add/set` results are ignored after the pre-check; no test for creative pay or a level-0 `get` of
+another player's donations.
+Follow-ups: mail outbox entries never expire; a config slice for currencies, mail timings and the commission;
+transport locations store 1.12.2 int dimensions, so modded levels need a dimension key.
+Tests: JUnit 197 → 235, GameTests 393 → 452. Known flakes seen while building 2d-4 (green on re-run):
+`wanderer_outside_range_walks_home` (a mutation run) and `day_shelter_seeker_finds_shade` (a mutation run).
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
-and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; **2d-4**
-transport, bank and mail. Items and blocks that only open a GUI move to stages 3/4; the pather's block click, the
+and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; ~~**2d-4**
+transport, bank and mail (money, import of the 1.12.2 `.dat` files and player sections, `/moneynpc`, `/noppes
+transport|bank|mail`)~~ ✅. Items and blocks that only open a GUI move to stages 3/4; the pather's block click, the
 soulstones and the mounter may join a 2d slice.
 **Stage 2 exit criterion met** (wand placement, save/load, fighting, AI settings by command and by NBT); stage 2d
 continues with the slices above.
@@ -636,9 +772,10 @@ continues with the slices above.
 5. Items: NPC wand, mob cloner, scripter, mounter, teleporter. Data components for their state.
 6. Blocks: the simple ones first (border, waypoint, redstone, mailbox, carpentry bench).
 7. ✅ Brigadier `/noppes` command skeleton, enough to spawn/inspect NPCs (2d-1).
-8. Server-side controllers in dependency order: Factions → Dialogs → Quests → Transport/Bank/Mail.
+8. ✅ Server-side controllers in dependency order: Factions → Dialogs → Quests → Transport/Bank/Mail.
    `SavedData` + JSON import of the 1.12.2 `customnpcs/` world folder (dialogs and quests ✅ in 2d-3, kept in their
-   1.12.2 folders instead of `SavedData`).
+   1.12.2 folders instead of `SavedData`; transport, bank and mail ✅ in 2d-4, kept as overworld `SavedData` plus
+   player attachments).
 - **Exit:** an NPC can be placed with the wand, saves/loads, fights, and follows AI settings
   set by command or NBT. **Met in 2d-1** (items 1-4 and 7 done; 5, 6 and 8 continue in 2d and stages 3/4).
 

@@ -127,6 +127,7 @@ public final class NpcGameTests {
         NpcStoryGameTests.NO_COMMAND_BLOCKS.register(modBus);
         NpcEconomyGameTests.FUNCTIONS.register(modBus);
         NpcEconomyGameTests.IMPORT.register(modBus);
+        NpcEconomyGameTests.EXIT.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
     }
 
@@ -182,6 +183,11 @@ public final class NpcGameTests {
         // Replacing the server's transport registry is server-wide: its own environment, run alone.
         registerAll(event, NpcEconomyGameTests.IMPORT, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "economy_import"),
+                        new TestEnvironmentDefinition.AllOf()),
+                NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
+        // The exit test replaces the same registries and files as the import tests: its own environment, run alone.
+        registerAll(event, NpcEconomyGameTests.EXIT, new TestData<>(
+                event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "economy_exit"),
                         new TestEnvironmentDefinition.AllOf()),
                 NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
         // Reloading the dialog and quest registries is server-wide: its own environment is its own batch, run alone.

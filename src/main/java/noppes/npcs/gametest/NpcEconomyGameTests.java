@@ -74,12 +74,20 @@ public final class NpcEconomyGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> IMPORT =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /**
+     * The exit test: it replaces the server registries and writes {@code <world>/customnpcs/} like {@link #IMPORT}, so it
+     * has its own environment ({@code customnpcs:economy_exit}) and never runs beside an import test.
+     */
+    static final DeferredRegister<Consumer<GameTestHelper>> EXIT =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     static {
         FUNCTIONS.register("transport_dat_imports_with_items_upgraded", () -> NpcEconomyGameTests::transportDatImports);
         FUNCTIONS.register("dat_old_fallback_loads", () -> NpcEconomyGameTests::datOldFallbackLoads);
         FUNCTIONS.register("transport_import_runs_once", () -> NpcEconomyGameTests::transportImportRunsOnce);
         FUNCTIONS.register("import_refused_over_admin_data", () -> NpcEconomyGameTests::importRefusedOverAdminData);
         IMPORT.register("server_start_imports_transport", () -> NpcEconomyGameTests::serverStartImportsTransport);
+        EXIT.register("exit_legacy_world_economy", () -> NpcEconomyGameTests::exitLegacyWorldEconomy);
         FUNCTIONS.register("bank_dat_imports_with_items_upgraded", () -> NpcEconomyGameTests::bankDatImports);
         FUNCTIONS.register("missing_mod_cell_item_dropped_and_logged", () -> NpcEconomyGameTests::missingModCellItem);
         FUNCTIONS.register("original_bank_form_imports", () -> NpcEconomyGameTests::originalBankFormImports);
@@ -404,6 +412,95 @@ public final class NpcEconomyGameTests {
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
+        }
+    }
+
+    /**
+     * Exit test: a 1.12.2 world's {@code customnpcs/} (transport, banks, one player file) imports at server start and
+     * login; the player travels to the imported location paying its upgraded cost, the public bank holds its upgraded
+     * items, the imported letter is listed, and a quest pays money and sends mail.
+     */
+    private static void exitLegacyWorldEconomy(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        DimensionDataStorage storage = server.overworld().getDataStorage();
+        TransportRegistry previousTransport = TransportRegistry.get(server);
+        BankRegistry previousBanks = BankRegistry.get(server);
+        Path root = server.getWorldPath(LevelResource.ROOT).resolve("customnpcs");
+        Path playerdata = root.resolve("playerdata");
+        UUID uuid = UUID.randomUUID();
+        String category = "GtExitEco";
+        ServerPlayer player = null;
+        try {
+            installDat("transport", root.resolve("transport.dat"));
+            installDat("bank", root.resolve("bank.dat"));
+            installDat("banks/9001", root.resolve("banks").resolve("9001.dat"));
+            installLegacyBuyer(playerdata, uuid, true);
+            TransportRegistry transport = new TransportRegistry();
+            BankRegistry banks = new BankRegistry();
+            storage.set(TransportRegistry.TYPE, transport);
+            storage.set(BankRegistry.TYPE, banks);
+
+            LegacyWorldImport.run(server);
+
+            player = NpcCommandGameTests.survivalServerPlayer(h, "GtExitEcoPlayer", uuid, m -> {});
+            player.addTag("GtExitEcoP");
+            h.assertValueEqual(120L, PlayerMoney.of(player).coins(), "coins imported at login");
+
+            player.getInventory().add(new ItemStack(Items.OAK_LOG, 2));
+            h.assertValueEqual(2, count(player, Items.OAK_LOG), "2 oak logs given");
+            var travel = console(h, "noppes transport travel @a[tag=GtExitEcoP] GtPort");
+            h.assertTrue(travel.messages().contains("Player \"GtExitEcoPlayer\" travelled to 9001"),
+                    "travel reply: " + travel.messages() + travel.error());
+            h.assertValueEqual(new BlockPos(2, 1, 2), player.blockPosition(), "arrived at GtPort");
+            h.assertValueEqual(115L, PlayerMoney.of(player).coins(), "5 coins paid");
+            h.assertValueEqual(0, count(player, Items.OAK_LOG), "the 2 oak logs (1.12.2 minecraft:log) taken");
+
+            h.assertTrue(banks.bank(9001) != null, "bank 9001 imported");
+            BankContents vault = banks.publicContents(9001);
+            CompoundTag log = vault.items(0).getCompoundOrEmpty(0);
+            h.assertValueEqual("minecraft:oak_log x3 in slot 4", log.getStringOr("id", "?") + " x"
+                    + log.getIntOr("count", 0) + " in slot " + log.getByteOr("Slot", (byte) -1), "public bank item");
+
+            var list = console(h, "noppes mail list @a[tag=GtExitEcoP,limit=1]");
+            h.assertTrue(list.messages().stream().anyMatch(m -> m.endsWith(": \"GtLegacyLetter\" from Postmaster (unread)")),
+                    "imported letter listed: " + list.messages() + list.error());
+
+            Quest q = mailQuest("GtExitEcoQuest", mailTag("GtExitEcoMail", "Mayor"));
+            q.setRewardMoney(10);
+            q = NpcStoryGameTests.quests(h).save(category, q);
+            h.assertValueEqual(PlayerQuests.StartResult.STARTED, PlayerQuests.start(player, q, false), "start");
+            PlayerQuests.setProgress(player, q, q.objectives().get(0), 1);
+
+            h.assertValueEqual(125L, PlayerMoney.of(player).coins(), "quest reward paid");
+            h.assertTrue(bySubject(player, "GtExitEcoMail") != null, "quest mail delivered");
+            h.assertTrue(bySubject(player, "GtLegacyLetter") != null, "the imported letter kept");
+            h.succeed();
+        } finally {
+            if (player != null) {
+                NpcStoryGameTests.removePlayer(h, player);
+            }
+            NpcStoryGameTests.quests(h).deleteCategory(category);
+            storage.set(TransportRegistry.TYPE, previousTransport);
+            storage.set(BankRegistry.TYPE, previousBanks);
+            NpcStoryGameTests.deleteTree(playerdata.resolve(uuid.toString()));
+            try {
+                Files.deleteIfExists(root.resolve("transport.dat"));
+                Files.deleteIfExists(root.resolve("bank.dat"));
+                Files.deleteIfExists(root.resolve("banks").resolve("9001.dat"));
+                deleteIfEmpty(root.resolve("banks"));
+                deleteIfEmpty(playerdata);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+    }
+
+    /** Deletes a folder another test may still be using only when it is empty; that test deletes it otherwise. */
+    private static void deleteIfEmpty(Path dir) throws IOException {
+        try {
+            Files.deleteIfExists(dir);
+        } catch (java.nio.file.DirectoryNotEmptyException e) {
+            // another test's files are still there
         }
     }
 
