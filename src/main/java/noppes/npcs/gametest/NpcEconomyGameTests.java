@@ -7,13 +7,21 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import noppes.npcs.clone.CloneText;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.DimensionDataStorage;
+import net.minecraft.world.level.storage.LevelResource;
+import noppes.npcs.transport.TransportLocation;
+import noppes.npcs.transport.TransportRegistry;
 import noppes.npcs.util.LegacyItems;
+import noppes.npcs.util.LegacyWorldImport;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
@@ -34,7 +42,16 @@ public final class NpcEconomyGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> FUNCTIONS =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /** Tests that replace the server-wide registries: their own environment ({@code customnpcs:economy_import}). */
+    static final DeferredRegister<Consumer<GameTestHelper>> IMPORT =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     static {
+        FUNCTIONS.register("transport_dat_imports_with_items_upgraded", () -> NpcEconomyGameTests::transportDatImports);
+        FUNCTIONS.register("dat_old_fallback_loads", () -> NpcEconomyGameTests::datOldFallbackLoads);
+        FUNCTIONS.register("transport_import_runs_once", () -> NpcEconomyGameTests::transportImportRunsOnce);
+        FUNCTIONS.register("import_refused_over_admin_data", () -> NpcEconomyGameTests::importRefusedOverAdminData);
+        IMPORT.register("server_start_imports_transport", () -> NpcEconomyGameTests::serverStartImportsTransport);
         FUNCTIONS.register("quest_pays_money_and_donat", () -> NpcEconomyGameTests::questPaysMoneyAndDonat);
         FUNCTIONS.register("fix_inventory_upgrades_and_drops", () -> NpcEconomyGameTests::fixInventoryUpgradesAndDrops);
     }
@@ -56,6 +73,132 @@ public final class NpcEconomyGameTests {
             throw new UncheckedIOException(e);
         } catch (CloneText.ParseException e) {
             throw new IllegalStateException("bad fixture " + fixture, e);
+        }
+    }
+
+    private static void transportDatImports(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "transport_dat_imports_with_items_upgraded");
+        try {
+            Path file = root.resolve("transport.dat");
+            installDat("transport", file);
+            byte[] before = Files.readAllBytes(file);
+            TransportRegistry registry = new TransportRegistry();
+            List<String> problems = new ArrayList<>();
+
+            h.assertTrue(LegacyWorldImport.importTransport(registry, root, h.getLevel().registryAccess(), problems),
+                    "imported");
+
+            TransportLocation port = registry.location(9001);
+            h.assertTrue(port != null, "location 9001");
+            h.assertValueEqual("GtPort", port.name(), "name");
+            h.assertValueEqual(1, port.type(), "type");
+            h.assertValueEqual(new BlockPos(2, 1, 2), port.pos(), "position");
+            h.assertValueEqual(5L, port.cost(), "cost");
+            h.assertValueEqual(1, port.costItems().size(), "cost items");
+            CompoundTag log = port.costItems().getCompoundOrEmpty(0);
+            h.assertValueEqual("minecraft:oak_log", log.getStringOr("id", "?"), "1.12.2 log upgraded");
+            h.assertValueEqual(2, log.getIntOr("count", 0), "count");
+            h.assertValueEqual("Towns", registry.category(2).title(), "category");
+            h.assertTrue(registry.location(9002) != null && registry.location(9002).dimension() == -1, "location 9002");
+            TransportLocation modded = registry.location(9003);
+            h.assertTrue(modded != null, "location 9003 kept");
+            h.assertTrue(modded.costItems().isEmpty(), "unknown coin gone");
+            h.assertTrue(problems.stream().anyMatch(d -> d.contains("transport 9003") && d.contains("othermod:coin")),
+                    "dropped coin logged with the location id");
+            h.assertTrue(problems.stream().anyMatch(d -> d.contains("transport 9003") && d.contains("dimension 7")),
+                    "unusable dimension logged");
+            h.assertTrue(problems.stream().noneMatch(d -> d.contains("transport 9001") || d.contains("transport 9002")),
+                    "nothing else logged");
+            h.assertTrue(registry.imported1122().isPresent(), "marked");
+            h.assertTrue(Arrays.equals(before, Files.readAllBytes(file)), "1.12.2 file untouched");
+            h.succeed();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void datOldFallbackLoads(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "dat_old_fallback_loads");
+        try {
+            Files.createDirectories(root);
+            Files.write(root.resolve("transport.dat"), new byte[] {1, 2, 3, 4});
+            installDat("transport", root.resolve("transport.dat_old"));
+            TransportRegistry registry = new TransportRegistry();
+
+            h.assertTrue(LegacyWorldImport.importTransport(registry, root, h.getLevel().registryAccess()), "imported");
+            h.assertTrue(registry.location(9001) != null, "location 9001 from the backup");
+            h.succeed();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void transportImportRunsOnce(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "transport_import_runs_once");
+        try {
+            installDat("transport", root.resolve("transport.dat"));
+            TransportRegistry registry = new TransportRegistry();
+            h.assertTrue(LegacyWorldImport.importTransport(registry, root, h.getLevel().registryAccess()), "first");
+            registry.removeLocation(9002);
+            long stamp = registry.imported1122().getAsLong();
+
+            h.assertFalse(LegacyWorldImport.importTransport(registry, root, h.getLevel().registryAccess()), "second");
+            h.assertTrue(registry.location(9002) == null, "the removed location does not come back");
+            h.assertValueEqual(stamp, registry.imported1122().getAsLong(), "stamp unchanged");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void importRefusedOverAdminData(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "import_refused_over_admin_data");
+        try {
+            installDat("transport", root.resolve("transport.dat"));
+            TransportRegistry registry = new TransportRegistry();
+            TransportLocation own = new TransportLocation();
+            own.setName("GtAdminSpot");
+            registry.saveLocation(1, own);
+            List<String> problems = new ArrayList<>();
+
+            h.assertFalse(LegacyWorldImport.importTransport(registry, root, h.getLevel().registryAccess(), problems),
+                    "refused");
+            h.assertTrue(registry.location(9001) == null, "nothing imported");
+            h.assertTrue(registry.byName("GtAdminSpot") != null, "admin location kept");
+            h.assertTrue(registry.imported1122().isEmpty(), "not marked");
+            h.assertValueEqual(1, problems.size(), "one warning");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void serverStartImportsTransport(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        DimensionDataStorage storage = server.overworld().getDataStorage();
+        TransportRegistry previous = TransportRegistry.get(server);
+        Path file = server.getWorldPath(LevelResource.ROOT).resolve("customnpcs").resolve("transport.dat");
+        try {
+            installDat("transport", file);
+            TransportRegistry fresh = new TransportRegistry();
+            storage.set(TransportRegistry.TYPE, fresh);
+
+            LegacyWorldImport.run(server);
+
+            h.assertTrue(TransportRegistry.get(server) == fresh, "the server registry is the fresh one");
+            h.assertTrue(fresh.location(9001) != null, "location 9001 imported at server start");
+            h.succeed();
+        } finally {
+            storage.set(TransportRegistry.TYPE, previous);
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
     }
 

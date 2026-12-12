@@ -126,6 +126,7 @@ public final class NpcGameTests {
         NpcStoryGameTests.RELOAD.register(modBus);
         NpcStoryGameTests.NO_COMMAND_BLOCKS.register(modBus);
         NpcEconomyGameTests.FUNCTIONS.register(modBus);
+        NpcEconomyGameTests.IMPORT.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
     }
 
@@ -178,6 +179,11 @@ public final class NpcGameTests {
         registerAll(event, NpcWorldGameTests.RAIN, arenaAt(event, "rain", 6000, TestEnvironmentDefinition.Weather.Type.RAIN));
         registerAll(event, NpcStoryGameTests.FUNCTIONS, arena);
         registerAll(event, NpcEconomyGameTests.FUNCTIONS, arena);
+        // Replacing the server's transport registry is server-wide: its own environment, run alone.
+        registerAll(event, NpcEconomyGameTests.IMPORT, new TestData<>(
+                event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "economy_import"),
+                        new TestEnvironmentDefinition.AllOf()),
+                NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
         // Reloading the dialog and quest registries is server-wide: its own environment is its own batch, run alone.
         registerAll(event, NpcStoryGameTests.RELOAD, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "story_reload"),

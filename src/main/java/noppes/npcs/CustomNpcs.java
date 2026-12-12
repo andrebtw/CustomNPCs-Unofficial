@@ -67,6 +67,7 @@ public final class CustomNpcs {
         LOGGER.info("Custom NPCs: server starting");
         DialogRegistry.get(event.getServer());
         QuestRegistry.get(event.getServer());
+        noppes.npcs.util.LegacyWorldImport.run(event.getServer());
     }
 
     @SubscribeEvent

@@ -142,6 +142,20 @@ public final class TransportRegistry extends SavedData {
         setDirty();
     }
 
+    /**
+     * Replaces every category and location with those of a {@code transport.dat} compound, keeping each location's
+     * compound as it is (names are not made unique). Leaves the {@code Imported1122} marker alone.
+     */
+    public void replaceContent(CompoundTag tag) {
+        TransportRegistry loaded = fromTag(tag);
+        categories.clear();
+        categories.putAll(loaded.categories);
+        locations.clear();
+        locations.putAll(loaded.locations);
+        lastId = loaded.lastId;
+        setDirty();
+    }
+
     private boolean takenByOther(String name, int ownId) {
         for (TransportLocation other : locations.values()) {
             if (other.id() != ownId && other.name().equalsIgnoreCase(name)) { return true; }

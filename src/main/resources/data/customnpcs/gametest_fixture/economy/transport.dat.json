@@ -1,0 +1,75 @@
+{
+	"lastID": 9003,
+	"NPCTransportCategories": [
+		{
+			"CategoryId": 1,
+			"CategoryTitle": "Default",
+			"CategoryLocations": [
+			]
+		},
+		{
+			"CategoryId": 2,
+			"CategoryTitle": "Towns",
+			"CategoryLocations": [
+				{
+					"Id": 9001,
+					"Name": "GtPort",
+					"Type": 1,
+					"Dimension": 0,
+					"PosX": 2.0d,
+					"PosY": 1.0d,
+					"PosZ": 2.0d,
+					"PlayerYaw": 90.0f,
+					"PlayerPitch": 0.0f,
+					"Cost": 5L,
+					"CostInv": {
+						"NpcMiscInv": [
+							{
+								"Slot": 0b,
+								"id": "minecraft:log",
+								"Count": 2b,
+								"Damage": 0s
+							}
+						],
+						"NpcMiscInvSize": 9
+					}
+				},
+				{
+					"Id": 9002,
+					"Name": "GtCave",
+					"Type": 0,
+					"Dimension": -1,
+					"PosX": 10.0d,
+					"PosY": 60.0d,
+					"PosZ": -4.0d,
+					"PlayerYaw": 0.0f,
+					"PlayerPitch": 0.0f,
+					"Cost": 0L
+				},
+				{
+					"Id": 9003,
+					"Name": "GtModded",
+					"Type": 0,
+					"Dimension": 7,
+					"PosX": 0.0d,
+					"PosY": 70.0d,
+					"PosZ": 0.0d,
+					"PlayerYaw": 0.0f,
+					"PlayerPitch": 0.0f,
+					"Cost": 1L,
+					"CostInv": {
+						"NpcMiscInv": [
+							{
+								"Slot": 0b,
+								"id": "othermod:coin",
+								"Count": 1b,
+								"Damage": 0s
+							}
+						],
+						"NpcMiscInvSize": 9
+					}
+				}
+			]
+		}
+	]
+}
