@@ -507,12 +507,13 @@ as 1.12.2 (drop chance raised by the 1.12.2 luck curve), `ONE_SELECT` gives no i
 donat and mail rewards are skipped with one log line until 2d-4; XP, faction points, the quest command (server source
 at the player, `@p` = the player) and the next quest work; (6) progress: `KILL`/`AREAKILL` on `LivingDeathEvent` (the
 player, or the owner of a tamed killer or NPC), `CRAFT` on `ItemCraftedEvent`, `ITEM` (and `DIALOG`) by a poll every 20
-ticks for players with such an objective, `LOCATION` and `MANUAL` by `quest objective` only; (7) kill targets match the
+ticks for players with such an objective, and every active quest checked every 200 ticks (the 1.12.2
+`ServerTickHandler` cadence) so a complete `Instant` quest is never left unturned-in, `LOCATION` and `MANUAL` by `quest objective` only; (7) kill targets match the
 entity type id, its path or the display name ignoring case, `TargetPart` a substring, `TargetTitle` an NPC title, and
 `CompassData.Dimension` -1/0/1 limits the objective to the nether/overworld/end (below -1 anywhere, other ids never);
 (8) `IgnoreDamage` ignores only `minecraft:damage`, `IgnoreNBT` every component; (9) at a player's first login after
 this slice, `customnpcs/playerdata/<uuid>/<name>.json` (any name, newest wins) or `playerdata/<uuid>.json` fills
-`DialogData`, `QuestData` and `FactionData`, each only if the player has no such attachment yet, the file left as is,
+`DialogData`, `QuestData` and `FactionData`, each only if the player has no such attachment yet (see Task 10 below), the file left as is,
 active quests whose quest is missing kept but ignored; (10) categories are folder names, read in sorted order
 (case-insensitive, then natural), the first of two equal ids wins and the loser is logged; (11) the commands above
 (`list` is new; `quest finish` gives no rewards and records the time; `quest start` forces the start and errors on a
@@ -521,7 +522,8 @@ quest that is not set up; `objective` keeps the 1.12.2 limits and then checks co
 availability checks, `dialog_gui_settings.dat`, quest log, completion and reward screens, NPC turn-in, compass and
 minimap points, toasts, packets, money and mail, the waypoint block, scripting events and API, the default Villager
 dialogs and Village quest (loading creates no folder), the `dialog.dat`/`quests.dat` migration, offline players, and
-the rest of `playerdata/` (banks, mail, transport, item giver, compass, game data).
+the rest of `playerdata/` (banks, mail, transport, item giver, compass, game data), and the 1.12.2 fallback
+`playerdata/<uuid>.dat` (read when neither `<uuid>/<name>.json` nor `<uuid>.json` exists, 1.12.2 `PlayerData`).
 Item paths upgraded (confirmed in the 1.12.2 save code): dialog `NpcMiscInv[]`, `DialogMail.MailItems[]`,
 `Options[].Option.Dialogs[].NpcMiscInv[]`; quest `Tasks[].Item` (on failure only the item goes, so the objective is not
 set up), `Rewards[].Item` (on failure the whole drop), `Rewards[].Availability.NpcMiscInv[]`, the older
@@ -558,6 +560,16 @@ failing the server start; (T6) the turn-in reentrancy guard is tested (`self_cha
 (`item_poll_waits_for_its_tick`); (T8) the dialog list and reload tests assert no registry-wide counts; (T10) the
 import is recorded by `legacy_import` instead of inferred from absent attachments, which every `getData` path created
 (`import_fills_attachments_created_empty`), and the login test removes the shared `playerdata/` folder it leaves empty.
+Final-review fixes (2d-3): (F1) the player poll also checks every active quest every 200 ticks, as 1.12.2 did, so an
+`Instant` quest left complete (counts set by an import, a reload, a turn-in nested in another quest's command that the
+reentrancy guard drops, a turn-in deferred by F3) is turned in; an `Npc` quest is still told completed once
+(`recheck_turns_in_stranded_instant_quests`; restricting the poll to item/dialog quests again fails it and
+`dead_player_turn_in_waits_for_respawn`); (F2) the login import catches any error past the file read (crafted-item
+upgrade, decoding), logs it once with the player and file and records no `legacy_import`, so the next login retries
+(no portable input makes the DataFixer or the codecs throw, so it is untested); (F3) a turn-in waits while the player
+is dead or dying, the quest staying completed until the recheck after the respawn
+(`dead_player_turn_in_waits_for_respawn`); (F4) the import log names the sections imported and those kept because the
+player already held data; (F5) the empty `NpcStoryGameTests.LONG` register is removed.
 Exit tests: `legacy_items_upgraded_and_logged` and `legacy_cross_references_intact` (the fixture loads with items
 upgraded and references intact), `instant_kill_quest_turns_in`, `craft_counts_toward_quest`,
 `item_poll_completes_item_quest`, and `exit_legacy_world_quest_completes` (fixture quests and dialogs reloaded into the
@@ -605,7 +617,7 @@ shown for a quest with no objectives (unreachable). (T10) a corrupt player file 
 better); the partial-decode branch, the int-`DataVersion` branch, a corrupt file and a file without `FactionData` are
 untested; `FactionChecks.points` stores a faction's default points (1.12.2 `get`), so a player who met a faction NPC
 before the file appeared has faction entries and keeps them instead of the file's. Tests: JUnit 150 → 197, GameTests
-343 → 391. Known flakes seen while building 2d-3 (green on re-run): `day_shelter_seeker_finds_shade`,
+343 → 393 (391 before the final-review fixes). Known flakes seen while building 2d-3 (green on re-run): `day_shelter_seeker_finds_shade`,
 `exit_kill_loot_xp_respawn`, `wanderer_outside_range_walks_home` (a mutation run) and
 `pausing_wanderer_starts_at_1122_pace`.
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs

@@ -63,10 +63,6 @@ public final class NpcStoryGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> FUNCTIONS =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
-    /** Exit tests that need more than the arena's usual tick budget. */
-    static final DeferredRegister<Consumer<GameTestHelper>> LONG =
-            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
-
     /** Tests that reload the server-wide registries: their own environment, so they never run beside other story tests. */
     static final DeferredRegister<Consumer<GameTestHelper>> RELOAD =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
@@ -104,6 +100,8 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("item_poll_completes_item_quest", () -> NpcStoryGameTests::itemPollCompletesItemQuest);
         FUNCTIONS.register("progress_chat_off_sends_no_progress_lines", () -> NpcStoryGameTests::progressChatOffSendsNoProgressLines);
         FUNCTIONS.register("item_poll_waits_for_its_tick", () -> NpcStoryGameTests::itemPollWaitsForItsTick);
+        FUNCTIONS.register("recheck_turns_in_stranded_instant_quests", () -> NpcStoryGameTests::recheckTurnsInStrandedInstantQuests);
+        FUNCTIONS.register("dead_player_turn_in_waits_for_respawn", () -> NpcStoryGameTests::deadPlayerTurnInWaitsForRespawn);
         FUNCTIONS.register("step_one_orders_kill_progress", () -> NpcStoryGameTests::stepOneOrdersKillProgress);
         FUNCTIONS.register("already_read_dialog_quest_completes", () -> NpcStoryGameTests::alreadyReadDialogQuestCompletes);
         FUNCTIONS.register("dialog_read_and_unread", () -> NpcStoryGameTests::dialogReadAndUnread);
@@ -1000,6 +998,97 @@ public final class NpcStoryGameTests {
             player.tickCount = 40;
             NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
             h.assertTrue(questData(player).isFinished(q.id), "polled on tick 40");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /**
+     * Final-review F1: every 200th tick every active quest is checked (1.12.2 {@code ServerTickHandler}), so an
+     * {@code Instant} quest left complete is turned in: counts set without a check (an import, a reload), a quest
+     * already marked completed, and one completed by a quest command inside another turn-in (the turn-in guard drops
+     * that nested turn-in). An {@code Npc} quest is told completed once, not at every check.
+     */
+    private static void recheckTurnsInStrandedInstantQuests(GameTestHelper h) {
+        String category = "GtRecheck";
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = questPlayerAt(h, "GtRecheckP", "GtRecheckPlayer", 16.5d, messages);
+        try {
+            Quest full = quests(h).save(category, newQuest("GtRecheckFull", EnumQuestCompletion.Instant,
+                    objective(EnumQuestTask.KILL, "minecraft:zombie", 2)));
+            Quest marked = quests(h).save(category, newQuest("GtRecheckMarked", EnumQuestCompletion.Instant,
+                    objective(EnumQuestTask.KILL, "minecraft:zombie", 1)));
+            Quest nested = quests(h).save(category, newQuest("GtRecheckNested", EnumQuestCompletion.Instant,
+                    objective(EnumQuestTask.MANUAL, "GtRecheckNestedTask", 1)));
+            Quest outer = newQuest("GtRecheckOuter", EnumQuestCompletion.Instant,
+                    objective(EnumQuestTask.MANUAL, "GtRecheckOuterTask", 1));
+            outer.setCommand("noppes quest objective @a[tag=GtRecheckP,limit=1] " + nested.id + " 0 1");
+            outer = quests(h).save(category, outer);
+            Quest npc = quests(h).save(category, newQuest("GtRecheckNpc", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.KILL, "minecraft:zombie", 1)));
+            for (Quest q : List.of(full, marked, nested, outer, npc)) {
+                h.assertValueEqual(PlayerQuests.StartResult.STARTED, PlayerQuests.start(player, q, false), "start " + q.title());
+            }
+            questData(player).active().get(full.id).setCount(0, "minecraft:zombie", 2);
+            questData(player).active().get(marked.id).setCount(0, "minecraft:zombie", 1);
+            questData(player).active().get(marked.id).completed = true;
+            questData(player).active().get(npc.id).setCount(0, "minecraft:zombie", 1);
+            PlayerQuests.setProgress(player, outer, outer.objectives().get(0), 1);
+            h.assertTrue(questData(player).isFinished(outer.id), "outer quest turned in");
+            PlayerQuestData.ActiveQuest inner = questData(player).active().get(nested.id);
+            h.assertTrue(inner != null && inner.completed, "nested quest completed inside the turn-in, not turned in");
+
+            player.tickCount = 180;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertTrue(questData(player).active().containsKey(full.id), "tick 180 checks only item and dialog quests");
+            h.assertFalse(questData(player).active().get(npc.id).completed, "Npc quest not checked on tick 180");
+
+            messages.clear();
+            player.tickCount = 200;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertTrue(questData(player).isFinished(full.id), "full counts turned in on tick 200");
+            h.assertTrue(questData(player).isFinished(marked.id), "quest marked completed turned in on tick 200");
+            h.assertTrue(questData(player).isFinished(nested.id), "nested quest turned in on tick 200");
+            h.assertTrue(questData(player).active().get(npc.id).completed, "Npc quest completed on tick 200");
+            h.assertTrue(sent(messages, "quest.completed"), "Npc quest completed message: " + messages);
+
+            messages.clear();
+            player.tickCount = 400;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertFalse(sent(messages, "quest.completed"), "no second completed message: " + messages);
+            h.assertFalse(questData(player).isFinished(npc.id), "Npc quest waits for its turn-in");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    /** Final-review F3: a dead player is not paid; the quest stays completed and the recheck turns it in after. */
+    private static void deadPlayerTurnInWaitsForRespawn(GameTestHelper h) {
+        String category = "GtDeadTurnIn";
+        ServerPlayer player = questPlayerAt(h, "GtDeadTurnInP", "GtDeadTurnInPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = newQuest("GtDeadTurnIn", EnumQuestCompletion.Instant, objective(EnumQuestTask.KILL, "minecraft:zombie", 1));
+            q.rewardTags().add(reward(h, new ItemStack(Items.BREAD), 100.0d));
+            q = quests(h).save(category, q);
+            PlayerQuests.start(player, q, false);
+            player.setHealth(0.0f);
+            h.assertTrue(player.isDeadOrDying(), "player dead");
+
+            PlayerQuests.setProgress(player, q, q.objectives().get(0), 1);
+
+            PlayerQuestData.ActiveQuest active = questData(player).active().get(q.id);
+            h.assertTrue(active != null && active.completed, "completed, not turned in while dead");
+            h.assertValueEqual(0, count(player, Items.BREAD), "no reward while dead");
+
+            player.setHealth(20.0f);
+            player.tickCount = 200;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertTrue(questData(player).isFinished(q.id), "turned in by the recheck once alive");
+            h.assertValueEqual(1, count(player, Items.BREAD), "reward once alive");
             h.succeed();
         } finally {
             removePlayer(h, player);

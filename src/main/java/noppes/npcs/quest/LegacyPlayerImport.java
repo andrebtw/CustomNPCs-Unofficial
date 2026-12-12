@@ -35,8 +35,10 @@ import noppes.npcs.util.NpcFiles;
  * wins; else the older {@code playerdata/<uuid>.json}) fills the {@code DialogData}, {@code QuestData} and
  * {@code FactionData} attachments. A player is imported at the first login where a file exists, never twice (the
  * {@code legacy_import} attachment records it); each section is filled only if the player's attachment is absent or
- * holds no data (attachments that game code created empty do not block it). The rest of the
- * file (banks, mail, transport...) is not read, and the file is never written. {@code QuestData} may also be the
+ * holds no data (attachments that game code created empty do not block it); the log names the sections imported and
+ * the sections kept because the player already held data. An error while importing is logged and leaves the player
+ * unmarked (the next login tries again). The rest of the file (banks, mail, transport...) is not read, and the file
+ * is never written. {@code QuestData} may also be the
  * 1.12.2 top-level {@code ActiveQuests}/{@code CompletedQuests}; crafted items in {@code ExtraData.Crafts[].Item} are
  * upgraded through {@link LegacyItems} (a file with an int {@code DataVersion} is not 1.12.2 data and is not upgraded).
  */
@@ -72,34 +74,49 @@ public final class LegacyPlayerImport {
             return false;
         }
         List<String> imported = new ArrayList<>();
-        if (data.get("DialogData") instanceof ListTag dialogs
-                && holdsNoData(p, NpcAttachments.DIALOG_DATA, d -> d.readIds().isEmpty())
-                && fill(p, NpcAttachments.DIALOG_DATA, PlayerDialogData.CODEC, "DialogData", dialogs, file)) {
-            imported.add("dialogs");
-        }
-        Optional<CompoundTag> quests = questSection(data);
-        if (quests.isPresent() && holdsNoData(p, NpcAttachments.QUEST_DATA, PlayerQuestData::isEmpty)) {
-            CompoundTag section = quests.get().copy();
-            if (!(data.get(CategoryFolder.DATA_VERSION) instanceof IntTag)) {
-                upgradeCrafts(p, section, file);
+        List<String> kept = new ArrayList<>();
+        try {
+            if (data.get("DialogData") instanceof ListTag dialogs) {
+                if (!holdsNoData(p, NpcAttachments.DIALOG_DATA, d -> d.readIds().isEmpty())) {
+                    kept.add("dialogs");
+                } else if (fill(p, NpcAttachments.DIALOG_DATA, PlayerDialogData.CODEC, "DialogData", dialogs, file)) {
+                    imported.add("dialogs");
+                }
             }
-            if (fill(p, NpcAttachments.QUEST_DATA, PlayerQuestData.CODEC, "QuestData", section, file)) {
-                imported.add("quests");
+            Optional<CompoundTag> quests = questSection(data);
+            if (quests.isPresent()) {
+                if (!holdsNoData(p, NpcAttachments.QUEST_DATA, PlayerQuestData::isEmpty)) {
+                    kept.add("quests");
+                } else {
+                    CompoundTag section = quests.get().copy();
+                    if (!(data.get(CategoryFolder.DATA_VERSION) instanceof IntTag)) {
+                        upgradeCrafts(p, section, file);
+                    }
+                    if (fill(p, NpcAttachments.QUEST_DATA, PlayerQuestData.CODEC, "QuestData", section, file)) {
+                        imported.add("quests");
+                    }
+                }
             }
-        }
-        if (data.get("FactionData") instanceof ListTag factions
-                && holdsNoData(p, NpcAttachments.FACTION_POINTS, PlayerFactionPoints::isEmpty)
-                && fill(p, NpcAttachments.FACTION_POINTS, PlayerFactionPoints.CODEC, "FactionData", factions, file)) {
-            imported.add("faction points");
-        }
-        p.setData(NpcAttachments.LEGACY_IMPORT, System.currentTimeMillis());
-        if (imported.isEmpty()) {
-            CustomNpcs.LOGGER.info("1.12.2 player file {} not imported: {} already has dialogs, quests and faction points",
-                    file, p.getName().getString());
+            if (data.get("FactionData") instanceof ListTag factions) {
+                if (!holdsNoData(p, NpcAttachments.FACTION_POINTS, PlayerFactionPoints::isEmpty)) {
+                    kept.add("faction points");
+                } else if (fill(p, NpcAttachments.FACTION_POINTS, PlayerFactionPoints.CODEC, "FactionData", factions, file)) {
+                    imported.add("faction points");
+                }
+            }
+        } catch (RuntimeException e) {
+            // not marked as imported: the next login tries again, and a section filled before the error is then kept
+            CustomNpcs.LOGGER.error("Could not import the 1.12.2 player file {} of {}", file, p.getName().getString(), e);
             return false;
         }
-        CustomNpcs.LOGGER.info("Imported 1.12.2 {} of {} from {}", String.join(", ", imported),
-                p.getName().getString(), file);
+        p.setData(NpcAttachments.LEGACY_IMPORT, System.currentTimeMillis());
+        String keptText = kept.isEmpty() ? "" : "; kept the player's own " + String.join(", ", kept);
+        if (imported.isEmpty()) {
+            CustomNpcs.LOGGER.info("1.12.2 player file {} not imported for {}{}", file, p.getName().getString(), keptText);
+            return false;
+        }
+        CustomNpcs.LOGGER.info("Imported 1.12.2 {} of {} from {}{}", String.join(", ", imported),
+                p.getName().getString(), file, keptText);
         return true;
     }
 

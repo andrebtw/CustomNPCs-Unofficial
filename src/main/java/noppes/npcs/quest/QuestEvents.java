@@ -23,8 +23,8 @@ import noppes.npcs.registry.NpcAttachments;
 /**
  * Quest progress from the world (ruling 6): kills (1.12.2 {@code ServerEventsHandler.doKillQuest}), crafts
  * ({@code ScriptPlayerEventHandler.doCraftQuest}) and an inventory poll for item and dialog objectives (in place of
- * the 1.12.2 pickup, toss and {@code /give} checks). Registered on {@code NeoForge.EVENT_BUS} by {@code CustomNpcs}.
- * With {@code Step} 1 an objective counts only once every earlier objective is done; with {@code Step} 2 a quest
+ * the 1.12.2 pickup, toss and {@code /give} checks), with a check of every active quest every 200 ticks.
+ * Registered on {@code NeoForge.EVENT_BUS} by {@code CustomNpcs}. With {@code Step} 1 an objective counts only once every earlier objective is done; with {@code Step} 2 a quest
  * that is already complete counts nothing. Progress lines go to chat only with {@code ShowProgressInChat}. A login
  * imports the player's 1.12.2 progress once ({@link LegacyPlayerImport}).
  */
@@ -32,6 +32,9 @@ public final class QuestEvents {
 
     /** Ticks between two inventory checks of a player (1.12.2 checked 150 ms after a pickup or toss). */
     static final int POLL_TICKS = 20;
+
+    /** Ticks between two checks of every active quest (1.12.2 {@code ServerTickHandler}: every 200 ticks). */
+    static final int RECHECK_TICKS = 200;
 
     private QuestEvents() {}
 
@@ -223,11 +226,15 @@ public final class QuestEvents {
     /**
      * Every {@link #POLL_TICKS} ticks, checks the active quests with an ITEM objective (items may come from chests,
      * commands or pickups) or a DIALOG objective (a next quest started by a turn-in is not checked at its start).
+     * Every {@link #RECHECK_TICKS} ticks, checks every active quest, as 1.12.2 did: an {@code Instant} quest left
+     * complete (counts set by an import or lowered by a reload, a turn-in nested in another one's quest command, a
+     * turn-in deferred while the player was dead) is turned in then.
      */
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer p) || p.tickCount % POLL_TICKS != 0) {
             return;
         }
+        boolean recheckAll = p.tickCount % RECHECK_TICKS == 0;
         PlayerQuestData data = p.getData(NpcAttachments.QUEST_DATA);
         if (data.active().isEmpty()) {
             return;
@@ -235,7 +242,7 @@ public final class QuestEvents {
         QuestRegistry registry = QuestRegistry.get(p.level().getServer());
         for (int id : List.copyOf(data.active().keySet())) {
             Quest q = registry.get(id);
-            if (q != null && PlayerQuests.hasItemOrDialogObjective(q)) {
+            if (q != null && (recheckAll || PlayerQuests.hasItemOrDialogObjective(q))) {
                 PlayerQuests.checkCompletion(p, id);
             }
         }

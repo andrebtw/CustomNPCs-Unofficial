@@ -123,7 +123,6 @@ public final class NpcGameTests {
         NpcDeathGameTests.NOON.register(modBus);
         NpcDeathGameTests.MIDNIGHT.register(modBus);
         NpcStoryGameTests.FUNCTIONS.register(modBus);
-        NpcStoryGameTests.LONG.register(modBus);
         NpcStoryGameTests.RELOAD.register(modBus);
         NpcStoryGameTests.NO_COMMAND_BLOCKS.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
@@ -177,8 +176,6 @@ public final class NpcGameTests {
                 NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
         registerAll(event, NpcWorldGameTests.RAIN, arenaAt(event, "rain", 6000, TestEnvironmentDefinition.Weather.Type.RAIN));
         registerAll(event, NpcStoryGameTests.FUNCTIONS, arena);
-        registerAll(event, NpcStoryGameTests.LONG,
-                new TestData<>(env, NpcCombatGameTests.ARENA, NpcMovementGameTests.LONG_TICKS, 0, true));
         // Reloading the dialog and quest registries is server-wide: its own environment is its own batch, run alone.
         registerAll(event, NpcStoryGameTests.RELOAD, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "story_reload"),

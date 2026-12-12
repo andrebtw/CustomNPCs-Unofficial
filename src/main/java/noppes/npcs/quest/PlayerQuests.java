@@ -252,10 +252,11 @@ public final class PlayerQuests {
     /**
      * {@code SPacketQuestCompletionCheck} order: roll the rewards, take the {@code LeaveItem} objective items, XP,
      * faction points, reward items, the quest command, finish (forgetting), the next quest, the finished message.
-     * Does nothing unless the quest is active and its objectives are done.
+     * Does nothing unless the quest is active and its objectives are done; waits while the player is dead (the quest
+     * stays completed and the recheck in {@link QuestEvents} turns it in after the respawn).
      */
     public static void turnIn(ServerPlayer p, Quest q) {
-        if (!questData(p).active().containsKey(q.id) || !isComplete(p, q)) {
+        if (!questData(p).active().containsKey(q.id) || !isComplete(p, q) || p.isDeadOrDying()) {
             return;
         }
         if (!TURNING_IN.add(p.getUUID())) {
