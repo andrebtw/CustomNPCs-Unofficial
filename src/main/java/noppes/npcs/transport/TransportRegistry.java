@@ -1,5 +1,6 @@
 package noppes.npcs.transport;
 
+import com.mojang.logging.LogUtils;
 import com.mojang.serialization.Codec;
 import java.util.Collection;
 import java.util.Collections;
@@ -13,6 +14,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import org.slf4j.Logger;
 
 /**
  * Server-wide transport locations (1.12.2 {@code TransportController}). Saved on the overworld as
@@ -26,6 +28,8 @@ public final class TransportRegistry extends SavedData {
             CompoundTag.CODEC.xmap(TransportRegistry::fromTag, TransportRegistry::toTag);
     public static final SavedDataType<TransportRegistry> TYPE =
             new SavedDataType<>("customnpcs_transport", TransportRegistry::new, CODEC);
+
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     private final Map<Integer, TransportCategory> categories = new TreeMap<>();
     private final Map<Integer, TransportLocation> locations = new TreeMap<>();
@@ -146,9 +150,7 @@ public final class TransportRegistry extends SavedData {
     }
 
     private int nextLocationId() {
-        if (lastId == 0) {
-            for (int id : locations.keySet()) { lastId = Math.max(lastId, id); }
-        }
+        // lastId already covers every stored id: load and saveLocation both raise it to the largest id
         return ++lastId;
     }
 
@@ -162,6 +164,10 @@ public final class TransportRegistry extends SavedData {
             if (!(t instanceof CompoundTag entry)) { continue; }
             TransportCategory category = new TransportCategory(
                     entry.getIntOr("CategoryId", 0), entry.getStringOr("CategoryTitle", ""));
+            if (reg.categories.containsKey(category.id)) {
+                LOGGER.warn("Duplicate transport category id {} ignored", category.id);
+                continue;
+            }
             reg.categories.put(category.id, category);
             for (Tag l : entry.getListOrEmpty("CategoryLocations")) {
                 if (!(l instanceof CompoundTag locTag)) { continue; }
@@ -170,6 +176,7 @@ public final class TransportRegistry extends SavedData {
                 if (loc.id() < 0) { loc.setId(reg.nextLocationId()); }
                 category.locations().put(loc.id(), loc);
                 reg.locations.put(loc.id(), loc);
+                reg.lastId = Math.max(reg.lastId, loc.id());
             }
         }
         if (reg.categories.isEmpty()) { reg.categories.put(1, new TransportCategory(1, "Default")); }

@@ -153,4 +153,40 @@ class TransportRegistryTest {
         reg.markImported(123L);
         assertEquals(123L, load(encode(reg)).imported1122().getAsLong());
     }
+
+    @Test
+    void lastid_below_max_id_does_not_reuse() {
+        CompoundTag tag = file();
+        tag.putInt("lastID", 3);
+        TransportRegistry reg = load(tag);
+        TransportLocation fresh = new TransportLocation();
+        fresh.setName("Fresh");
+        assertEquals(8, reg.saveLocation(2, fresh).id());
+        assertEquals("Port", reg.location(7).name());
+    }
+
+    @Test
+    void duplicate_category_id_keeps_first() {
+        CompoundTag tag = file();
+        ListTag cats = tag.getListOrEmpty("NPCTransportCategories");
+        CompoundTag dup = new CompoundTag();
+        dup.putInt("CategoryId", 2);
+        dup.putString("CategoryTitle", "Again");
+        cats.add(dup);
+        TransportRegistry reg = load(tag);
+        assertEquals("Towns", reg.category(2).title());
+        assertSame(reg.location(7), reg.category(2).locations().get(7));
+    }
+
+    @Test
+    void explicit_id_raises_next_id() {
+        TransportRegistry reg = new TransportRegistry();
+        CompoundTag t = new CompoundTag();
+        t.putInt("Id", 20);
+        t.putString("Name", "Far");
+        reg.saveLocation(1, new TransportLocation(t));
+        TransportLocation next = new TransportLocation();
+        next.setName("Next");
+        assertEquals(21, reg.saveLocation(1, next).id());
+    }
 }
