@@ -769,8 +769,10 @@ success reply (1.12.2 neither); the Review Focus 4 tests use garbage bytes, not 
 without `MailItems`, and the unreadable-file fallback logs two warnings.
 Follow-ups: mail outbox entries never expire; a config slice for currencies, mail timings and the commission;
 transport locations store 1.12.2 int dimensions, so modded levels need a dimension key.
-Tests: JUnit 197 → 235, GameTests 393 → 454 (452 before the final-review fixes; final gate after them: JUnit 235/0, GameTests 454/454, no flakes). Known flakes seen while building 2d-4 (green on re-run):
-`wanderer_outside_range_walks_home` (a mutation run) and `day_shelter_seeker_finds_shade` (a mutation run).
+Tests: JUnit 197 → 235, GameTests 393 → 454 (452 before the final-review fixes; three final gate runs after them: JUnit 235/0 each, GameTests 454/454 twice, and once 453/454 with `no_burn_under_roof`
+failing at tick 2, untouched by 2d-4 and green on the re-run). Known flakes seen while building 2d-4 (green on re-run):
+`wanderer_outside_range_walks_home` (a mutation run), `day_shelter_seeker_finds_shade` (a mutation run) and
+`no_burn_under_roof` (new, final gate run 3).
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
 and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; ~~**2d-4**
 transport, bank and mail (money, import of the 1.12.2 `.dat` files and player sections, `/moneynpc`, `/noppes
