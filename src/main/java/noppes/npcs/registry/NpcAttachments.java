@@ -1,6 +1,6 @@
 package noppes.npcs.registry;
 
-import com.mojang.serialization.Codec;
+import java.util.Set;
 import java.util.function.Supplier;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import noppes.npcs.bank.PlayerBankData;
@@ -8,6 +8,7 @@ import noppes.npcs.dialog.PlayerDialogData;
 import noppes.npcs.faction.PlayerFactionPoints;
 import noppes.npcs.mail.PlayerMailData;
 import noppes.npcs.money.PlayerMoney;
+import noppes.npcs.quest.LegacyImportRecord;
 import noppes.npcs.quest.PlayerQuestData;
 import noppes.npcs.transport.PlayerTransportData;
 
@@ -64,13 +65,13 @@ public final class NpcAttachments {
                     .build());
 
     /**
-     * When the player's 1.12.2 {@code playerdata/} file was imported (epoch millis); absent until a file was found, so
-     * a file copied in later is still imported, once ({@code LegacyPlayerImport}).
+     * When the player's 1.12.2 {@code playerdata/} files were imported and which sections were handled; absent until a
+     * file was found, so a file copied in later is still imported, each section once ({@code LegacyPlayerImport}).
      */
-    public static final Supplier<AttachmentType<Long>> LEGACY_IMPORT =
+    public static final Supplier<AttachmentType<LegacyImportRecord>> LEGACY_IMPORT =
             NpcRegistries.ATTACHMENT_TYPES.register("legacy_import", () -> AttachmentType
-                    .builder(() -> 0L)
-                    .serialize(Codec.LONG.fieldOf("LegacyImport"))
+                    .builder(() -> new LegacyImportRecord(0L, Set.of()))
+                    .serialize(LegacyImportRecord.CODEC)
                     .copyOnDeath()
                     .build());
 

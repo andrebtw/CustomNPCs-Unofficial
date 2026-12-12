@@ -50,6 +50,10 @@ import noppes.npcs.mail.Mails;
 import noppes.npcs.mail.PlayerMail;
 import noppes.npcs.mail.PlayerMailData;
 import noppes.npcs.registry.NpcAttachments;
+import noppes.npcs.quest.LegacyImportRecord;
+import noppes.npcs.quest.LegacyPlayerImport;
+import net.minecraft.nbt.NbtOps;
+import java.util.Set;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
@@ -115,6 +119,11 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("delete_modes", () -> NpcEconomyGameTests::deleteModes);
         FUNCTIONS.register("outbox_delivers_once_at_login", () -> NpcEconomyGameTests::outboxDeliversOnceAtLogin);
         FUNCTIONS.register("expired_mail_removed_on_check", () -> NpcEconomyGameTests::expiredMailRemovedOnCheck);
+        FUNCTIONS.register("import_fills_economy_attachments", () -> NpcEconomyGameTests::importFillsEconomyAttachments);
+        FUNCTIONS.register("original_bank_list_imports", () -> NpcEconomyGameTests::originalBankListImports);
+        FUNCTIONS.register("import_after_2d3_adds_new_sections_once", () -> NpcEconomyGameTests::importAfter2d3);
+        FUNCTIONS.register("economy_sections_keep_player_data", () -> NpcEconomyGameTests::economySectionsKeepPlayerData);
+        FUNCTIONS.register("banks_import_without_json", () -> NpcEconomyGameTests::banksImportWithoutJson);
     }
 
     private NpcEconomyGameTests() {}
@@ -1373,6 +1382,178 @@ public final class NpcEconomyGameTests {
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
             MailOutbox.get(server).take(player.getUUID());
+        }
+    }
+
+    // ---- 1.12.2 player import (Task 10) ----
+
+    /** The fixture player's folder; the UUID is only a template (ruling P5). */
+    private static final String LEGACY_BUYER = "playerdata/7b1d4e2a-3c5f-4a8b-9e6d-1f2a3b4c5d6e/";
+    /** An older {@code <uuid>.json} with the original CustomNPCs {@code BankData} list. */
+    private static final String LEGACY_OLD_BANKER = "playerdata/5e8c2f1a-9b7d-4c3e-8a2f-6d1e0b9c7a43.json";
+    private static final Set<String> ALL_SECTIONS =
+            Set.of("dialogs", "quests", "factions", "money", "transport", "mail", "banks");
+
+    /** Copies {@code economy/<fixture>} to {@code target}, creating its folders. */
+    private static void copyEconomyFixture(String fixture, Path target) {
+        try (InputStream in = NpcEconomyGameTests.class.getResourceAsStream(FIXTURE + fixture)) {
+            if (in == null) {
+                throw new IllegalStateException("missing fixture " + FIXTURE + fixture);
+            }
+            Files.createDirectories(target.getParent());
+            Files.copy(in, target);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Installs the buyer's {@code .json} (when asked) and private {@code banks/0.dat} under {@code <playerdata>/<uuid>/}. */
+    private static Path installLegacyBuyer(Path playerdata, UUID uuid, boolean withJson) {
+        Path dir = playerdata.resolve(uuid.toString());
+        installDat(LEGACY_BUYER + "banks/0", dir.resolve("banks/0.dat"));
+        Path json = dir.resolve("GtLegacyBuyer.json");
+        if (withJson) {
+            copyEconomyFixture(LEGACY_BUYER + "GtLegacyBuyer.json", json);
+        }
+        return json;
+    }
+
+    private static Set<String> importedSections(ServerPlayer player) {
+        LegacyImportRecord record = player.getExistingDataOrNull(NpcAttachments.LEGACY_IMPORT);
+        return record == null ? Set.of() : record.sections();
+    }
+
+    /** The first item of a list as {@code id x count}. */
+    private static String firstItem(ListTag items) {
+        CompoundTag item = items.getCompoundOrEmpty(0);
+        return item.getStringOr("id", "?") + " x" + item.getIntOr("count", 0);
+    }
+
+    private static void importFillsEconomyAttachments(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "import_fills_economy_attachments");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyBuyerA");
+        try {
+            Path json = installLegacyBuyer(root.resolve("playerdata"), player.getUUID(), true);
+            Path dat = json.resolveSibling("banks/0.dat");
+            byte[] jsonBefore = Files.readAllBytes(json);
+            byte[] datBefore = Files.readAllBytes(dat);
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported");
+
+            PlayerMoney money = PlayerMoney.of(player);
+            h.assertValueEqual(120L, money.coins(), "coins");
+            h.assertValueEqual(4L, money.donat(), "donations");
+            h.assertTrue(player.getData(NpcAttachments.TRANSPORT_DATA).has(9002), "location 9002 unlocked");
+            PlayerMail letter = bySubject(player, "GtLegacyLetter");
+            h.assertTrue(letter != null, "the 1.12.2 letter imported");
+            h.assertValueEqual(200_000L, letter.delay(), "TimeWillCome became the delay after TimeWhenReceived");
+            h.assertValueEqual("minecraft:poppy x1", firstItem(letter.items()), "mail item upgraded (red_flower)");
+            BankContents bank = player.getData(NpcAttachments.BANK_DATA).get(0);
+            h.assertValueEqual(27, bank.slots(0), "bank 0 cell 0 slots");
+            h.assertValueEqual("minecraft:oak_log x2", firstItem(bank.items(0)), "bank item upgraded (log)");
+            h.assertValueEqual(ALL_SECTIONS, importedSections(player), "every section recorded");
+            h.assertTrue(Arrays.equals(jsonBefore, Files.readAllBytes(json)), "the player file is unchanged");
+            h.assertTrue(Arrays.equals(datBefore, Files.readAllBytes(dat)), "the bank file is unchanged");
+            h.succeed();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void originalBankListImports(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "original_bank_list_imports");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyOldBanker");
+        try {
+            copyEconomyFixture(LEGACY_OLD_BANKER, root.resolve("playerdata").resolve(player.getUUID() + ".json"));
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported");
+
+            BankContents bank = player.getData(NpcAttachments.BANK_DATA).get(0);
+            h.assertValueEqual(54, bank.slots(0), "upgraded cell 0 has 54 slots");
+            h.assertValueEqual("minecraft:oak_planks x3", firstItem(bank.items(0)), "bank item upgraded (planks)");
+            h.assertTrue(importedSections(player).contains("banks"), "banks recorded");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    /** Review Focus 1: a player imported by 2d-3 gets the new sections at the next import, once; the old ones stay. */
+    private static void importAfter2d3(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "import_after_2d3_adds_new_sections_once");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyBuyer2d3");
+        try {
+            installLegacyBuyer(root.resolve("playerdata"), player.getUUID(), true);
+            CompoundTag saved2d3 = new CompoundTag();
+            saved2d3.putLong("LegacyImport", 5L);
+            player.setData(NpcAttachments.LEGACY_IMPORT,
+                    LegacyImportRecord.CODEC.codec().parse(NbtOps.INSTANCE, saved2d3).getOrThrow());
+            player.getData(NpcAttachments.DIALOG_DATA).read(9555);
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "new sections imported");
+
+            h.assertValueEqual(120L, PlayerMoney.of(player).coins(), "money imported");
+            h.assertTrue(player.getData(NpcAttachments.TRANSPORT_DATA).has(9002), "transport imported");
+            h.assertTrue(bySubject(player, "GtLegacyLetter") != null, "mail imported");
+            h.assertValueEqual(27, player.getData(NpcAttachments.BANK_DATA).get(0).slots(0), "banks imported");
+            h.assertValueEqual(Set.of(9555), player.getData(NpcAttachments.DIALOG_DATA).readIds(), "dialogs unchanged");
+            var quests = player.getExistingDataOrNull(NpcAttachments.QUEST_DATA);
+            h.assertTrue(quests == null || quests.isEmpty(), "quests not imported again");
+            var factions = player.getExistingDataOrNull(NpcAttachments.FACTION_POINTS);
+            h.assertTrue(factions == null || factions.isEmpty(), "faction points not imported again");
+            h.assertValueEqual(ALL_SECTIONS, importedSections(player), "every section recorded");
+
+            h.assertFalse(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "second import");
+            h.assertValueEqual(1L, countSubject(player, "GtLegacyLetter"), "the letter imported once");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    /** Money is kept when the player already has a balance; the file's mail is added beside the player's own. */
+    private static void economySectionsKeepPlayerData(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "economy_sections_keep_player_data");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyBuyerKeep");
+        try {
+            installLegacyBuyer(root.resolve("playerdata"), player.getUUID(), true);
+            PlayerMoney.of(player).setCoins(7L);
+            deliverArrived(player, new PlayerMail(mailTag("GtLegacyOwnMail", "Mayor")), 0L);
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported");
+
+            h.assertValueEqual(7L, PlayerMoney.of(player).coins(), "the player's coins kept");
+            h.assertValueEqual(0L, PlayerMoney.of(player).donat(), "the money section kept whole");
+            h.assertValueEqual(1L, countSubject(player, "GtLegacyOwnMail"), "the player's mail kept");
+            h.assertValueEqual(1L, countSubject(player, "GtLegacyLetter"), "the file's mail added");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    private static void banksImportWithoutJson(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "banks_import_without_json");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyBanksOnly");
+        try {
+            installLegacyBuyer(root.resolve("playerdata"), player.getUUID(), false);
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "banks imported");
+
+            h.assertValueEqual("minecraft:oak_log x2",
+                    firstItem(player.getData(NpcAttachments.BANK_DATA).get(0).items(0)), "bank 0 cell 0 imported");
+            h.assertValueEqual(Set.of("banks"), importedSections(player), "only banks recorded");
+            h.assertFalse(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "second import");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
         }
     }
 }

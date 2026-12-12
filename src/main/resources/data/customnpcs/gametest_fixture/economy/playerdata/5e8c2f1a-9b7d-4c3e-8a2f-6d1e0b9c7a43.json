@@ -1,0 +1,32 @@
+{
+	"PlayerName": "GtLegacyOldBanker",
+	"UUID": "5e8c2f1a-9b7d-4c3e-8a2f-6d1e0b9c7a43",
+	"BankData": [
+		{
+			"DataBankId": 0,
+			"unlockedCeils": 0,
+			"UpdatedSlots": [
+				{
+					"Slot": 0,
+					"Boolean": 1b
+				}
+			],
+			"BankInv": [
+				{
+					"Slot": 0,
+					"BankItems": {
+						"NpcMiscInv": [
+							{
+								"Slot": 0,
+								"id": "minecraft:planks",
+								"Count": 3b,
+								"Damage": 0s
+							}
+						],
+						"NpcMiscInvSize": 54
+					}
+				}
+			]
+		}
+	]
+}

@@ -1,0 +1,110 @@
+{
+	"PlayerName": "GtLegacyBuyer",
+	"UUID": "7b1d4e2a-3c5f-4a8b-9e6d-1f2a3b4c5d6e",
+	"DialogData": [
+		{
+			"Dialog": 9001,
+			"OptionRead": [I;0]
+		},
+		{
+			"Dialog": 9002,
+			"OptionRead": [I;]
+		}
+	],
+	"QuestData": {
+		"CompletedQuests": [
+			{
+				"Quest": 9003,
+				"Date": 1234L
+			}
+		],
+		"ActiveQuests": [
+			{
+				"Quest": 9001,
+				"QuestCompleted": 0b,
+				"StartIn": 1000L,
+				"ExtraData": {
+					"Targets": [
+						{
+							"Slot": "zombie",
+							"Value": 1,
+							"ObjectPos": 0
+						}
+					],
+					"Crafts": [
+					],
+					"Locations": [
+					]
+				}
+			},
+			{
+				"Quest": 9090,
+				"QuestCompleted": 0b,
+				"StartIn": 1000L,
+				"ExtraData": {
+					"Targets": [
+					],
+					"Crafts": [
+						{
+							"Item": {
+								"id": "minecraft:planks",
+								"Count": 1b,
+								"Damage": 1s
+							},
+							"Value": 2,
+							"ObjectPos": 0
+						}
+					],
+					"Locations": [
+					]
+				}
+			}
+		]
+	},
+	"FactionData": [
+		{
+			"Faction": 1,
+			"Points": 1500
+		}
+	],
+	"GameData": {
+		"Money": 120L,
+		"Donat": 4L,
+		"IsOP": 0b,
+		"QuestLogIsFast": 0b
+	},
+	"TransportData": [
+		{
+			"Transport": 9002
+		}
+	],
+	"MailData": [
+		{
+			"Subject": "GtLegacyLetter",
+			"Sender": "Postmaster",
+			"Message": {
+				"pages": [
+					"A flower for you"
+				]
+			},
+			"BeenRead": 0b,
+			"Returned": 0b,
+			"TimeWillCome": 1500000200000L,
+			"TimeWhenReceived": 1500000000000L,
+			"MailQuest": -1,
+			"MailItems": [
+				{
+					"Slot": 0b,
+					"id": "minecraft:red_flower",
+					"Count": 1b,
+					"Damage": 0s
+				}
+			],
+			"Money": 0,
+			"Donat": 0,
+			"Ransom": 0
+		}
+	],
+	"BankData": {
+	}
+}
