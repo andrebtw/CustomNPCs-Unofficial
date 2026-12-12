@@ -131,6 +131,7 @@ public final class NpcEconomyGameTests {
                 () -> NpcEconomyGameTests::oldOutboxMailSurvivesCheck);
         FUNCTIONS.register("import_fills_economy_attachments", () -> NpcEconomyGameTests::importFillsEconomyAttachments);
         FUNCTIONS.register("original_bank_list_imports", () -> NpcEconomyGameTests::originalBankListImports);
+        FUNCTIONS.register("bank_list_cell_clash_keeps_both", () -> NpcEconomyGameTests::bankListCellClashKeepsBoth);
         FUNCTIONS.register("import_after_2d3_adds_new_sections_once", () -> NpcEconomyGameTests::importAfter2d3);
         FUNCTIONS.register("economy_sections_keep_player_data", () -> NpcEconomyGameTests::economySectionsKeepPlayerData);
         FUNCTIONS.register("banks_import_without_json", () -> NpcEconomyGameTests::banksImportWithoutJson);
@@ -1618,6 +1619,32 @@ public final class NpcEconomyGameTests {
             h.assertValueEqual(54, bank.slots(0), "upgraded cell 0 has 54 slots");
             h.assertValueEqual("minecraft:oak_planks x3", firstItem(bank.items(0)), "bank item upgraded (planks)");
             h.assertTrue(importedSections(player).contains("banks"), "banks recorded");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    /**
+     * Final review F2: a bank file's cell 0 and the original {@code BankData} list's cell 0 both hold items; the list's
+     * cell is kept under a new cell number (locked), so both sets of items are in {@code bank_data}.
+     */
+    private static void bankListCellClashKeepsBoth(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "bank_list_cell_clash_keeps_both");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyBankClash");
+        try {
+            Path playerdata = root.resolve("playerdata");
+            copyEconomyFixture(LEGACY_OLD_BANKER, playerdata.resolve(player.getUUID() + ".json"));
+            installDat(LEGACY_BUYER + "banks/0", playerdata.resolve(player.getUUID().toString()).resolve("banks/0.dat"));
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, playerdata), "imported");
+
+            BankContents bank = player.getData(NpcAttachments.BANK_DATA).get(0);
+            h.assertValueEqual("minecraft:oak_log x2", firstItem(bank.items(0)), "the bank file's cell 0 kept");
+            h.assertValueEqual(27, bank.slots(0), "the bank file's cell 0 keeps its slots");
+            h.assertValueEqual("minecraft:oak_planks x3", firstItem(bank.items(1)), "the list's cell 0 kept as cell 1");
+            h.assertValueEqual(0, bank.slots(1), "the moved cell is locked");
             h.succeed();
         } finally {
             NpcStoryGameTests.removePlayer(h, player);

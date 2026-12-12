@@ -364,10 +364,12 @@ public final class LegacyPlayerImport {
          * {@code Slot} is open when {@code Slot <= unlockedCeils} (the older {@code UnlockedSlots} count, read by
          * 1.12.2 {@code PlayerDataController}, when {@code unlockedCeils} is absent), with 54 slots when upgraded,
          * else 27. A locked cell that holds items keeps them, locked. A cell joins a bank file's cell only when that
-         * holds no items (1.12.2 wrote an empty file when the bank was opened); otherwise the file's cell is kept.
+         * holds no items (1.12.2 wrote an empty file when the bank was opened); otherwise the file's cell is kept and
+         * the list's cell, when it holds items, is kept locked under the next unused cell number (hidden, not deleted).
          */
         private void readOriginalBanks(ListTag original, LegacyItems fixer, Map<Integer, CompoundTag> banks) {
             List<String> dropped = new ArrayList<>();
+            Map<Integer, List<CompoundTag>> clashes = new TreeMap<>();
             for (Tag t : original) {
                 if (!(t instanceof CompoundTag entry)) {
                     continue;
@@ -402,29 +404,55 @@ public final class LegacyPlayerImport {
                     cellTag.putInt("ceil", cell);
                     cellTag.putInt("slots", open ? (upgraded.contains(cell) ? 54 : 27) : 0);
                     cellTag.put("NpcMiscInv", items);
-                    joinCell(banks.computeIfAbsent(id, LegacyPlayerImport::emptyBank), id, cellTag);
+                    if (!joinCell(banks.computeIfAbsent(id, LegacyPlayerImport::emptyBank), cellTag)
+                            && !items.isEmpty()) {
+                        clashes.computeIfAbsent(id, k -> new ArrayList<>()).add(cellTag);
+                    }
                 }
             }
+            clashes.forEach((id, cells) -> cells.forEach(cell -> keepClash(banks.get(id), id, cell)));
             logDropped(file, dropped);
         }
 
-        private void joinCell(CompoundTag bank, int id, CompoundTag cell) {
+        /** Adds the list's cell to the bank, or joins the file's cell of that number; false when that holds items. */
+        private boolean joinCell(CompoundTag bank, CompoundTag cell) {
             ListTag cells = bank.getListOrEmpty("cells");
             int number = cell.getIntOr("ceil", 0);
             for (int i = 0; i < cells.size(); i++) {
                 if (cells.get(i) instanceof CompoundTag present && present.getIntOr("ceil", 0) == number) {
                     if (!present.getListOrEmpty("NpcMiscInv").isEmpty()) {
-                        CustomNpcs.LOGGER.warn("1.12.2 player file {}: bank {} cell {} of the BankData list not "
-                                + "imported; the bank file's cell holds items", file, id, number);
-                        return;
+                        return false;
                     }
                     cell.putInt("slots", Math.max(cell.getIntOr("slots", 0), present.getIntOr("slots", 0)));
                     cells.set(i, cell);
-                    return;
+                    return true;
                 }
             }
             cells.add(cell);
             bank.put("cells", cells);
+            return true;
+        }
+
+        /**
+         * A list cell whose number the bank file's cell (holding items) took: kept locked under the highest cell number
+         * + 1, after every list cell has joined, so no other cell moves.
+         */
+        private void keepClash(CompoundTag bank, int id, CompoundTag cell) {
+            ListTag cells = bank.getListOrEmpty("cells");
+            int number = cell.getIntOr("ceil", 0);
+            int free = number + 1;
+            for (Tag t : cells) {
+                if (t instanceof CompoundTag present) {
+                    free = Math.max(free, present.getIntOr("ceil", 0) + 1);
+                }
+            }
+            cell.putInt("ceil", free);
+            cell.putInt("slots", 0);
+            cells.add(cell);
+            bank.put("cells", cells);
+            CustomNpcs.LOGGER.warn("1.12.2 player file {}: bank {} cell {} of the BankData list clashes with the bank "
+                    + "file's cell, which holds items; its {} item(s) are kept in the locked cell {}", file, id, number,
+                    cell.getListOrEmpty("NpcMiscInv").size(), free);
         }
     }
 
