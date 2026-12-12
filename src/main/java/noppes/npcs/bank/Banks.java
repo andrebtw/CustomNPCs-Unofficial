@@ -58,18 +58,21 @@ public final class Banks {
         CellResult refused = refuse(player, bank, cell);
         if (refused != null) { return refused; }
         CellSettings settings = bank.cells().get(cell);
+        int start = Math.max(0, Math.min(CellSettings.MAX_SLOTS, settings.startSlots()));
+        // 0 slots reads as locked, so such a cell could never stay open and would be charged on every try.
+        if (start == 0) { return CellResult.NO_SUCH_CELL; }
         BankContents contents = contents(player, bank);
         if (contents.slots(cell) > 0) { return CellResult.ALREADY_OPEN; }
         boolean pays = !player.isCreative();
         if (pays && cell > 0) {
             CellSettings previous = bank.cells().get(cell - 1);
-            if (!previous.free() && contents.slots(cell - 1) != previous.maxSlots()) { return CellResult.PREVIOUS_NOT_DONE; }
+            if (!previous.free() && contents.slots(cell - 1) < previous.maxSlots()) { return CellResult.PREVIOUS_NOT_DONE; }
         }
         if (pays) {
             CellResult shortfall = charge(player, settings.openItem(), 1, settings.openMoney(), settings.openDonat());
             if (shortfall != null) { return shortfall; }
         }
-        contents.setSlots(cell, Math.max(0, Math.min(CellSettings.MAX_SLOTS, settings.startSlots())));
+        contents.setSlots(cell, start);
         return CellResult.DONE;
     }
 

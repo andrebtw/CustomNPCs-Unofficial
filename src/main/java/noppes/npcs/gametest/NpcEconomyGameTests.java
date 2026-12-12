@@ -81,6 +81,8 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("fix_inventory_upgrades_and_drops", () -> NpcEconomyGameTests::fixInventoryUpgradesAndDrops);
         FUNCTIONS.register("open_first_cell_pays_and_starts_at_start_slots", () -> NpcEconomyGameTests::openFirstCell);
         FUNCTIONS.register("open_needs_previous_full_or_free", () -> NpcEconomyGameTests::openNeedsPreviousFullOrFree);
+        FUNCTIONS.register("open_after_previous_cell_past_its_max", () -> NpcEconomyGameTests::openAfterPastMax);
+        FUNCTIONS.register("zero_start_cell_refused_without_charge", () -> NpcEconomyGameTests::zeroStartRefused);
         FUNCTIONS.register("upgrade_charges_per_slot_and_stops_at_max", () -> NpcEconomyGameTests::upgradeCharges);
         FUNCTIONS.register("upgrade_short_takes_nothing", () -> NpcEconomyGameTests::upgradeShortTakesNothing);
         FUNCTIONS.register("public_bank_shared_and_access_list", () -> NpcEconomyGameTests::publicBankShared);
@@ -894,6 +896,38 @@ public final class NpcEconomyGameTests {
             h.succeed();
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
+        }
+    }
+
+    /** Stored slots above a lowered max count as full: the next cell can still be opened. */
+    private static void openAfterPastMax(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtBankPastMaxPlayer");
+        Bank bank = saveBank(h, "GtBankPastMax", plainCell(9, 27), plainCell(9, 27));
+        try {
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, bank, 0), "cell 0 opens");
+            Banks.contents(player, bank).setSlots(0, 30);
+            h.assertValueEqual(CellResult.DONE, Banks.openCell(player, bank, 1), "cell 1 after a cell 0 past its max");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeBank(h, bank);
+        }
+    }
+
+    /** A cell that would open with 0 slots stays unopenable: nothing is charged, however often it is tried. */
+    private static void zeroStartRefused(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtBankZeroPlayer");
+        Bank bank = saveBank(h, "GtBankZero", cellTag(0, 27, null, 5, 0, null, 0, 0, false));
+        try {
+            PlayerMoney.of(player).setCoins(10);
+            h.assertValueEqual(CellResult.NO_SUCH_CELL, Banks.openCell(player, bank, 0), "first");
+            h.assertValueEqual(CellResult.NO_SUCH_CELL, Banks.openCell(player, bank, 0), "second");
+            h.assertValueEqual(10L, PlayerMoney.of(player).coins(), "coins kept");
+            h.assertValueEqual(0, Banks.contents(player, bank).slots(0), "still locked");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeBank(h, bank);
         }
     }
 }
