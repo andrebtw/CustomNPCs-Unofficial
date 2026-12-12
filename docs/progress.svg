@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="336" viewBox="0 0 840 336" role="img" aria-labelledby="t d">
+  <title id="t">Port progress: about 19%</title>
+  <desc id="d">Estimated progress of the CustomNPCs NeoForge 1.21.11 port, weighted by the size of the 1.12.2 code each stage replaces. Overall about 19 percent. Stage 1 scaffold 100 percent, stage 2 server core 55 percent, stage 3 networking 0 percent, stage 4 GUIs and rendering 2 percent, stage 5 scripting 0 percent.</desc>
+  <defs>
+    <linearGradient id="fill" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="0.55" stop-color="#22c55e"/>
+      <stop offset="1" stop-color="#a3e635"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="stripes" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="16" fill="#ffffff" fill-opacity="0.10"/>
+    </pattern>
+    <clipPath id="mainClip"><rect x="40" y="96" width="760" height="28" rx="14"/></clipPath>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="335" rx="16" fill="#0f1720" stroke="#263241"/>
+
+  <text x="40" y="52" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#e6edf3">Port progress</text>
+  <text x="40" y="76" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#8b98a5">1.12.2 Forge → NeoForge 1.21.11 · estimate weighted by the size of the 1.12.2 code each stage replaces</text>
+  <text x="800" y="58" text-anchor="end" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="34" font-weight="800" fill="#4ade80">~19%</text>
+
+  <!-- overall bar -->
+  <rect x="40" y="96" width="760" height="28" rx="14" fill="#1c2733"/>
+  <g clip-path="url(#mainClip)">
+    <rect x="40" y="96" width="144" height="28" fill="url(#fill)"/>
+    <rect x="40" y="96" width="144" height="28" fill="url(#stripes)"/>
+    <rect x="-60" y="96" width="60" height="28" fill="url(#shine)">
+      <animate attributeName="x" from="-60" to="184" dur="2.6s" repeatCount="indefinite"/>
+    </rect>
+  </g>
+
+  <!-- stage rows -->
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14">
+    <text x="40" y="170" fill="#e6edf3">1 · Scaffold</text>
+    <rect x="270" y="159" width="460" height="12" rx="6" fill="#1c2733"/>
+    <rect x="270" y="159" width="460" height="12" rx="6" fill="url(#fill)"/>
+    <text x="800" y="170" text-anchor="end" fill="#4ade80" font-weight="700">100%</text>
+
+    <text x="40" y="204" fill="#e6edf3">2 · Server core</text>
+    <rect x="270" y="193" width="460" height="12" rx="6" fill="#1c2733"/>
+    <rect x="270" y="193" width="253" height="12" rx="6" fill="url(#fill)"/>
+    <text x="800" y="204" text-anchor="end" fill="#4ade80" font-weight="700">55%</text>
+
+    <text x="40" y="238" fill="#e6edf3">3 · Networking</text>
+    <rect x="270" y="227" width="460" height="12" rx="6" fill="#1c2733"/>
+    <text x="800" y="238" text-anchor="end" fill="#8b98a5" font-weight="700">0%</text>
+
+    <text x="40" y="272" fill="#e6edf3">4 · GUIs &amp; rendering</text>
+    <rect x="270" y="261" width="460" height="12" rx="6" fill="#1c2733"/>
+    <rect x="270" y="261" width="12" height="12" rx="6" fill="url(#fill)"/>
+    <text x="800" y="272" text-anchor="end" fill="#4ade80" font-weight="700">2%</text>
+
+    <text x="40" y="306" fill="#e6edf3">5 · Scripting</text>
+    <rect x="270" y="295" width="460" height="12" rx="6" fill="#1c2733"/>
+    <text x="800" y="306" text-anchor="end" fill="#8b98a5" font-weight="700">0%</text>
+  </g>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#5c6b7a">
+    <text x="255" y="170" text-anchor="end">weight 2</text>
+    <text x="255" y="204" text-anchor="end">weight 30</text>
+    <text x="255" y="238" text-anchor="end">weight 9</text>
+    <text x="255" y="272" text-anchor="end">weight 44</text>
+    <text x="255" y="306" text-anchor="end">weight 15</text>
+  </g>
+</svg>
