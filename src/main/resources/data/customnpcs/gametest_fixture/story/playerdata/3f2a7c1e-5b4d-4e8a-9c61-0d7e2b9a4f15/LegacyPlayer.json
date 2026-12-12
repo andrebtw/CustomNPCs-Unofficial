@@ -1,0 +1,84 @@
+{
+	"PlayerName": "LegacyPlayer",
+	"UUID": "3f2a7c1e-5b4d-4e8a-9c61-0d7e2b9a4f15",
+	"DialogData": [
+		{
+			"Dialog": 9001,
+			"OptionRead": [I;0]
+		},
+		{
+			"Dialog": 9002,
+			"OptionRead": [I;]
+		}
+	],
+	"QuestData": {
+		"CompletedQuests": [
+			{
+				"Quest": 9003,
+				"Date": 1234L
+			}
+		],
+		"ActiveQuests": [
+			{
+				"Quest": 9001,
+				"QuestCompleted": 0b,
+				"StartIn": 1000L,
+				"ExtraData": {
+					"Targets": [
+						{
+							"Slot": "zombie",
+							"Value": 1,
+							"ObjectPos": 0
+						}
+					],
+					"Crafts": [
+					],
+					"Locations": [
+					]
+				}
+			},
+			{
+				"Quest": 9090,
+				"QuestCompleted": 0b,
+				"StartIn": 1000L,
+				"ExtraData": {
+					"Targets": [
+					],
+					"Crafts": [
+						{
+							"Item": {
+								"id": "minecraft:planks",
+								"Count": 1b,
+								"Damage": 1s
+							},
+							"Value": 2,
+							"ObjectPos": 0
+						}
+					],
+					"Locations": [
+					]
+				}
+			}
+		]
+	},
+	"FactionData": [
+		{
+			"Faction": 1,
+			"Points": 1500
+		}
+	],
+	"BankData": [
+		{
+			"DataBankId": 0,
+			"UnlockedSlots": 1,
+			"BankInv": [
+			],
+			"UpdatedSlots": [
+			]
+		}
+	],
+	"MailData": {
+		"MailList": [
+		]
+	}
+}

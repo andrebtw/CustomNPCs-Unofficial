@@ -219,7 +219,11 @@ the target, round trip of a stuck shot).
   centred on your block; `/noppes config freezenpcs true` stops NPCs in place with no client jitter; a frozen NPC
   shows no visual glitch in its limbs or animation, since the frozen `aiStep` skips the limb animation update); 2d-2
   (`/noppes clone` completes its tabs and clone names; a clone copied from a real 1.12.2 world's `customnpcs/clones/`
-  folder spawns with its skin).
+  folder spawns with its skin); 2d-3 (the new-quest, kill/craft progress, completed and finished chat lines and the
+  faction-point lines show translated, with their colours; `/noppes quest` completes quest ids and titles and
+  `/noppes dialog` dialog ids; a real 1.12.2 world's `customnpcs/` folder copied in shows its quests in
+  `/noppes quest list` and its dialogs in `/noppes dialog list`, and a returning player keeps their read dialogs,
+  active quests with their counts, finished quests and faction points).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -479,8 +483,106 @@ count; a `SimpleCommandExceptionType` is built per failure in `CmdClone`; `del` 
 `spawn` and `grid` branches repeat the argument nesting; fully-qualified names in `NpcCloneGameTests` and import order
 in `CmdClone`. Known flakes seen while building 2d-2 (green on re-run): `day_shelter_seeker_finds_shade` (once) and
 `data_merge_moving_state_wanders` (once, in a mutation run).
-Next slices: ~~**2d-2** clones~~ ✅; **2d-3** dialogs
-and quests (controllers, `SavedData`, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`); **2d-4**
+**2d-3 ✅ (plan `docs/superpowers/plans/2026-12-11-stage-2d3-dialogs-quests.md`, design
+`docs/superpowers/specs/2026-12-11-stage-2d3-dialogs-quests-design.md`):** dialogs and quests, server half.
+`noppes.npcs.dialog` (`Dialog`, `DialogOption`, `DialogCategory`, `DialogRegistry`, `PlayerDialogData`) and
+`noppes.npcs.quest` (`Quest`, `QuestObjective`, `QuestCategory`, `QuestRegistry`, `StoryUpgrader`, `PlayerQuestData`,
+`PlayerQuests` for start, progress, completion and turn-in, `QuestEvents` for kills, crafts, the item/dialog poll and the
+login import, `LegacyPlayerImport`); shared file code in `noppes.npcs.util` (`NpcFiles`, `LegacyItems`, `CategoryFolder`,
+`CategoryRegistry`), which the clone code now uses too. Files: `<world>/customnpcs/dialogs|quests/<category>/<id>.json`
+in the 2d-2 text format, loaded on `ServerStartingEvent`; player progress in the `dialog_data` and `quest_data`
+attachments (and the 2b `faction_points`) under the 1.12.2 keys, copied on death. `/noppes dialog read|unread <players>
+<dialog> | reload | list [<category>]` and `/noppes quest start|finish|stop|remove <players> <quest> | objective <player>
+<quest> [<objective> [<value>]] | reload | list [<category>]`, gamemaster level; `<quest>` is an id or a title (quoted)
+and tab-completes both. Player messages are translatable keys with the 1.12.2 English in `en_us.json`.
+User rulings (2026-12-11, all thirteen approved): (1) no `SavedData`: the 1.12.2 folders are the store (id = file
+name, `reload` re-reads them) and progress lives in player attachments, so a world backup must include `customnpcs/`;
+(2) lossless files: each model keeps its whole compound and writes back every key it does not read (availability,
+mail, sounds, textures, compass, completer NPC...); (3) 1.12.2 files are upgraded in memory and never rewritten by
+loading, items through the shared DataFixer path, an item that fails is removed and logged with file and path; saving
+writes native data with `DataVersion`; (4) `Instant` quests are turned in on the server at completion (1.12.2 asked the
+client), `Npc` quests stay completed until an NPC turn-in exists or `quest finish`; (5) rewards `ALL` and `RANDOM_ONE`
+as 1.12.2 (drop chance raised by the 1.12.2 luck curve), `ONE_SELECT` gives no item until its screen exists, money,
+donat and mail rewards are skipped with one log line until 2d-4; XP, faction points, the quest command (server source
+at the player, `@p` = the player) and the next quest work; (6) progress: `KILL`/`AREAKILL` on `LivingDeathEvent` (the
+player, or the owner of a tamed killer or NPC), `CRAFT` on `ItemCraftedEvent`, `ITEM` (and `DIALOG`) by a poll every 20
+ticks for players with such an objective, `LOCATION` and `MANUAL` by `quest objective` only; (7) kill targets match the
+entity type id, its path or the display name ignoring case, `TargetPart` a substring, `TargetTitle` an NPC title, and
+`CompassData.Dimension` -1/0/1 limits the objective to the nether/overworld/end (below -1 anywhere, other ids never);
+(8) `IgnoreDamage` ignores only `minecraft:damage`, `IgnoreNBT` every component; (9) at a player's first login after
+this slice, `customnpcs/playerdata/<uuid>/<name>.json` (any name, newest wins) or `playerdata/<uuid>.json` fills
+`DialogData`, `QuestData` and `FactionData`, each only if the player has no such attachment yet, the file left as is,
+active quests whose quest is missing kept but ignored; (10) categories are folder names, read in sorted order
+(case-insensitive, then natural), the first of two equal ids wins and the loser is logged; (11) the commands above
+(`list` is new; `quest finish` gives no rewards and records the time; `quest start` forces the start and errors on a
+quest that is not set up; `objective` keeps the 1.12.2 limits and then checks completion; `dialog show` is not ported);
+(12) player messages translatable, command replies literal English; (13) not ported: opening dialogs and options,
+availability checks, `dialog_gui_settings.dat`, quest log, completion and reward screens, NPC turn-in, compass and
+minimap points, toasts, packets, money and mail, the waypoint block, scripting events and API, the default Villager
+dialogs and Village quest (loading creates no folder), the `dialog.dat`/`quests.dat` migration, offline players, and
+the rest of `playerdata/` (banks, mail, transport, item giver, compass, game data).
+Item paths upgraded (confirmed in the 1.12.2 save code): dialog `NpcMiscInv[]`, `DialogMail.MailItems[]`,
+`Options[].Option.Dialogs[].NpcMiscInv[]`; quest `Tasks[].Item` (on failure only the item goes, so the objective is not
+set up), `Rewards[].Item` (on failure the whole drop), `Rewards[].Availability.NpcMiscInv[]`, the older
+`Rewards{NpcMiscInv[]}` and `Items{NpcMiscInv[]}`, `QuestMail.MailItems[]`; player `QuestData.ActiveQuests[].ExtraData.
+Crafts[].Item`. `AvailabilityMiscInv` holds no items; `CompleterNpc` entity data is not upgraded (stage 3/4 reads it).
+Fixed 1.12.2 bugs: duplicate ids across categories kept whichever folder the file system listed first (now sorted,
+first wins, loser logged); `saveQuest` logged "Error rename" when the rename succeeded; `quest start` replied "started"
+when the quest was not set up or the start was refused (now an error); `quest objective <value>` and `dialog read` did
+not check completion (now they do); kill progress used 1.12.2 entity name keys that 1.21.11 lacks (now the display name).
+Controller rulings (execution): fixture ids are 9001+ so test-created ids (`max + 1`) never collide; tests that reload
+the server registries run in their own environment `customnpcs:story_reload`, and the command-block test in
+`customnpcs:no_command_blocks`; the exit test installs the fixture into the server roots under its own categories and
+reloads (private registries cannot drive the kill hook); each import test uses a fresh random-UUID player with the
+fixture file copied to `<private root>/playerdata/<uuid>/`; quest commands run from a server source at the player with
+the player as entity, output suppressed, with the 1.12.2 `@dp` (player name) and `@npc` ("QuestCompletion")
+substitutions, and are refused with the 1.12.2 log line when the `command_blocks_work` game rule is off; `quest.completed`
+is sent only for `Npc` quests (an `Instant` quest gets `quest.finished` from its turn-in); `Step` 1 orders progress
+events only, not completion or `quest objective`; an `AREAKILL` bystander also counts their own `KILL` objectives, and
+only when the killer has a matching `AREAKILL`; `ShowProgressInChat` (default true) gates the kill and craft lines;
+`startedAt` is set on start (wall clock, as 1.12.2); `objective` range errors keep the 1.12.2 texts; CRAFT `LeaveItem`
+(1.12.2 shrank the crafted stack a tick later) is not ported; symlinked category folders are not checked beyond the
+lexical root check. Task 10: an import fills an attachment only when the file has its key (`DialogData`, `QuestData` or
+the top-level `ActiveQuests`/`CompletedQuests`, `FactionData`); a `<uuid>/` folder file wins over an older
+`<uuid>.json`; a player file with an int `DataVersion` is not upgraded; the item/dialog poll creates every online
+player's `quest_data`, so 1.12.2 `playerdata/` must be copied in before the players join.
+Review fixes (2d-3): (T1) `CloneStore.file` regained its empty-name guard; (T4) failed deletes and moves are logged and
+reported instead of reported as done, and a category folder that cannot be listed is logged and skipped instead of
+failing the server start; (T6) the turn-in reentrancy guard is tested (`self_chained_item_quest_turns_in_once`), plus
+`@dp`/`@npc`, the command-block refusal, `startedAt` and suppressed command output; (T7) `ShowProgressInChat` honoured,
+`area_kill_counts_once_per_player` pins one count per objective, the once-a-second poll gate is tested
+(`item_poll_waits_for_its_tick`); (T8) the dialog list and reload tests assert no registry-wide counts.
+Exit tests: `legacy_items_upgraded_and_logged` and `legacy_cross_references_intact` (the fixture loads with items
+upgraded and references intact), `instant_kill_quest_turns_in`, `craft_counts_toward_quest`,
+`item_poll_completes_item_quest`, and `exit_legacy_world_quest_completes` (fixture quests and dialogs reloaded into the
+server registries, the 1.12.2 player imported with quest 9001 at 1 of 2 zombies; one kill finishes it with bread, a
+poppy and 10 XP and starts quest 9002, an `Npc` quest that stays completed and keeps the 3 oak logs). Mutation checks:
+`LegacyItems.fix` returning empty fails `legacy_fixture_loads_into_npc` and two more; skipping `Tasks[].Item`, a wrong
+quest root, creating a folder on load and no `DataVersion` stamp are each caught; turning in `Npc` quests fails
+`npc_quest_stays_completed` and `step_rules`; dropping the `AREAKILL` "not the killer" check or counting per objective
+fails `area_kill_counts_once_per_player`; disabling the `Step` 1 gate fails `step_one_orders_kill_progress`; removing the
+poll gate fails `item_poll_waits_for_its_tick`; not upgrading `Rewards[].Item` fails `exit_legacy_world_quest_completes`
+(the bread reward alone did not: a 1.12.2 `Count`/`Damage` bread still decodes, so the fixture's quest 9001 also gives a
+1.12.2 `red_flower`); dropping the import's attachment guards fails `import_runs_once` and
+`import_skips_existing_faction_points`, and skipping the `Crafts` upgrade fails `import_fills_attachments`.
+Deferred minors from 2d-3: `CloneStore.list` sorts twice; `NpcFilesTest` lacks missing-parent and excluding-filter
+cases; root checks are lexical only (symlinks); malformed `Options`/`Dialogs` entries are dropped on save and `save()`
+writes default title, text, quest and command when absent (1.12.2 `saveToPartial`); a faction entry without `Points`
+loads 100 (1.12.2: 0); a stale `TargetPart`/`TargetTitle` stays when the target name is emptied; `DimensionID` is read
+without a type check; a missing `NextQuestId` reads 0 (1.12.2); `categoryDir` lists the root per call; `StoryUpgrader`
+copies `LegacyItems.isEmptyStack`; `DialogRegistry`/`QuestRegistry` repeat their static holders; a rollback delete that
+fails after a failed move is only logged; `entryOrNew` overwrites a non-list `ExtraData` key; `PlayerQuestData.active()`
+returns the live map; `DIALOG` `setProgress` lacks the unchanged early return; the 1.12.2 op notification on a refused
+quest command is not ported; `ShowProgressInWindow` and achievement packets wait for stages 3/4 (key kept); display-name
+and `TargetPart` matching are not isolated by tests; a `CRAFT` objective's item is decoded per craft event; `dialog
+unread` does not re-check quests (1.12.2); `CmdQuest` reads `quest_data` directly; the max-1 objective range message
+and setting a `DIALOG` objective by command are untested; several test gaps listed in the ledger (`deleteCategory`,
+cross-category moves, setProgress errors, faction decrease, chat messages); an empty `<world>/customnpcs-gt/` is left
+after a run. Tests: JUnit 150 → 197, GameTests 343 → 390. Known flakes seen while building 2d-3 (green on re-run):
+`day_shelter_seeker_finds_shade`, `exit_kill_loot_xp_respawn`, `wanderer_outside_range_walks_home` (a mutation run) and
+`pausing_wanderer_starts_at_1122_pace`.
+Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
+and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; **2d-4**
 transport, bank and mail. Items and blocks that only open a GUI move to stages 3/4; the pather's block click, the
 soulstones and the mounter may join a 2d slice.
 **Stage 2 exit criterion met** (wand placement, save/load, fighting, AI settings by command and by NBT); stage 2d
@@ -496,7 +598,8 @@ continues with the slices above.
 6. Blocks: the simple ones first (border, waypoint, redstone, mailbox, carpentry bench).
 7. ✅ Brigadier `/noppes` command skeleton, enough to spawn/inspect NPCs (2d-1).
 8. Server-side controllers in dependency order: Factions → Dialogs → Quests → Transport/Bank/Mail.
-   `SavedData` + JSON import of the 1.12.2 `customnpcs/` world folder.
+   `SavedData` + JSON import of the 1.12.2 `customnpcs/` world folder (dialogs and quests ✅ in 2d-3, kept in their
+   1.12.2 folders instead of `SavedData`).
 - **Exit:** an NPC can be placed with the wand, saves/loads, fights, and follows AI settings
   set by command or NBT. **Met in 2d-1** (items 1-4 and 7 done; 5, 6 and 8 continue in 2d and stages 3/4).
 

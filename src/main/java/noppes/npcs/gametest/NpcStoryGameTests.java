@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.OptionalLong;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import net.minecraft.core.registries.Registries;
@@ -44,6 +46,7 @@ import noppes.npcs.constants.EnumRewardType;
 import noppes.npcs.entity.data.DropSet;
 import noppes.npcs.faction.Faction;
 import noppes.npcs.faction.FactionRegistry;
+import noppes.npcs.quest.LegacyPlayerImport;
 import noppes.npcs.quest.PlayerQuestData;
 import noppes.npcs.quest.PlayerQuests;
 import noppes.npcs.quest.QuestObjective;
@@ -119,6 +122,11 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("quest_list_shows_quest", () -> NpcStoryGameTests::questListShowsQuest);
         FUNCTIONS.register("quest_needs_gamemaster", () -> NpcStoryGameTests::questNeedsGamemaster);
         RELOAD.register("quest_reload_reads_new_file", () -> NpcStoryGameTests::questReloadReadsNewFile);
+        FUNCTIONS.register("import_fills_attachments", () -> NpcStoryGameTests::importFillsAttachments);
+        FUNCTIONS.register("import_runs_once", () -> NpcStoryGameTests::importRunsOnce);
+        FUNCTIONS.register("import_skips_existing_faction_points", () -> NpcStoryGameTests::importSkipsExistingFactionPoints);
+        FUNCTIONS.register("login_imports_legacy_player", () -> NpcStoryGameTests::loginImportsLegacyPlayer);
+        RELOAD.register("exit_legacy_world_quest_completes", () -> NpcStoryGameTests::exitLegacyWorldQuestCompletes);
         NO_COMMAND_BLOCKS.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
     }
 
@@ -133,20 +141,34 @@ public final class NpcStoryGameTests {
 
     /** Copies the fixture into {@code root} as {@code root/dialogs/...} and {@code root/quests/...}. */
     static void installFixture(Path root) {
+        for (String name : FIXTURE_FILES) {
+            copyFixture(name, root.resolve(name));
+        }
+    }
+
+    /** Copies one fixture file to {@code target}, creating its folders. */
+    static void copyFixture(String name, Path target) {
         try {
-            for (String name : FIXTURE_FILES) {
-                Path target = root.resolve(name);
-                Files.createDirectories(target.getParent());
-                try (InputStream in = NpcStoryGameTests.class.getResourceAsStream(FIXTURE + name)) {
-                    if (in == null) {
-                        throw new IllegalStateException("missing fixture " + FIXTURE + name);
-                    }
-                    Files.copy(in, target);
+            Files.createDirectories(target.getParent());
+            try (InputStream in = NpcStoryGameTests.class.getResourceAsStream(FIXTURE + name)) {
+                if (in == null) {
+                    throw new IllegalStateException("missing fixture " + FIXTURE + name);
                 }
+                Files.copy(in, target);
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** The 1.12.2 player file; its UUID folder is only a template (ruling P5). */
+    static final String FIXTURE_PLAYER = "playerdata/3f2a7c1e-5b4d-4e8a-9c61-0d7e2b9a4f15/LegacyPlayer.json";
+
+    /** Copies the fixture player file to {@code <playerdata>/<uuid>/LegacyPlayer.json} and returns it. */
+    static Path installPlayerFile(Path playerdata, UUID uuid) {
+        Path file = playerdata.resolve(uuid.toString()).resolve("LegacyPlayer.json");
+        copyFixture(FIXTURE_PLAYER, file);
+        return file;
     }
 
     static void deleteTree(Path root) {
@@ -1366,6 +1388,156 @@ public final class NpcStoryGameTests {
         } finally {
             registry.deleteCategory(category);
             registry.load(h.getLevel().registryAccess());
+        }
+    }
+
+    // ---- 1.12.2 player import (Task 10) ----
+
+    private static final int FIXTURE_FACTION = 1;
+
+    private static int factionPoints(GameTestHelper h, ServerPlayer player) {
+        Faction faction = FactionRegistry.get(h.getLevel().getServer()).get(FIXTURE_FACTION);
+        h.assertTrue(faction != null, "faction 1 exists");
+        return player.getData(NpcAttachments.FACTION_POINTS).get(faction);
+    }
+
+    private static void importFillsAttachments(GameTestHelper h) {
+        Path root = privateRoot(h, "import_fills_attachments");
+        ServerPlayer player = questPlayer(h, "GtImportFillP", "GtImportFillPlayer");
+        try {
+            Path file = installPlayerFile(root.resolve("playerdata"), player.getUUID());
+            byte[] before = Files.readAllBytes(file);
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported");
+
+            var dialogs = player.getData(NpcAttachments.DIALOG_DATA);
+            h.assertTrue(dialogs.has(9001) && dialogs.has(9002), "dialogs 9001 and 9002 read: " + dialogs.readIds());
+            PlayerQuestData quests = questData(player);
+            PlayerQuestData.ActiveQuest shift = quests.active().get(9001);
+            h.assertTrue(shift != null, "quest 9001 active: " + quests.active().keySet());
+            h.assertValueEqual(1, shift.count(0), "quest 9001 kill count");
+            h.assertValueEqual(OptionalLong.of(1234L), quests.finishedAt(9003), "quest 9003 finished at");
+            PlayerQuestData.ActiveQuest missing = quests.active().get(9090);
+            h.assertTrue(missing != null, "an active quest without its quest file is kept (ruling 9)");
+            CompoundTag crafted = missing.extra.getListOrEmpty("Crafts").getCompoundOrEmpty(0).getCompoundOrEmpty("Item");
+            h.assertValueEqual(Items.SPRUCE_PLANKS, decode(h, crafted).getItem(), "crafted item upgraded (planks:1)");
+            h.assertValueEqual(1500, factionPoints(h, player), "faction 1 points");
+            h.assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(file)), "the 1.12.2 file is unchanged");
+            h.succeed();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            removePlayer(h, player);
+            deleteTree(root);
+        }
+    }
+
+    /** Review Focus 5: a second import changes nothing, so progress made since the first one stays. */
+    private static void importRunsOnce(GameTestHelper h) {
+        Path root = privateRoot(h, "import_runs_once");
+        ServerPlayer player = questPlayer(h, "GtImportOnceP", "GtImportOncePlayer");
+        try {
+            installPlayerFile(root.resolve("playerdata"), player.getUUID());
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "first import");
+            questData(player).active().get(9001).setCount(0, "zombie", 2);
+
+            h.assertFalse(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "second import");
+            h.assertValueEqual(2, questData(player).active().get(9001).count(0), "progress since the first import kept");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            deleteTree(root);
+        }
+    }
+
+    private static void importSkipsExistingFactionPoints(GameTestHelper h) {
+        Path root = privateRoot(h, "import_skips_existing_faction_points");
+        ServerPlayer player = questPlayer(h, "GtImportFacP", "GtImportFacPlayer");
+        try {
+            installPlayerFile(root.resolve("playerdata"), player.getUUID());
+            player.getData(NpcAttachments.FACTION_POINTS).set(FIXTURE_FACTION, 42);
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "dialogs and quests imported");
+            h.assertValueEqual(42, factionPoints(h, player), "faction points set before the import kept");
+            h.assertTrue(questData(player).active().containsKey(9001), "quests imported");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            deleteTree(root);
+        }
+    }
+
+    /** The login hook reads {@code <world>/customnpcs/playerdata}; the player's own random UUID keeps it private. */
+    private static void loginImportsLegacyPlayer(GameTestHelper h) {
+        Path playerdata = h.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("customnpcs/playerdata");
+        UUID uuid = UUID.randomUUID();
+        installPlayerFile(playerdata, uuid);
+        ServerPlayer player = null;
+        try {
+            player = NpcCommandGameTests.survivalServerPlayer(h, "GtImportLoginPlayer", uuid, m -> {});
+            PlayerQuestData.ActiveQuest shift = questData(player).active().get(9001);
+            h.assertTrue(shift != null, "quest 9001 imported at login");
+            h.assertValueEqual(1, shift.count(0), "kill count imported at login");
+            h.succeed();
+        } finally {
+            if (player != null) {
+                removePlayer(h, player);
+            }
+            deleteTree(playerdata.resolve(uuid.toString()));
+        }
+    }
+
+    /**
+     * Exit test (ruling P3): the fixture's dialogs and quests are installed into the server roots under categories of
+     * this test and reloaded, the 1.12.2 player file is imported from a private root, and the imported kill quest
+     * completes with one more kill: rewards (the poppy needs the {@code Rewards[].Item} upgrade), then the next quest, an {@code Npc} quest that stays completed.
+     */
+    private static void exitLegacyWorldQuestCompletes(GameTestHelper h) {
+        String questCategory = "GtExitLegacyQ";
+        String dialogCategory = "GtExitLegacyD";
+        Path root = privateRoot(h, "exit_legacy_world_quest_completes");
+        QuestRegistry quests = quests(h);
+        DialogRegistry dialogs = DialogRegistry.get(h.getLevel().getServer());
+        ServerPlayer player = questPlayerAt(h, "GtExitLegacyP", "GtExitLegacyPlayer", 16.5d, new ArrayList<>());
+        try {
+            for (String name : FIXTURE_FILES) {
+                String file = name.substring(name.lastIndexOf('/') + 1);
+                copyFixture(name, name.startsWith("dialogs/")
+                        ? dialogs.root().resolve(dialogCategory).resolve(file)
+                        : quests.root().resolve(questCategory).resolve(file));
+            }
+            dialogs.load(h.getLevel().registryAccess());
+            quests.load(h.getLevel().registryAccess());
+            Quest shift = quests.get(9001);
+            h.assertTrue(shift != null && shift.title().equals("Night Shift"), "fixture quest 9001 installed");
+            installPlayerFile(root.resolve("playerdata"), player.getUUID());
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported");
+            h.assertValueEqual(1, kills(player, shift, 0), "1 of 2 zombies before the kill");
+
+            playerKills(h, player, h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0)));
+
+            h.assertTrue(questData(player).isFinished(9001), "the second zombie completes and turns in quest 9001");
+            h.assertValueEqual(1, count(player, Items.BREAD), "bread reward");
+            h.assertValueEqual(1, count(player, Items.POPPY), "poppy reward (1.12.2 red_flower:0, upgraded on load)");
+            h.assertValueEqual(10, player.totalExperience, "xp reward");
+            h.assertTrue(questData(player).active().containsKey(9002), "next quest 9002 started");
+
+            player.getInventory().add(new ItemStack(Items.OAK_LOG, 3));
+            player.tickCount = 0;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+
+            PlayerQuestData.ActiveQuest firewood = questData(player).active().get(9002);
+            h.assertTrue(firewood != null && firewood.completed, "quest 9002 completed by the logs");
+            h.assertFalse(questData(player).isFinished(9002), "Npc quest 9002 not turned in");
+            h.assertValueEqual(3, count(player, Items.OAK_LOG), "logs kept until a turn-in");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            deleteTree(root);
+            deleteTree(quests.root().resolve(questCategory));
+            deleteTree(dialogs.root().resolve(dialogCategory));
+            dialogs.load(h.getLevel().registryAccess());
+            quests.load(h.getLevel().registryAccess());
         }
     }
 }

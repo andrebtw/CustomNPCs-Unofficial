@@ -25,7 +25,8 @@ import noppes.npcs.registry.NpcAttachments;
  * ({@code ScriptPlayerEventHandler.doCraftQuest}) and an inventory poll for item and dialog objectives (in place of
  * the 1.12.2 pickup, toss and {@code /give} checks). Registered on {@code NeoForge.EVENT_BUS} by {@code CustomNpcs}.
  * With {@code Step} 1 an objective counts only once every earlier objective is done; with {@code Step} 2 a quest
- * that is already complete counts nothing. Progress lines go to chat only with {@code ShowProgressInChat}.
+ * that is already complete counts nothing. Progress lines go to chat only with {@code ShowProgressInChat}. A login
+ * imports the player's 1.12.2 progress once ({@link LegacyPlayerImport}).
  */
 public final class QuestEvents {
 
@@ -33,6 +34,15 @@ public final class QuestEvents {
     static final int POLL_TICKS = 20;
 
     private QuestEvents() {}
+
+    // ---- login ----
+
+    /** Ruling 9: a player's first login after this slice imports their 1.12.2 player file, if the world has one. */
+    public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer p) {
+            LegacyPlayerImport.importIfNew(p, LegacyPlayerImport.root(p.level().getServer()));
+        }
+    }
 
     // ---- kills ----
 

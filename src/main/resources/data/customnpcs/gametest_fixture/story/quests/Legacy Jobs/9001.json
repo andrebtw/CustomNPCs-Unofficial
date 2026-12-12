@@ -125,6 +125,25 @@
 			"TagSettings": [
 			],
 			"Slot": 0
+		},
+		{
+			"Item": {
+				"id": "minecraft:red_flower",
+				"Count": 1b,
+				"Damage": 0s
+			},
+			"Chance": 100.0d,
+			"DamageToItem": 1.0d,
+			"LootMode": 0,
+			"TiedToLevel": 0b,
+			"Amount": [I;1,1],
+			"EnchantSettings": [
+			],
+			"AttributeSettings": [
+			],
+			"TagSettings": [
+			],
+			"Slot": 1
 		}
 	]
 }

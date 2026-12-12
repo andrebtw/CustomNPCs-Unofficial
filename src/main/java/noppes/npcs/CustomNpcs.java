@@ -54,6 +54,7 @@ public final class CustomNpcs {
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, noppes.npcs.quest.QuestEvents::onDeath);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onCraft);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onPlayerTick);
+        NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onLogin);
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {
