@@ -124,6 +124,8 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("import_after_2d3_adds_new_sections_once", () -> NpcEconomyGameTests::importAfter2d3);
         FUNCTIONS.register("economy_sections_keep_player_data", () -> NpcEconomyGameTests::economySectionsKeepPlayerData);
         FUNCTIONS.register("banks_import_without_json", () -> NpcEconomyGameTests::banksImportWithoutJson);
+        FUNCTIONS.register("imported_old_mail_survives_expiry_check", () -> NpcEconomyGameTests::importedOldMailSurvives);
+        FUNCTIONS.register("unreadable_bank_file_retries_only_banks", () -> NpcEconomyGameTests::unreadableBankFileRetries);
     }
 
     private NpcEconomyGameTests() {}
@@ -1438,7 +1440,9 @@ public final class NpcEconomyGameTests {
             byte[] jsonBefore = Files.readAllBytes(json);
             byte[] datBefore = Files.readAllBytes(dat);
 
+            long before = System.currentTimeMillis();
             h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported");
+            long after = System.currentTimeMillis();
 
             PlayerMoney money = PlayerMoney.of(player);
             h.assertValueEqual(120L, money.coins(), "coins");
@@ -1446,7 +1450,9 @@ public final class NpcEconomyGameTests {
             h.assertTrue(player.getData(NpcAttachments.TRANSPORT_DATA).has(9002), "location 9002 unlocked");
             PlayerMail letter = bySubject(player, "GtLegacyLetter");
             h.assertTrue(letter != null, "the 1.12.2 letter imported");
-            h.assertValueEqual(200_000L, letter.delay(), "TimeWillCome became the delay after TimeWhenReceived");
+            long arrival = letter.receivedAt() + letter.delay();
+            h.assertTrue(arrival >= before && arrival <= after, "the 2017 letter arrives at the import (TimeWillCome "
+                    + "made a delay, then raised to the import time): arrival " + arrival + " not in " + before + ".." + after);
             h.assertValueEqual("minecraft:poppy x1", firstItem(letter.items()), "mail item upgraded (red_flower)");
             BankContents bank = player.getData(NpcAttachments.BANK_DATA).get(0);
             h.assertValueEqual(27, bank.slots(0), "bank 0 cell 0 slots");
@@ -1551,6 +1557,58 @@ public final class NpcEconomyGameTests {
             h.assertValueEqual(Set.of("banks"), importedSections(player), "only banks recorded");
             h.assertFalse(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "second import");
             h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    /** Fix round 1: 1.12.2 mail arrived years ago; the 200-tick expiry counts 30 days from the import, not from then. */
+    private static void importedOldMailSurvives(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "imported_old_mail_survives_expiry_check");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyBuyerOld");
+        try {
+            installLegacyBuyer(root.resolve("playerdata"), player.getUUID(), true);
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported");
+
+            player.tickCount = 400;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+
+            PlayerMail letter = bySubject(player, "GtLegacyLetter");
+            h.assertTrue(letter != null, "the imported letter survives the expiry check");
+            h.assertTrue(Mails.arrived(letter, System.currentTimeMillis(), false), "the imported letter has arrived");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    /** Fix round 1: a bank file that does not read leaves only {@code banks} to retry; nothing is imported twice. */
+    private static void unreadableBankFileRetries(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "unreadable_bank_file_retries_only_banks");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyBuyerBadBank");
+        try {
+            Path json = installLegacyBuyer(root.resolve("playerdata"), player.getUUID(), true);
+            Path dat = json.resolveSibling("banks/0.dat");
+            Files.writeString(dat, "not gzip nbt");
+
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "the readable sections imported");
+            h.assertValueEqual(120L, PlayerMoney.of(player).coins(), "money imported");
+            h.assertValueEqual(1L, countSubject(player, "GtLegacyLetter"), "mail imported");
+            h.assertFalse(importedSections(player).contains("banks"), "banks not recorded: " + importedSections(player));
+            h.assertTrue(importedSections(player).contains("mail"), "mail recorded");
+
+            Files.delete(dat);
+            installDat(LEGACY_BUYER + "banks/0", dat);
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "banks imported on retry");
+            h.assertValueEqual("minecraft:oak_log x2",
+                    firstItem(player.getData(NpcAttachments.BANK_DATA).get(0).items(0)), "bank 0 cell 0 imported");
+            h.assertValueEqual(1L, countSubject(player, "GtLegacyLetter"), "mail not added twice");
+            h.assertValueEqual(ALL_SECTIONS, importedSections(player), "every section recorded");
+            h.succeed();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
             NpcStoryGameTests.deleteTree(root);

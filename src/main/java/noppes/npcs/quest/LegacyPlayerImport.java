@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,10 +51,12 @@ import noppes.npcs.util.NpcFiles;
  * is imported once, and a player imported by 2d-3 gets the new sections at the next login. A section is handled when
  * its file was read, whether or not the file holds its key. Dialogs, quests, faction points and money fill only an
  * attachment that is absent or holds no data; transport unlocks are added to the player's, mail is added to the
- * player's mailbox (ids kept unique, {@code TimeWillCome} converted by {@link PlayerMail#delayFromLegacy}), and a
- * bank the player already holds cells for is kept while the other banks are filled. The log names the sections
- * imported and the parts kept. Everything is read and checked before anything is set: an error is logged and leaves
- * the player as before (the next login tries again). The files are never written.
+ * player's mailbox (ids kept unique, {@code TimeWillCome} converted by {@link PlayerMail#delayFromLegacy} and the
+ * mail arriving at the import at the latest, so the 30-day deletion counts from the import), and a bank the player
+ * already holds cells for is kept while the other banks are filled. The log names the sections imported and the parts
+ * kept. Everything is read and checked before anything is set: an error is logged and leaves the player as before (the
+ * next login tries again), except that a bank file that does not read only leaves {@code banks} (every bank) for the
+ * next login. Each section is recorded as soon as it is set. The files are never written.
  *
  * <p>Items are upgraded through {@link LegacyItems}: crafted items in {@code QuestData}'s {@code
  * ExtraData.Crafts[].Item}, {@code MailData[].MailItems[]} and the original {@code BankData[].BankInv[].BankItems
@@ -109,29 +112,37 @@ public final class LegacyPlayerImport {
                 return false;
             }
         }
-        Run run = new Run(p, source, !(data.get(CategoryFolder.DATA_VERSION) instanceof IntTag));
-        Set<String> handled = new TreeSet<>();
+        long now = System.currentTimeMillis();
+        Run run = new Run(p, source, !(data.get(CategoryFolder.DATA_VERSION) instanceof IntTag), now);
+        List<String> handled = new ArrayList<>();
         try {
             if (found.isPresent()) {
                 for (String section : SECTIONS) {
                     if (!done.contains(section) && !section.equals(BANKS)) {
+                        run.current = section;
                         run.section(section, data);
                         handled.add(section);
                     }
                 }
             }
             if (!done.contains(BANKS)) {
-                run.banks(data, banksDir);
-                handled.add(BANKS);
+                run.current = BANKS;
+                if (run.banks(data, banksDir)) {
+                    handled.add(BANKS);
+                }
             }
         } catch (RuntimeException e) {
             // nothing set and nothing recorded: the next login tries again
             CustomNpcs.LOGGER.error("Could not import the 1.12.2 player files {} of {}", source, p.getName().getString(), e);
             return false;
         }
-        run.pending.forEach(Runnable::run);
-        long now = System.currentTimeMillis();
-        p.setData(NpcAttachments.LEGACY_IMPORT, record == null ? new LegacyImportRecord(now, handled) : record.with(handled, now));
+        // each section is recorded right after it is set, so a throw part-way never sets a recorded section again
+        LegacyImportRecord recorded = record;
+        for (String section : handled) {
+            run.pending.getOrDefault(section, List.of()).forEach(Runnable::run);
+            recorded = recorded == null ? new LegacyImportRecord(now, Set.of(section)) : recorded.with(Set.of(section), now);
+            p.setData(NpcAttachments.LEGACY_IMPORT, recorded);
+        }
         String keptText = run.kept.isEmpty() ? "" : "; kept the player's own " + String.join(", ", run.kept);
         if (run.imported.isEmpty()) {
             CustomNpcs.LOGGER.info("1.12.2 player file {} not imported for {}{}", source, p.getName().getString(), keptText);
@@ -143,18 +154,23 @@ public final class LegacyPlayerImport {
     }
 
     /**
-     * One import: each section is read and checked into {@link #pending}, which sets the attachments only once every
-     * section read without an error.
+     * One import: each section is read and checked into {@link #pending} (by section), which sets the attachments
+     * only once every section read without an error.
      */
     private static final class Run {
         final ServerPlayer p;
         final Path file;
         final boolean legacyItems;
-        final List<Runnable> pending = new ArrayList<>();
+        /** The import's clock: imported mail arrives no later than this. */
+        final long now;
+        final Map<String, List<Runnable>> pending = new HashMap<>();
+        /** The section being read; {@link #stage} files its writes under it. */
+        String current;
         final List<String> imported = new ArrayList<>();
         final List<String> kept = new ArrayList<>();
 
-        Run(ServerPlayer p, Path file, boolean legacyItems) {
+        Run(ServerPlayer p, Path file, boolean legacyItems, long now) {
+            this.now = now;
             this.p = p;
             this.file = file;
             this.legacyItems = legacyItems;
@@ -218,7 +234,7 @@ public final class LegacyPlayerImport {
         /** Sets the attachment to {@code {key: value}} decoded with its codec. */
         private <T> void fill(Supplier<AttachmentType<T>> type, MapCodec<T> codec, String key, Tag value, String name) {
             decode(codec, key, value).ifPresent(d -> {
-                pending.add(() -> p.setData(type, d));
+                stage(() -> p.setData(type, d));
                 imported.add(name);
             });
         }
@@ -240,7 +256,7 @@ public final class LegacyPlayerImport {
             if (added.isEmpty()) {
                 return;
             }
-            pending.add(() -> added.forEach(p.getData(NpcAttachments.TRANSPORT_DATA)::add));
+            stage(() -> added.forEach(p.getData(NpcAttachments.TRANSPORT_DATA)::add));
             imported.add("transport");
         }
 
@@ -259,14 +275,16 @@ public final class LegacyPlayerImport {
                     fixer.fixList(items, "MailData[" + i + "].MailItems", dropped);
                     mail.setItems(items);
                 }
-                mail.setDelay(PlayerMail.delayFromLegacy(mail.receivedAt(), mail.delay()));
+                // arrives at the import at the latest, so the 30-day deletion counts from the import
+                mail.setDelay(Math.max(PlayerMail.delayFromLegacy(mail.receivedAt(), mail.delay()),
+                        now - mail.receivedAt()));
                 letters.add(mail);
             }
             logDropped(file, dropped);
             if (letters.isEmpty()) {
                 return;
             }
-            pending.add(() -> letters.forEach(p.getData(NpcAttachments.MAIL_DATA)::add));
+            stage(() -> letters.forEach(p.getData(NpcAttachments.MAIL_DATA)::add));
             imported.add("mail");
         }
 
@@ -274,10 +292,17 @@ public final class LegacyPlayerImport {
          * The private bank files and the original {@code BankData} list of the file, merged per bank; each bank the
          * player holds cells for is kept, the others are filled.
          */
-        void banks(CompoundTag data, Optional<Path> banksDir) {
+        boolean banks(CompoundTag data, Optional<Path> banksDir) {
             LegacyItems fixer = new LegacyItems(p.level().registryAccess());
             Map<Integer, CompoundTag> banks = new TreeMap<>();
-            banksDir.ifPresent(dir -> readBankFiles(dir, fixer, banks));
+            if (banksDir.isPresent()) {
+                Optional<Path> unreadable = readBankFiles(banksDir.get(), fixer, banks);
+                if (unreadable.isPresent()) {
+                    CustomNpcs.LOGGER.warn("Could not read the 1.12.2 bank file {} of {}; its banks are imported at a "
+                            + "later login", unreadable.get(), p.getName().getString());
+                    return false;
+                }
+            }
             if (data.get("BankData") instanceof ListTag original) {
                 readOriginalBanks(original, fixer, banks);
             }
@@ -291,18 +316,29 @@ public final class LegacyPlayerImport {
                 }
             }
             if (fill.isEmpty()) {
-                return;
+                return true;
             }
-            pending.add(() -> fill.forEach(p.getData(NpcAttachments.BANK_DATA)::put));
+            stage(() -> fill.forEach(p.getData(NpcAttachments.BANK_DATA)::put));
             imported.add("banks");
+            return true;
         }
 
-        /** Reads {@code <dir>/<id>.dat} (or {@code .dat_old}) for each bank id named there, items upgraded. */
-        private void readBankFiles(Path dir, LegacyItems fixer, Map<Integer, CompoundTag> banks) {
+        private void stage(Runnable write) {
+            pending.computeIfAbsent(current, k -> new ArrayList<>()).add(write);
+        }
+
+        /**
+         * Reads {@code <dir>/<id>.dat} (or {@code .dat_old}) for each bank id named there, items upgraded; the first
+         * file that does not read, if any.
+         */
+        private Optional<Path> readBankFiles(Path dir, LegacyItems fixer, Map<Integer, CompoundTag> banks) {
             for (int id : bankFileIds(dir)) {
                 Path bankFile = NpcFiles.child(dir, id + DAT).orElseThrow();
-                CompoundTag contents = NpcFiles.readLegacyDat(bankFile)
-                        .orElseThrow(() -> new IllegalStateException("could not read " + bankFile));
+                Optional<CompoundTag> read = NpcFiles.readLegacyDat(bankFile);
+                if (read.isEmpty()) {
+                    return Optional.of(bankFile);
+                }
+                CompoundTag contents = read.get();
                 CompoundTag bank = new CompoundTag();
                 bank.putInt("id", id);
                 ListTag cells = contents.getListOrEmpty("cells");
@@ -319,6 +355,7 @@ public final class LegacyPlayerImport {
                 bank.put("cells", cells);
                 banks.put(id, bank);
             }
+            return Optional.empty();
         }
 
         /**
