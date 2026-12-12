@@ -109,6 +109,16 @@ public final class NpcStoryGameTests {
         FUNCTIONS.register("dialog_list_shows_dialog", () -> NpcStoryGameTests::dialogListShowsDialog);
         FUNCTIONS.register("dialog_needs_gamemaster", () -> NpcStoryGameTests::dialogNeedsGamemaster);
         RELOAD.register("dialog_reload_reads_new_file", () -> NpcStoryGameTests::dialogReloadReadsNewFile);
+        FUNCTIONS.register("quest_start_by_id_and_title", () -> NpcStoryGameTests::questStartByIdAndTitle);
+        FUNCTIONS.register("quest_start_unset_is_an_error", () -> NpcStoryGameTests::questStartUnsetIsAnError);
+        FUNCTIONS.register("quest_finish_records_without_rewards", () -> NpcStoryGameTests::questFinishRecordsWithoutRewards);
+        FUNCTIONS.register("quest_stop_and_remove", () -> NpcStoryGameTests::questStopAndRemove);
+        FUNCTIONS.register("quest_objective_lists_and_sets", () -> NpcStoryGameTests::questObjectiveListsAndSets);
+        FUNCTIONS.register("quest_objective_item_is_an_error", () -> NpcStoryGameTests::questObjectiveItemIsAnError);
+        FUNCTIONS.register("quest_unknown_is_an_error", () -> NpcStoryGameTests::questUnknownIsAnError);
+        FUNCTIONS.register("quest_list_shows_quest", () -> NpcStoryGameTests::questListShowsQuest);
+        FUNCTIONS.register("quest_needs_gamemaster", () -> NpcStoryGameTests::questNeedsGamemaster);
+        RELOAD.register("quest_reload_reads_new_file", () -> NpcStoryGameTests::questReloadReadsNewFile);
         NO_COMMAND_BLOCKS.register("command_blocks_disabled_skip_quest_command", () -> NpcStoryGameTests::commandBlocksDisabledSkipQuestCommand);
     }
 
@@ -1115,6 +1125,247 @@ public final class NpcStoryGameTests {
         } finally {
             dialogs.deleteCategory(category);
             dialogs.load(h.getLevel().registryAccess());
+        }
+    }
+
+    // ---- /noppes quest (Task 9) ----
+
+    private static void questStartByIdAndTitle(GameTestHelper h) {
+        String category = "GtQuestA";
+        ServerPlayer player = questPlayerAt(h, "GtQuestAP", "GtQuestAPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = quests(h).save(category, newQuest("GtQuestA Title", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.MANUAL, "GtQuestATask", 1)));
+            var byId = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest start @a[tag=GtQuestAP] " + q.id);
+            h.assertValueEqual(1, byId.result(), "start result: " + byId.error());
+            h.assertTrue(questData(player).active().containsKey(q.id), "active by id");
+            h.assertTrue(byId.messages().contains("Player \"GtQuestAPlayer\" started the quest ID: " + q.id), "" + byId.messages());
+            PlayerQuests.stop(player, q.id);
+            var byTitle = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest start @a[tag=GtQuestAP] \"gtquesta title\"");
+            h.assertValueEqual(1, byTitle.result(), "start by title: " + byTitle.error());
+            h.assertTrue(questData(player).active().containsKey(q.id), "active by title");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void questStartUnsetIsAnError(GameTestHelper h) {
+        String category = "GtQuestU";
+        ServerPlayer player = questPlayerAt(h, "GtQuestUP", "GtQuestUPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = quests(h).save(category, newQuest("GtQuestU", EnumQuestCompletion.Npc));
+            var run = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest start @a[tag=GtQuestUP] " + q.id);
+            h.assertValueEqual("Quest " + q.id + " is not set up", run.error(), "error");
+            h.assertFalse(questData(player).active().containsKey(q.id), "nothing active");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void questFinishRecordsWithoutRewards(GameTestHelper h) {
+        String category = "GtQuestF";
+        ServerPlayer player = questPlayerAt(h, "GtQuestFP", "GtQuestFPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = rewardedKillQuest(h, category, "GtQuestF", EnumQuestCompletion.Npc, "GtQuestFDone", -1);
+            PlayerQuests.start(player, q, true);
+            var run = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest finish @a[tag=GtQuestFP] " + q.id);
+            h.assertValueEqual(1, run.result(), "finish result: " + run.error());
+            h.assertTrue(run.messages().contains("Player \"GtQuestFPlayer\" finished the quest ID: " + q.id), "" + run.messages());
+            h.assertTrue(questData(player).isFinished(q.id), "finished");
+            h.assertFalse(questData(player).active().containsKey(q.id), "no longer active");
+            h.assertValueEqual(0, count(player, Items.BREAD), "no bread");
+            h.assertFalse(player.getTags().contains("GtQuestFDone"), "quest command did not run");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void questStopAndRemove(GameTestHelper h) {
+        String category = "GtQuestS";
+        ServerPlayer player = questPlayerAt(h, "GtQuestSP", "GtQuestSPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = quests(h).save(category, newQuest("GtQuestS", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.MANUAL, "GtQuestSTask", 1)));
+            PlayerQuests.start(player, q, true);
+            var stop = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest stop @a[tag=GtQuestSP] " + q.id);
+            h.assertValueEqual(1, stop.result(), "stop result: " + stop.error());
+            h.assertTrue(stop.messages().contains("Player \"GtQuestSPlayer\" stopped the quest ID: " + q.id), "" + stop.messages());
+            h.assertFalse(questData(player).active().containsKey(q.id), "stopped");
+            var again = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest stop @a[tag=GtQuestSP] " + q.id);
+            h.assertTrue(again.error() == null, "no error: " + again.error());
+            h.assertTrue(again.messages().contains("Player \"GtQuestSPlayer\" does not have quest ID: " + q.id + " active"),
+                    "" + again.messages());
+            PlayerQuests.start(player, q, true);
+            PlayerQuests.finish(player, q, false);
+            PlayerQuests.start(player, q, true);
+            var remove = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest remove @a[tag=GtQuestSP] " + q.id);
+            h.assertValueEqual(1, remove.result(), "remove result: " + remove.error());
+            h.assertTrue(remove.messages().contains("Player \"GtQuestSPlayer\" has quest ID: " + q.id + " removed"),
+                    "" + remove.messages());
+            h.assertFalse(questData(player).active().containsKey(q.id), "not active");
+            h.assertFalse(questData(player).isFinished(q.id), "not finished");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void questObjectiveListsAndSets(GameTestHelper h) {
+        String category = "GtQuestO";
+        ServerPlayer player = questPlayerAt(h, "GtQuestOP", "GtQuestOPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = quests(h).save(category, newQuest("GtQuestO", EnumQuestCompletion.Instant,
+                    objective(EnumQuestTask.KILL, "minecraft:zombie", 3)));
+            String base = "noppes quest objective @a[tag=GtQuestOP,limit=1] " + q.id;
+            var notActive = NpcCommandGameTests.run(h, COMMAND_SOURCE, base);
+            h.assertValueEqual("Player doesnt have quest active ID:" + q.id, notActive.error(), "not active");
+            PlayerQuests.start(player, q, true);
+            var list = NpcCommandGameTests.run(h, COMMAND_SOURCE, base);
+            h.assertTrue(list.messages().contains("0: KILL minecraft:zombie 0/3"), "" + list.messages());
+            var plus = NpcCommandGameTests.run(h, COMMAND_SOURCE, base + " 0 +2");
+            h.assertTrue(plus.error() == null, "+2 error: " + plus.error());
+            h.assertValueEqual(2, PlayerQuests.progress(player, q, q.objectives().get(0)), "progress after +2");
+            h.assertTrue(plus.messages().contains("0: KILL minecraft:zombie 2/3"), "" + plus.messages());
+            var minus = NpcCommandGameTests.run(h, COMMAND_SOURCE, base + " 0 -5");
+            h.assertTrue(minus.error() == null, "-5 error: " + minus.error());
+            h.assertValueEqual(0, PlayerQuests.progress(player, q, q.objectives().get(0)), "clamped to 0");
+            var tooHigh = NpcCommandGameTests.run(h, COMMAND_SOURCE, base + " 0 4");
+            h.assertValueEqual("Progress has to be between 0 and 3", tooHigh.error(), "absolute 4");
+            var word = NpcCommandGameTests.run(h, COMMAND_SOURCE, base + " 0 abc");
+            h.assertValueEqual("Value must be an integer. (abc)", word.error(), "not a number");
+            var badIndex = NpcCommandGameTests.run(h, COMMAND_SOURCE, base + " 1");
+            h.assertValueEqual("Invalid objective number was given ( 0<>0)", badIndex.error(), "index");
+            var one = NpcCommandGameTests.run(h, COMMAND_SOURCE, base + " 0");
+            h.assertTrue(one.messages().contains("0: KILL minecraft:zombie 0/3"), "" + one.messages());
+            h.assertTrue(questData(player).active().containsKey(q.id), "still active");
+            var full = NpcCommandGameTests.run(h, COMMAND_SOURCE, base + " 0 3");
+            h.assertTrue(full.error() == null, "3 error: " + full.error());
+            h.assertTrue(questData(player).isFinished(q.id), "quest finished");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void questObjectiveItemIsAnError(GameTestHelper h) {
+        String category = "GtQuestI";
+        ServerPlayer player = questPlayerAt(h, "GtQuestIP", "GtQuestIPlayer", 16.5d, new ArrayList<>());
+        try {
+            QuestObjective item = new QuestObjective(EnumQuestTask.ITEM);
+            item.itemTag = itemTag(h, new ItemStack(Items.BREAD));
+            item.maxProgress = 2;
+            Quest q = quests(h).save(category, newQuest("GtQuestI", EnumQuestCompletion.Npc, item));
+            PlayerQuests.start(player, q, true);
+            var run = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest objective @a[tag=GtQuestIP,limit=1] " + q.id + " 0 1");
+            h.assertValueEqual("Cant set the progress of ItemTask", run.error(), "error");
+            var list = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest objective @a[tag=GtQuestIP,limit=1] " + q.id);
+            h.assertTrue(list.messages().contains("0: ITEM minecraft:bread 0/2"), "" + list.messages());
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void questUnknownIsAnError(GameTestHelper h) {
+        ServerPlayer player = questPlayerAt(h, "GtQuestKP", "GtQuestKPlayer", 16.5d, new ArrayList<>());
+        try {
+            int missing = quests(h).all().stream().mapToInt(q -> q.id).max().orElse(0) + 5000;
+            for (String verb : List.of("start", "finish", "stop", "remove")) {
+                var run = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest " + verb + " @a[tag=GtQuestKP] " + missing);
+                h.assertValueEqual("Unknown Quest ID \"" + missing + "\"", run.error(), verb + " error");
+            }
+            var obj = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest objective @a[tag=GtQuestKP,limit=1] \"No Such GtQuest\"");
+            h.assertValueEqual("Unknown Quest ID \"No Such GtQuest\"", obj.error(), "objective error");
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+        }
+    }
+
+    private static void questListShowsQuest(GameTestHelper h) {
+        String category = "GtQuestL";
+        try {
+            Quest q = quests(h).save(category, newQuest("GtQuestL Listed", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.MANUAL, "GtQuestLTask", 1)));
+            var all = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest list");
+            h.assertTrue(all.error() == null, "list error: " + all.error());
+            h.assertValueEqual("--- Quests ---", all.messages().get(0), "header");
+            h.assertValueEqual("------------------------------------", all.messages().get(all.messages().size() - 1), "footer");
+            String line = q.id + ": GtQuestL/GtQuestL Listed";
+            h.assertTrue(all.messages().contains(line), line + " in " + all.messages());
+            var filtered = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest list GtQuestL");
+            h.assertTrue(filtered.messages().contains(line), "filtered: " + filtered.messages());
+            var unknown = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest list GtNoSuchCategory");
+            h.assertValueEqual("Unknown quest category \"GtNoSuchCategory\"", unknown.error(), "unknown category");
+            h.succeed();
+        } finally {
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void questNeedsGamemaster(GameTestHelper h) {
+        String category = "GtQuestG";
+        ServerPlayer player = questPlayerAt(h, "GtQuestGP", "GtQuestGPlayer", 16.5d, new ArrayList<>());
+        try {
+            Quest q = quests(h).save(category, newQuest("GtQuestG", EnumQuestCompletion.Npc,
+                    objective(EnumQuestTask.MANUAL, "GtQuestGTask", 1)));
+            var all = net.minecraft.server.permissions.LevelBasedPermissionSet.ALL;
+            var start = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest start @a[tag=GtQuestGP] " + q.id, all);
+            h.assertTrue(start.error() != null, "start refused at level 0");
+            h.assertFalse(questData(player).active().containsKey(q.id), "nothing started");
+            h.assertTrue(NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest list", all).error() != null,
+                    "list refused at level 0");
+            h.assertTrue(NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest reload", all).error() != null,
+                    "reload refused at level 0");
+            h.assertTrue(NpcCommandGameTests.run(h, COMMAND_SOURCE,
+                    "noppes quest objective @a[tag=GtQuestGP,limit=1] " + q.id, all).error() != null, "objective refused at level 0");
+            var help = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes help quest");
+            h.assertValueEqual(1, help.result(), "help result");
+            for (String line : List.of("start: Start a quest", "finish: Finish a quest", "stop: Stop a started quest",
+                    "remove: Removes a quest from finished and active quests",
+                    "objective: get/set objectives for quests progress", "reload: reload quests from disk",
+                    "list: list quests")) {
+                h.assertTrue(help.messages().contains(line), "help quest lists '" + line + "': " + help.messages());
+            }
+            h.succeed();
+        } finally {
+            removePlayer(h, player);
+            quests(h).deleteCategory(category);
+        }
+    }
+
+    private static void questReloadReadsNewFile(GameTestHelper h) {
+        String category = "GtReloadQ";
+        QuestRegistry registry = quests(h);
+        try {
+            int id = registry.all().stream().mapToInt(q -> q.id).max().orElse(0) + 1000;
+            CompoundTag file = new CompoundTag();
+            file.putString("Title", "FromDisk");
+            try {
+                new noppes.npcs.util.CategoryFolder(registry.root()).write(category, id, file);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            h.assertTrue(registry.get(id) == null, "not known before the reload");
+            var run = NpcCommandGameTests.run(h, COMMAND_SOURCE, "noppes quest reload");
+            h.assertValueEqual(1, run.result(), "reload result: " + run.error());
+            h.assertTrue(QuestRegistry.get(h.getLevel().getServer()).get(id) != null, "quest loaded");
+            h.assertValueEqual("FromDisk", QuestRegistry.get(h.getLevel().getServer()).get(id).title(), "title");
+            h.assertTrue(run.messages().stream().anyMatch(m -> m.matches("Loaded \\d+ quests in \\d+ categories")),
+                    "reload reply in " + run.messages());
+            h.succeed();
+        } finally {
+            registry.deleteCategory(category);
+            registry.load(h.getLevel().registryAccess());
         }
     }
 }

@@ -48,6 +48,14 @@ public final class CommandNoppes {
                     new String[] {"unread", "force unread dialog"},
                     new String[] {"reload", "reload dialogs from disk"},
                     new String[] {"list", "list dialogs"})),
+            new HelpEntry("quest", "Quest operations", List.of(
+                    new String[] {"start", "Start a quest"},
+                    new String[] {"finish", "Finish a quest"},
+                    new String[] {"stop", "Stop a started quest"},
+                    new String[] {"remove", "Removes a quest from finished and active quests"},
+                    new String[] {"objective", "get/set objectives for quests progress"},
+                    new String[] {"reload", "reload quests from disk"},
+                    new String[] {"list", "list quests"})),
             new HelpEntry("slay", "Kills given entity within range. Also has all, mobs, animal options. Can have multiple types",
                     List.of()),
             new HelpEntry("config", "Some config things you can set", List.<String[]>of(
@@ -77,6 +85,7 @@ public final class CommandNoppes {
                 .then(CmdFaction.build())
                 .then(CmdClone.build())
                 .then(CmdDialog.build())
+                .then(CmdQuest.build())
                 .then(CmdSlay.build())
                 .then(CmdConfig.build()));
     }
