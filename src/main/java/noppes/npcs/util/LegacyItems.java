@@ -71,6 +71,13 @@ public final class LegacyItems {
         }
     }
 
+    /** Fixes {@code holder.NpcMiscInv[]} in place (the 1.12.2 {@code NpcMiscInventory.save} shape). */
+    public void fixInventory(CompoundTag holder, String where, List<String> dropped) {
+        if (holder.get("NpcMiscInv") instanceof ListTag list) {
+            fixList(list, where, dropped);
+        }
+    }
+
     /** 1.12.2 writes an empty stack as {@code minecraft:air} with count 0. */
     private static boolean isEmptyStack(CompoundTag item) {
         String id = item.getStringOr("id", "");

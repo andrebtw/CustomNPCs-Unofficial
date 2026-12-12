@@ -13,6 +13,11 @@ import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import noppes.npcs.CustomNpcs;
+
 /** File helpers shared by the clone, dialog and quest stores. */
 public final class NpcFiles {
 
@@ -57,5 +62,33 @@ public final class NpcFiles {
         }
         names.sort(NAME_ORDER);
         return names;
+    }
+
+    /**
+     * Reads a 1.12.2 gzip NBT {@code .dat} file. When it is missing or unreadable, tries {@code <file>_old} (the
+     * 1.12.2 {@code .dat_old} backup) and logs the fallback; empty if neither reads. Never writes.
+     */
+    public static Optional<CompoundTag> readLegacyDat(Path file) {
+        Optional<CompoundTag> main = readCompressedOrEmpty(file);
+        if (main.isPresent()) {
+            return main;
+        }
+        Path old = file.resolveSibling(file.getFileName() + "_old");
+        Optional<CompoundTag> backup = readCompressedOrEmpty(old);
+        if (backup.isPresent()) {
+            CustomNpcs.LOGGER.warn("{} is missing or unreadable; using {}", file, old);
+        }
+        return backup;
+    }
+
+    private static Optional<CompoundTag> readCompressedOrEmpty(Path file) {
+        if (!Files.isRegularFile(file)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()));
+        } catch (IOException | RuntimeException e) {
+            return Optional.empty();
+        }
     }
 }

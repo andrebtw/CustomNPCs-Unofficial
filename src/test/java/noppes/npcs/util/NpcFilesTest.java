@@ -46,4 +46,29 @@ class NpcFilesTest {
         assertEquals(List.of("a", "b", "Bob", "bob"), NpcFiles.sortedNames(dir, Files::isRegularFile));
         assertEquals(List.of(), NpcFiles.sortedNames(dir.resolve("missing"), p -> true));
     }
+
+    @Test
+    void read_legacy_dat_round_trip() throws IOException {
+        net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+        tag.putInt("Money", 42);
+        tag.putString("Name", "Bob");
+        Path file = dir.resolve("bank.dat");
+        net.minecraft.nbt.NbtIo.writeCompressed(tag, file);
+        assertEquals(Optional.of(tag), NpcFiles.readLegacyDat(file));
+    }
+
+    @Test
+    void dat_old_used_when_main_is_corrupt() throws IOException {
+        net.minecraft.nbt.CompoundTag old = new net.minecraft.nbt.CompoundTag();
+        old.putString("From", "old");
+        Path file = dir.resolve("transport.dat");
+        Files.write(file, new byte[] {9, 8, 7, 6, 5, 4, 3, 2, 1, 0});
+        net.minecraft.nbt.NbtIo.writeCompressed(old, dir.resolve("transport.dat_old"));
+        assertEquals(Optional.of(old), NpcFiles.readLegacyDat(file));
+    }
+
+    @Test
+    void missing_dat_is_empty() {
+        assertEquals(Optional.empty(), NpcFiles.readLegacyDat(dir.resolve("none.dat")));
+    }
 }
