@@ -66,6 +66,7 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("travel_across_dimensions", () -> NpcEconomyGameTests::travelAcrossDimensions);
         FUNCTIONS.register("travel_twice_pays_twice_only_when_affordable",
                 () -> NpcEconomyGameTests::travelTwicePaysTwice);
+        FUNCTIONS.register("travel_blocked_takes_nothing", () -> NpcEconomyGameTests::travelBlockedTakesNothing);
         FUNCTIONS.register("fix_inventory_upgrades_and_drops", () -> NpcEconomyGameTests::fixInventoryUpgradesAndDrops);
     }
 
@@ -426,6 +427,29 @@ public final class NpcEconomyGameTests {
         try {
             h.assertValueEqual(Transports.TravelResult.TRAVELLED, Transports.travel(player, loc.id()), "result");
             h.assertValueEqual(net.minecraft.world.level.Level.NETHER, player.level().dimension(), "level");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            removeCategory(h, category, loc);
+        }
+    }
+
+    /** A teleport that does not happen (here a removed player) takes nothing and says nothing. */
+    private static void travelBlockedTakesNothing(GameTestHelper h) {
+        String category = "GtTravelBlocked";
+        List<net.minecraft.network.chat.Component> messages = new ArrayList<>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtTravelBlockedPlayer", messages::add);
+        TransportLocation loc = travelLocation(h, category, "GtTravelBlockedPort", 1, 0);
+        try {
+            costs(loc, 5, 2);
+            player.getInventory().add(new ItemStack(Items.DIRT, 3));
+            PlayerMoney.of(player).setCoins(8);
+            player.discard();
+
+            h.assertValueEqual(Transports.TravelResult.BLOCKED, Transports.travel(player, loc.id()), "result");
+            h.assertValueEqual(8L, PlayerMoney.of(player).coins(), "coins kept");
+            h.assertValueEqual(3, dirt(player), "dirt kept");
+            h.assertTrue(messages.stream().noneMatch(m -> m.getString().contains("leaving")), "no go-way message");
             h.succeed();
         } finally {
             NpcStoryGameTests.removePlayer(h, player);

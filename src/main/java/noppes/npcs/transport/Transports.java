@@ -24,7 +24,7 @@ import noppes.npcs.registry.NpcAttachments;
 /** Unlocking transport locations and travelling to them (1.12.2 {@code RoleTransporter.unlock/transport}). */
 public final class Transports {
 
-    public enum TravelResult { TRAVELLED, UNKNOWN, LOCKED, NO_LEVEL, NO_MONEY, NO_ITEMS }
+    public enum TravelResult { TRAVELLED, UNKNOWN, LOCKED, NO_LEVEL, NO_MONEY, NO_ITEMS, BLOCKED }
 
     private Transports() {}
 
@@ -41,7 +41,8 @@ public final class Transports {
 
     /**
      * Checks, in order: the location exists, it is default or unlocked, its level is loaded, the player has the
-     * coins, then the items. Nothing is taken unless every check passes; creative players pay nothing.
+     * coins, then the items. The player is teleported first and pays only when the teleport happened (BLOCKED when an event
+     * cancelled it or the player was removed); nothing is taken unless every check passes; creative players pay nothing.
      */
     public static TravelResult travel(ServerPlayer player, int locationId) {
         MinecraftServer server = player.level().getServer();
@@ -64,14 +65,17 @@ public final class Transports {
                 player.sendSystemMessage(Component.translatable("transporter.hover.not.item"));
                 return TravelResult.NO_ITEMS;
             }
+        }
+
+        BlockPosCentre at = new BlockPosCentre(loc);
+        ServerPlayer moved = player.teleport(new TeleportTransition(level, new Vec3(at.x, at.y, at.z), Vec3.ZERO,
+                loc.yaw(), loc.pitch(), TeleportTransition.DO_NOTHING));
+        if (moved == null) { return TravelResult.BLOCKED; }
+        if (pays) {
             if (loc.cost() > 0) { money.addCoins(-loc.cost()); }
             takeItems(player, needed);
         }
-
         player.sendSystemMessage(Component.translatable("transporter.go.way"));
-        BlockPosCentre at = new BlockPosCentre(loc);
-        player.teleport(new TeleportTransition(level, new Vec3(at.x, at.y, at.z), Vec3.ZERO, loc.yaw(), loc.pitch(),
-                TeleportTransition.DO_NOTHING));
         return TravelResult.TRAVELLED;
     }
 
