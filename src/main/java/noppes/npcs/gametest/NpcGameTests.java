@@ -124,6 +124,9 @@ public final class NpcGameTests {
         NpcDeathGameTests.MIDNIGHT.register(modBus);
         NpcStoryGameTests.FUNCTIONS.register(modBus);
         NpcItemGameTests.FUNCTIONS.register(modBus);
+        NpcBlockGameTests.FUNCTIONS.register(modBus);
+        NpcBlockGameTests.NOON.register(modBus);
+        NpcBlockGameTests.MIDNIGHT.register(modBus);
         NpcStoryGameTests.RELOAD.register(modBus);
         NpcStoryGameTests.NO_COMMAND_BLOCKS.register(modBus);
         NpcEconomyGameTests.FUNCTIONS.register(modBus);
@@ -182,6 +185,9 @@ public final class NpcGameTests {
         registerAll(event, NpcStoryGameTests.FUNCTIONS, arena);
         registerAll(event, NpcEconomyGameTests.FUNCTIONS, arena);
         registerAll(event, NpcItemGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcBlockGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcBlockGameTests.NOON, noon);
+        registerAll(event, NpcBlockGameTests.MIDNIGHT, midnight);
         // Replacing the server's transport registry is server-wide: its own environment, run alone.
         registerAll(event, NpcEconomyGameTests.IMPORT, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "economy_import"),
