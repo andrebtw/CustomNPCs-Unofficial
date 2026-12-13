@@ -1,6 +1,22 @@
 package noppes.npcs.items;
 
+import java.util.Optional;
 import java.util.function.Consumer;
+import net.minecraft.SharedConstants;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import noppes.npcs.clone.CloneStore;
+import noppes.npcs.entity.EntityCustomNpc;
+import noppes.npcs.registry.NpcComponents;
+import noppes.npcs.registry.NpcItems;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -12,6 +28,66 @@ public class ItemSoulstoneEmpty extends Item {
 
     public ItemSoulstoneEmpty(Properties properties) {
         super(properties);
+    }
+
+    /**
+     * The main-hand click on a living entity with an empty stone ({@code PlayerInteractEvent.EntityInteract}):
+     * stores it, and claims the click either way (1.12.2 {@code cnpcEntityInteract}).
+     */
+    public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
+        if (event.getHand() != InteractionHand.MAIN_HAND || !(event.getEntity() instanceof ServerPlayer player)
+                || !(event.getTarget() instanceof LivingEntity target)) {
+            return;
+        }
+        ItemStack stack = player.getMainHandItem();
+        if (stack.is(NpcItems.SOULSTONE_EMPTY.get())) {
+            store(target, stack, player);
+            event.setCanceled(true);
+            event.setCancellationResult(InteractionResult.SUCCESS_SERVER);
+        }
+    }
+
+    /**
+     * Seals {@code target} into a filled stone given to {@code player} (dropped at them when the inventory is
+     * full), uses one empty stone outside creative and removes the target. Players are never stored; animals and NPCs
+     * follow {@link NpcItemRules}. A removed or dead target is never stored, so a second click cannot fill a second
+     * stone. Returns whether the entity was stored; a refusal is told to the player.
+     */
+    public static boolean store(LivingEntity target, ItemStack stack, ServerPlayer player) {
+        if (target.isRemoved() || !target.isAlive() || !stack.is(NpcItems.SOULSTONE_EMPTY.get())) {
+            return false;
+        }
+        boolean npc = target instanceof EntityCustomNpc;
+        if (target instanceof Player || !(npc ? NpcItemRules.SOULSTONE_NPCS
+                : NpcItemRules.SOULSTONE_ANIMALS && target instanceof Animal)) {
+            player.sendSystemMessage(Component.translatable("availability.permission"));
+            return false;
+        }
+        TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, target.registryAccess());
+        String id = target.getEncodeId();
+        if (id == null) {
+            return false;
+        }
+        out.putString("id", id);
+        target.saveWithoutId(out);
+        CompoundTag data = out.buildResult();
+        data.remove("Passengers");
+        data.remove("UUID");
+        if (npc) {
+            CloneStore.cleanTags(data);
+        }
+        Optional<String> displayName = npc ? Optional.of(((EntityCustomNpc) target).display.getName())
+                : target.hasCustomName() ? Optional.of(target.getCustomName().getString()) : Optional.empty();
+        ItemStack stone = new ItemStack(NpcItems.SOULSTONE_FILLED.get());
+        stone.set(NpcComponents.SOULSTONE.get(), new SoulstoneData(data,
+                SharedConstants.getCurrentVersion().dataVersion().version(), target.getType().getDescriptionId(),
+                displayName, Optional.empty()));
+        target.discard();
+        if (!player.isCreative()) {
+            stack.shrink(1);
+        }
+        player.getInventory().placeItemBackInInventory(stone);
+        return true;
     }
 
     @Override

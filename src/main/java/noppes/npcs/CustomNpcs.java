@@ -59,6 +59,7 @@ public final class CustomNpcs {
         // Lowest priority: a death another listener cancels (a totem, say) is no kill.
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, noppes.npcs.quest.QuestEvents::onDeath);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onCraft);
+        NeoForge.EVENT_BUS.addListener(noppes.npcs.items.ItemSoulstoneEmpty::onEntityInteract);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onPlayerTick);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.quest.QuestEvents::onLogin);
         // Low priority: outbox mail is delivered after the 1.12.2 player import above (ruling P3).

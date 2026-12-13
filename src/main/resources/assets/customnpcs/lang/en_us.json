@@ -7,6 +7,7 @@
   "death.attack.npc.item": "%1$s was killed by %2$s using %3$s",
   "death.attack.npc.player": "%1$s was killed by %2$s",
   "container.customnpcs.npc_loot": "NPC Loot",
+  "error.failedToSpawn": "Failed to spawn the NPC",
   "availability.permission": "You don't have permission to do this",
   "faction.name.aggressive": "Aggressive",
   "faction.name.friendly": "Friendly",

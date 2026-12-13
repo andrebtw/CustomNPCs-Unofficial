@@ -138,4 +138,14 @@ class LangTest {
         assertTrue(copied.equals("\u00a78Settings from the neighboring block were copied and installed "
                 + "[%s\u00a78, %s\u00a78, %s\u00a78]"), copied);
     }
+
+    /** Soulstone messages (stage 2d-5); the 1.12.2 texts. */
+    @Test
+    void soulstoneMessagesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        assertTrue(lang.get("error.failedToSpawn").getAsString().equals("Failed to spawn the NPC"));
+        assertTrue(lang.get("availability.permission").getAsString().contains("permission"));
+    }
 }

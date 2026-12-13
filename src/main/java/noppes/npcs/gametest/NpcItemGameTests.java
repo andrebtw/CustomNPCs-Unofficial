@@ -7,6 +7,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
+import noppes.npcs.items.ItemSoulstoneEmpty;
+import noppes.npcs.items.ItemSoulstoneFilled;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
@@ -38,6 +41,16 @@ public final class NpcItemGameTests {
         FUNCTIONS.register("border_is_unbreakable", () -> NpcItemGameTests::borderIsUnbreakable);
         FUNCTIONS.register("mailbox_keeps_type_when_broken", () -> NpcItemGameTests::mailboxKeepsTypeWhenBroken);
         FUNCTIONS.register("redstone_block_signal_follows_active", () -> NpcItemGameTests::redstoneBlockSignalFollowsActive);
+        FUNCTIONS.register("store_animal_gives_filled_stone", () -> NpcItemGameTests::storeAnimalGivesFilledStone);
+        FUNCTIONS.register("store_refuses_player_and_npc", () -> NpcItemGameTests::storeRefusesPlayerAndNpc);
+        FUNCTIONS.register("store_twice_gives_one_stone", () -> NpcItemGameTests::storeTwiceGivesOneStone);
+        FUNCTIONS.register("store_leaves_rider_out", () -> NpcItemGameTests::storeLeavesRiderOut);
+        FUNCTIONS.register("store_through_interact_event", () -> NpcItemGameTests::storeThroughInteractEvent);
+        FUNCTIONS.register("creative_store_keeps_empty_stone", () -> NpcItemGameTests::creativeStoreKeepsEmptyStone);
+        FUNCTIONS.register("release_spawns_with_new_uuid", () -> NpcItemGameTests::releaseSpawnsWithNewUuid);
+        FUNCTIONS.register("release_npc_is_homed_on_the_spot", () -> NpcItemGameTests::releaseNpcIsHomedOnTheSpot);
+        FUNCTIONS.register("release_failure_keeps_stone", () -> NpcItemGameTests::releaseFailureKeepsStone);
+        FUNCTIONS.register("release_use_consumes_stone_in_survival", () -> NpcItemGameTests::releaseUseConsumesStone);
     }
 
     private NpcItemGameTests() {}
@@ -145,6 +158,281 @@ public final class NpcItemGameTests {
                 h.succeed();
             });
         });
+    }
+
+    // ---- soulstones ----
+
+    private static boolean sent(java.util.List<net.minecraft.network.chat.Component> messages, String key) {
+        return messages.stream().anyMatch(c -> c.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t
+                && t.getKey().equals(key));
+    }
+
+    private static int count(ServerPlayer player, Item item) {
+        int n = 0;
+        for (ItemStack s : player.getInventory().getNonEquipmentItems()) {
+            if (s.is(item)) {
+                n += s.getCount();
+            }
+        }
+        return n;
+    }
+
+    private static ItemStack firstOf(ServerPlayer player, Item item) {
+        for (ItemStack s : player.getInventory().getNonEquipmentItems()) {
+            if (s.is(item)) {
+                return s;
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static ServerPlayer stoneHolder(GameTestHelper h, String name, int stones,
+            java.util.List<net.minecraft.network.chat.Component> messages) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name, messages::add);
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(NpcItems.SOULSTONE_EMPTY.get(), stones));
+        return player;
+    }
+
+    private static void storeAnimalGivesFilledStone(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = stoneHolder(h, "GtSoulStoreP", 2, messages);
+        var pig = h.spawn(net.minecraft.world.entity.EntityType.PIG, new BlockPos(6, 1, 6));
+        try {
+            boolean stored = ItemSoulstoneEmpty.store(pig, player.getMainHandItem(), player);
+            h.assertTrue(stored, "stored");
+            h.assertTrue(pig.isRemoved(), "pig removed");
+            h.assertValueEqual(1, count(player, NpcItems.SOULSTONE_EMPTY.get()), "one empty stone left");
+            h.assertValueEqual(1, count(player, NpcItems.SOULSTONE_FILLED.get()), "one filled stone");
+            var data = firstOf(player, NpcItems.SOULSTONE_FILLED.get()).get(NpcComponents.SOULSTONE.get());
+            h.assertTrue(data != null, "stone has data");
+            h.assertValueEqual("entity.minecraft.pig", data.name(), "type key");
+            h.assertValueEqual("minecraft:pig", data.entity().getStringOr("id", ""), "entity id");
+            h.assertFalse(data.entity().contains("UUID"), "no identity stored");
+            h.assertFalse(data.entity().contains("Passengers"), "no passengers stored");
+            h.assertFalse(data.displayName().isPresent(), "unnamed pig has no display name");
+            h.assertFalse(sent(messages, "availability.permission"), "no refusal");
+        } finally {
+            pig.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void storeRefusesPlayerAndNpc(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = stoneHolder(h, "GtSoulRefuseP", 2, messages);
+        ServerPlayer other = h.makeMockServerPlayerInLevel();
+        var npc = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(), new BlockPos(8, 1, 6));
+        try {
+            h.assertFalse(ItemSoulstoneEmpty.store(other, player.getMainHandItem(), player), "player refused");
+            h.assertTrue(sent(messages, "availability.permission"), "permission message for the player");
+            messages.clear();
+            h.assertFalse(ItemSoulstoneEmpty.store(npc, player.getMainHandItem(), player), "npc refused");
+            h.assertTrue(sent(messages, "availability.permission"), "permission message for the npc");
+            h.assertFalse(npc.isRemoved(), "npc stays");
+            h.assertFalse(other.isRemoved(), "player stays");
+            h.assertValueEqual(2, count(player, NpcItems.SOULSTONE_EMPTY.get()), "stones unchanged");
+            h.assertValueEqual(0, count(player, NpcItems.SOULSTONE_FILLED.get()), "nothing filled");
+        } finally {
+            npc.discard();
+            NpcStoryGameTests.removePlayer(h, other);
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void storeTwiceGivesOneStone(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = stoneHolder(h, "GtSoulTwiceP", 2, messages);
+        var pig = h.spawn(net.minecraft.world.entity.EntityType.PIG, new BlockPos(10, 1, 6));
+        try {
+            ItemStack hand = player.getMainHandItem();
+            h.assertTrue(ItemSoulstoneEmpty.store(pig, hand, player), "first store");
+            h.assertFalse(ItemSoulstoneEmpty.store(pig, hand, player), "second store of the removed pig");
+            h.assertValueEqual(1, count(player, NpcItems.SOULSTONE_FILLED.get()), "one filled stone");
+            h.assertValueEqual(1, count(player, NpcItems.SOULSTONE_EMPTY.get()), "one empty stone used");
+        } finally {
+            pig.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void storeLeavesRiderOut(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = stoneHolder(h, "GtSoulRiderP", 1, messages);
+        var pig = h.spawn(net.minecraft.world.entity.EntityType.PIG, new BlockPos(12, 1, 6));
+        var chicken = h.spawn(net.minecraft.world.entity.EntityType.CHICKEN, new BlockPos(12, 1, 6));
+        try {
+            h.assertTrue(chicken.startRiding(pig, true, false), "chicken rides the pig");
+            h.assertTrue(ItemSoulstoneEmpty.store(pig, player.getMainHandItem(), player), "stored");
+            var data = firstOf(player, NpcItems.SOULSTONE_FILLED.get()).get(NpcComponents.SOULSTONE.get());
+            h.assertFalse(data.entity().contains("Passengers"), "rider left out of the stone");
+            h.assertFalse(chicken.isRemoved(), "the chicken is still in the level");
+            h.assertFalse(chicken.isPassenger(), "the chicken got off");
+        } finally {
+            pig.discard();
+            chicken.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void storeThroughInteractEvent(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = stoneHolder(h, "GtSoulEventP", 1, messages);
+        var pig = h.spawn(net.minecraft.world.entity.EntityType.PIG, new BlockPos(14, 1, 6));
+        try {
+            var event = new net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.EntityInteract(player,
+                    net.minecraft.world.InteractionHand.MAIN_HAND, pig);
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(event);
+            h.assertTrue(event.isCanceled(), "the click is claimed");
+            h.assertTrue(pig.isRemoved(), "pig stored through the event");
+            h.assertValueEqual(1, count(player, NpcItems.SOULSTONE_FILLED.get()), "filled stone");
+            h.assertValueEqual(0, count(player, NpcItems.SOULSTONE_EMPTY.get()), "empty stone used");
+        } finally {
+            pig.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void creativeStoreKeepsEmptyStone(GameTestHelper h) {
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(NpcItems.SOULSTONE_EMPTY.get(), 1));
+        var pig = h.spawn(net.minecraft.world.entity.EntityType.PIG, new BlockPos(16, 1, 6));
+        try {
+            h.assertTrue(ItemSoulstoneEmpty.store(pig, player.getMainHandItem(), player), "stored");
+            h.assertTrue(pig.isRemoved(), "pig removed");
+            h.assertValueEqual(1, count(player, NpcItems.SOULSTONE_EMPTY.get()), "empty stone kept");
+            h.assertValueEqual(1, count(player, NpcItems.SOULSTONE_FILLED.get()), "filled stone given");
+        } finally {
+            pig.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static ItemStack stoneOf(net.minecraft.world.entity.LivingEntity target, ServerPlayer player) {
+        ItemSoulstoneEmpty.store(target, player.getMainHandItem(), player);
+        return firstOf(player, NpcItems.SOULSTONE_FILLED.get());
+    }
+
+    private static void releaseSpawnsWithNewUuid(GameTestHelper h) {
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(NpcItems.SOULSTONE_EMPTY.get(), 1));
+        var pig = h.spawn(net.minecraft.world.entity.EntityType.PIG, new BlockPos(18, 1, 6));
+        java.util.List<net.minecraft.world.entity.Entity> released = new java.util.ArrayList<>();
+        try {
+            pig.setHealth(2f);
+            java.util.UUID original = pig.getUUID();
+            ItemStack stone = stoneOf(pig, player);
+            h.assertFalse(stone.isEmpty(), "got a stone");
+            BlockPos at = h.absolutePos(new BlockPos(18, 1, 10));
+            var a = ItemSoulstoneFilled.release(player, stone, h.getLevel(), at);
+            var b = ItemSoulstoneFilled.release(player, stone, h.getLevel(), at.east());
+            h.assertTrue(a != null && b != null, "both released");
+            released.add(a);
+            released.add(b);
+            h.assertTrue(a instanceof net.minecraft.world.entity.animal.pig.Pig, "a pig");
+            h.assertValueEqual(at.getY() + 1.2, a.getY(), "stands above the block");
+            h.assertValueEqual(at.getX() + 0.5, a.getX(), "centred x");
+            h.assertValueEqual(at.getZ() + 0.5, a.getZ(), "centred z");
+            var living = (net.minecraft.world.entity.LivingEntity) a;
+            h.assertValueEqual(living.getMaxHealth(), living.getHealth(), "full health");
+            h.assertTrue(!a.getUUID().equals(original), "new uuid, not the stored pig's");
+            h.assertTrue(!a.getUUID().equals(b.getUUID()), "two releases, two uuids");
+            h.assertTrue(stone.is(NpcItems.SOULSTONE_FILLED.get()) && !stone.isEmpty(), "release alone keeps the stone");
+        } finally {
+            pig.discard();
+            released.forEach(e -> { if (e != null) { e.discard(); } });
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void releaseNpcIsHomedOnTheSpot(GameTestHelper h) {
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        var npc = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(), new BlockPos(20, 1, 6));
+        npc.display.setName("GtSoulNpc");
+        // Build the stone by hand: NPCs are refused by default (SoulStoneNPCs false).
+        var out = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                net.minecraft.util.ProblemReporter.DISCARDING, h.getLevel().registryAccess());
+        npc.saveAsPassenger(out);
+        var tag = out.buildResult();
+        noppes.npcs.clone.CloneStore.cleanTags(tag);
+        ItemStack stone = new ItemStack(NpcItems.SOULSTONE_FILLED.get());
+        stone.set(NpcComponents.SOULSTONE.get(), new noppes.npcs.items.SoulstoneData(tag,
+                net.minecraft.SharedConstants.getCurrentVersion().dataVersion().version(),
+                npc.getType().getDescriptionId(), java.util.Optional.of("GtSoulNpc"), java.util.Optional.empty()));
+        npc.discard();
+        net.minecraft.world.entity.Entity released = null;
+        try {
+            BlockPos at = h.absolutePos(new BlockPos(20, 1, 10));
+            released = ItemSoulstoneFilled.release(player, stone, h.getLevel(), at);
+            h.assertTrue(released instanceof noppes.npcs.entity.EntityCustomNpc, "an npc");
+            var spawned = (noppes.npcs.entity.EntityCustomNpc) released;
+            h.assertValueEqual("GtSoulNpc", spawned.display.getName(), "name kept");
+            h.assertValueEqual(at.above(), spawned.ai.getStartPos(), "homed on the spot");
+            h.assertValueEqual(h.getLevel().dimension().identifier().toString(), spawned.getHomeDimension(), "home dimension");
+        } finally {
+            if (released != null) {
+                released.discard();
+            }
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void releaseFailureKeepsStone(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtSoulFailP", messages::add);
+        try {
+            var entity = new net.minecraft.nbt.CompoundTag();
+            entity.putString("id", "minecraft:not_an_entity");
+            ItemStack stone = new ItemStack(NpcItems.SOULSTONE_FILLED.get());
+            stone.set(NpcComponents.SOULSTONE.get(), new noppes.npcs.items.SoulstoneData(entity,
+                    net.minecraft.SharedConstants.getCurrentVersion().dataVersion().version(), "entity.x",
+                    java.util.Optional.empty(), java.util.Optional.empty()));
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stone);
+            var result = ItemSoulstoneFilled.release(player, stone, h.getLevel(), h.absolutePos(new BlockPos(22, 1, 10)));
+            h.assertTrue(result == null, "nothing spawned");
+            h.assertTrue(sent(messages, "error.failedToSpawn"), "failure message");
+            h.assertValueEqual(1, count(player, NpcItems.SOULSTONE_FILLED.get()), "stone kept");
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void releaseUseConsumesStone(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = stoneHolder(h, "GtSoulUseP", 1, messages);
+        var pig = h.spawn(net.minecraft.world.entity.EntityType.PIG, new BlockPos(24, 1, 6));
+        net.minecraft.world.entity.Entity released = null;
+        try {
+            h.assertTrue(ItemSoulstoneEmpty.store(pig, player.getMainHandItem(), player), "stored");
+            ItemStack stone = firstOf(player, NpcItems.SOULSTONE_FILLED.get()).copy();
+            player.getInventory().clearContent();
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stone);
+            BlockPos at = h.absolutePos(new BlockPos(24, 1, 10));
+            var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(at),
+                    net.minecraft.core.Direction.UP, at, false);
+            var result = stone.useOn(new net.minecraft.world.item.context.UseOnContext(player,
+                    net.minecraft.world.InteractionHand.MAIN_HAND, hit));
+            h.assertTrue(result.consumesAction(), "used: " + result);
+            h.assertValueEqual(0, count(player, NpcItems.SOULSTONE_FILLED.get()), "stone used up after the spawn");
+            released = h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.animal.pig.Pig.class,
+                    new AABB(at).inflate(2)).stream().findFirst().orElse(null);
+            h.assertTrue(released != null, "pig released at the block");
+        } finally {
+            pig.discard();
+            if (released != null) {
+                released.discard();
+            }
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
     }
 
     private static java.util.List<ItemStack> dropsAround(GameTestHelper h, BlockPos pos) {
