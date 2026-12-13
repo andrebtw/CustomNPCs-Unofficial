@@ -51,6 +51,12 @@ public final class NpcItemGameTests {
         FUNCTIONS.register("release_npc_is_homed_on_the_spot", () -> NpcItemGameTests::releaseNpcIsHomedOnTheSpot);
         FUNCTIONS.register("release_failure_keeps_stone", () -> NpcItemGameTests::releaseFailureKeepsStone);
         FUNCTIONS.register("release_use_consumes_stone_in_survival", () -> NpcItemGameTests::releaseUseConsumesStone);
+        FUNCTIONS.register("pather_registers_npc_once", () -> NpcItemGameTests::patherRegistersNpcOnce);
+        FUNCTIONS.register("pather_sets_home_for_non_path_npc", () -> NpcItemGameTests::patherSetsHome);
+        FUNCTIONS.register("pather_appends_points", () -> NpcItemGameTests::patherAppendsPoints);
+        FUNCTIONS.register("pather_with_missing_npc_does_nothing", () -> NpcItemGameTests::patherWithMissingNpc);
+        FUNCTIONS.register("pather_needs_gamemaster", () -> NpcItemGameTests::patherNeedsGamemaster);
+        FUNCTIONS.register("tools_claim_npc_click", () -> NpcItemGameTests::toolsClaimNpcClick);
     }
 
     private NpcItemGameTests() {}
@@ -430,6 +436,180 @@ public final class NpcItemGameTests {
             if (released != null) {
                 released.discard();
             }
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    // ---- pather and tool clicks on NPCs ----
+
+    private static ItemStack patherIn(ServerPlayer player) {
+        ItemStack stack = new ItemStack(NpcItems.MOVING_PATH.get());
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack);
+        return stack;
+    }
+
+    private static net.minecraft.world.InteractionResult clickBlock(ServerPlayer player, ItemStack stack, BlockPos at) {
+        var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(at),
+                net.minecraft.core.Direction.UP, at, false);
+        return stack.useOn(new net.minecraft.world.item.context.UseOnContext(player,
+                net.minecraft.world.InteractionHand.MAIN_HAND, hit));
+    }
+
+    private static long messageCount(java.util.List<net.minecraft.network.chat.Component> messages, String key) {
+        return messages.stream().filter(c -> c.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents t
+                && t.getKey().equals(key)).count();
+    }
+
+    private static noppes.npcs.entity.EntityCustomNpc patherNpc(GameTestHelper h, BlockPos at, String name) {
+        var npc = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(), at);
+        npc.display.setName(name);
+        return npc;
+    }
+
+    private static void patherRegistersNpcOnce(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtPatherRegP", messages::add);
+        var npc = patherNpc(h, new BlockPos(4, 1, 4), "GtPatherRegNpc");
+        try {
+            ItemStack stack = patherIn(player);
+            npc.interact(player, net.minecraft.world.InteractionHand.MAIN_HAND);
+            var target = stack.get(NpcComponents.PATHER_TARGET.get());
+            h.assertTrue(target != null, "target stored");
+            h.assertValueEqual(npc.getUUID(), target.npc(), "npc uuid");
+            h.assertValueEqual(h.getLevel().dimension(), target.level(), "level");
+            h.assertValueEqual(1L, messageCount(messages, "message.pather.register"), "one register message");
+            npc.interact(player, net.minecraft.world.InteractionHand.MAIN_HAND);
+            h.assertValueEqual(1L, messageCount(messages, "message.pather.register"), "no second message");
+        } finally {
+            npc.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void patherSetsHome(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtPatherHomeP", messages::add);
+        var npc = patherNpc(h, new BlockPos(6, 1, 4), "GtPatherHomeNpc");
+        try {
+            ItemStack stack = patherIn(player);
+            npc.interact(player, net.minecraft.world.InteractionHand.MAIN_HAND);
+            h.assertValueEqual(0, npc.ai.getMovingType(), "precondition: not a path walker");
+            BlockPos at = h.absolutePos(new BlockPos(8, 1, 8));
+            h.assertTrue(clickBlock(player, stack, at).consumesAction(), "click used");
+            h.assertValueEqual(at, npc.ai.getStartPos(), "home set to the block");
+            h.assertValueEqual(1L, messageCount(messages, "message.pather.home"), "home message");
+        } finally {
+            npc.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void patherAppendsPoints(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtPatherAddP", messages::add);
+        var npc = patherNpc(h, new BlockPos(8, 1, 4), "GtPatherAddNpc");
+        try {
+            npc.ai.setMovingType(2);
+            npc.ai.setMovingPath(java.util.List.of()); // a spawned NPC's path holds its start position
+            h.assertValueEqual(0, npc.ai.getMovingPathSize(), "precondition: empty path");
+            ItemStack stack = patherIn(player);
+            npc.interact(player, net.minecraft.world.InteractionHand.MAIN_HAND);
+            BlockPos first = h.absolutePos(new BlockPos(10, 1, 10));
+            clickBlock(player, stack, first);
+            h.assertValueEqual(1, npc.ai.getMovingPathSize(), "first point added");
+            h.assertValueEqual(1L, messageCount(messages, "message.pather.added"), "added message");
+            h.assertValueEqual(0L, messageCount(messages, "message.pather.warn.added"), "no warning for the first point");
+            clickBlock(player, stack, first);
+            h.assertValueEqual(1, npc.ai.getMovingPathSize(), "same block is not added again");
+            BlockPos second = first.offset(2, 0, 0);
+            clickBlock(player, stack, second);
+            h.assertValueEqual(2, npc.ai.getMovingPathSize(), "second point added");
+            clickBlock(player, stack, second);
+            h.assertValueEqual(2, npc.ai.getMovingPathSize(), "the last point is compared, not the first");
+            h.assertValueEqual(0L, messageCount(messages, "message.pather.warn.added"), "near point: no warning");
+            BlockPos far = second.offset(40, 0, 0);
+            clickBlock(player, stack, far);
+            h.assertValueEqual(3, npc.ai.getMovingPathSize(), "far point added");
+            h.assertValueEqual(1L, messageCount(messages, "message.pather.warn.added"), "far point warns");
+            h.assertValueEqual(far.getX(), npc.ai.getMovingPath().get(2)[0], "far point stored");
+        } finally {
+            npc.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void patherWithMissingNpc(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtPatherGoneP", messages::add);
+        var npc = patherNpc(h, new BlockPos(10, 1, 4), "GtPatherGoneNpc");
+        try {
+            ItemStack stack = patherIn(player);
+            npc.interact(player, net.minecraft.world.InteractionHand.MAIN_HAND);
+            var home = npc.ai.getStartPos();
+            npc.discard();
+            messages.clear();
+            clickBlock(player, stack, h.absolutePos(new BlockPos(14, 1, 14)));
+            h.assertTrue(messages.isEmpty(), "nothing sent: " + messages);
+            h.assertValueEqual(home, npc.ai.getStartPos(), "nothing changed");
+            h.assertTrue(noppes.npcs.items.ItemNpcMovingPath.target(stack, h.getLevel().getServer()) == null, "no npc found");
+        } finally {
+            npc.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void patherNeedsGamemaster(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtPatherPermP", messages::add);
+        var npc = patherNpc(h, new BlockPos(12, 1, 4), "GtPatherPermNpc");
+        try {
+            ItemStack stack = patherIn(player);
+            noppes.npcs.items.ItemNpcMovingPath.register(npc, stack, player);
+            var home = npc.ai.getStartPos();
+            messages.clear();
+            var result = clickBlock(player, stack, h.absolutePos(new BlockPos(14, 1, 12)));
+            h.assertValueEqual(net.minecraft.world.InteractionResult.FAIL, result, "refused");
+            h.assertTrue(sent(messages, "availability.permission"), "permission message");
+            h.assertValueEqual(home, npc.ai.getStartPos(), "nothing changed");
+        } finally {
+            npc.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void toolsClaimNpcClick(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtToolClaimP", messages::add);
+        var control = patherNpc(h, new BlockPos(14, 1, 4), "GtToolClaimControl");
+        var zombie = h.spawn(net.minecraft.world.entity.EntityType.ZOMBIE, new BlockPos(14, 1, 10));
+        var npcs = new java.util.ArrayList<noppes.npcs.entity.EntityCustomNpc>();
+        try {
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            control.interact(player, net.minecraft.world.InteractionHand.MAIN_HAND);
+            h.assertTrue(control.interactingEntities.contains(player), "control: an empty hand makes the npc interact");
+
+            Item[] tools = {NpcItems.NPC_WAND.get(), NpcItems.MOB_CLONER.get(), NpcItems.MOUNTER.get(), NpcItems.SCRIPTER.get()};
+            for (Item tool : tools) {
+                var npc = patherNpc(h, new BlockPos(16, 1, 4), "GtToolClaimNpc");
+                npcs.add(npc);
+                npc.setTarget(zombie);
+                h.assertTrue(npc.getTarget() == zombie, "precondition: targeting the zombie");
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(tool));
+                var result = npc.interact(player, net.minecraft.world.InteractionHand.MAIN_HAND);
+                h.assertTrue(result.consumesAction(), tool + " claims the click: " + result);
+                h.assertTrue(npc.getTarget() == null, tool + " cleared the target");
+                h.assertTrue(npc.interactingEntities.isEmpty(), tool + " left the npc not interacting");
+            }
+        } finally {
+            control.discard();
+            zombie.discard();
+            npcs.forEach(net.minecraft.world.entity.Entity::discard);
             NpcStoryGameTests.removePlayer(h, player);
         }
         h.succeed();

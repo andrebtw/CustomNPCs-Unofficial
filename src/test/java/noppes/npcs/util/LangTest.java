@@ -148,4 +148,16 @@ class LangTest {
         assertTrue(lang.get("error.failedToSpawn").getAsString().equals("Failed to spawn the NPC"));
         assertTrue(lang.get("availability.permission").getAsString().contains("permission"));
     }
+
+    /** Pather messages (stage 2d-5): the 1.12.2 texts, each with its placeholders. */
+    @Test
+    void patherMessagesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        assertTrue(lang.get("message.pather.register").getAsString().equals("Registered \"%s\" to your %s"));
+        assertTrue(lang.get("message.pather.home").getAsString().startsWith("Changed home position x:%s y:%s z:%s"));
+        assertTrue(lang.get("message.pather.added").getAsString().startsWith("Added point x:%s y:%s z:%s"));
+        assertTrue(lang.get("message.pather.warn.added").getAsString().endsWith("moving: %s"));
+    }
 }

@@ -449,14 +449,31 @@ public final class NpcCommandGameTests {
         return survivalServerPlayer(h, name, uuid, messages, true);
     }
 
+    /** A survival player with game master permission (tools: cloner, pather, teleporter). */
+    static ServerPlayer gamemasterSurvivalPlayer(GameTestHelper h, String name,
+            java.util.function.Consumer<net.minecraft.network.chat.Component> messages) {
+        return survivalServerPlayer(h, name, java.util.UUID.randomUUID(), messages, false, LevelBasedPermissionSet.GAMEMASTER);
+    }
+
     private static ServerPlayer survivalServerPlayer(GameTestHelper h, String name, java.util.UUID uuid,
             java.util.function.Consumer<net.minecraft.network.chat.Component> messages, boolean loadSaved) {
+        return survivalServerPlayer(h, name, uuid, messages, loadSaved, null);
+    }
+
+    private static ServerPlayer survivalServerPlayer(GameTestHelper h, String name, java.util.UUID uuid,
+            java.util.function.Consumer<net.minecraft.network.chat.Component> messages, boolean loadSaved,
+            PermissionSet permissions) {
         var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(
                 new com.mojang.authlib.GameProfile(uuid, name), false);
         var player = new ServerPlayer(h.getLevel().getServer(), h.getLevel(), cookie.gameProfile(), cookie.clientInformation()) {
             @Override
             public net.minecraft.world.level.GameType gameMode() {
                 return net.minecraft.world.level.GameType.SURVIVAL;
+            }
+
+            @Override
+            public PermissionSet permissions() {
+                return permissions != null ? permissions : super.permissions();
             }
 
             @Override

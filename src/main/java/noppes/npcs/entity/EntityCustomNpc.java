@@ -77,6 +77,9 @@ import noppes.npcs.ai.target.NpcWatchClosestGoal;
 import java.util.List;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import noppes.npcs.items.ItemNpcMovingPath;
+import noppes.npcs.registry.NpcItems;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -1010,10 +1013,23 @@ public class EntityCustomNpc extends PathfinderMob {
             // the server stops and looks at a player its faction is not aggressive to, then lets vanilla
             // item interactions (name tags) through.
             if (hand == InteractionHand.MAIN_HAND) {
+                ItemStack held = player.getItemInHand(hand);
+                boolean pather = held.is(NpcItems.MOVING_PATH.get());
+                boolean tool = pather || held.is(NpcItems.NPC_WAND.get()) || held.is(NpcItems.MOB_CLONER.get())
+                        || held.is(NpcItems.MOUNTER.get()) || held.is(NpcItems.SCRIPTER.get());
                 if (level().isClientSide()) {
-                    if (!isAttacking()) {
+                    // Tools claim the click even in a fight, so the held item is not used as well.
+                    if (tool || !isAttacking()) {
                         return InteractionResult.SUCCESS;
                     }
+                } else if (tool) {
+                    // 1.12.2: the tools take the click; the NPC drops its target and neither stops nor looks.
+                    dropTarget();
+                    setLastHurtMob(null);
+                    if (pather && player instanceof ServerPlayer serverPlayer) {
+                        ItemNpcMovingPath.register(this, held, serverPlayer);
+                    }
+                    return InteractionResult.SUCCESS_SERVER;
                 } else {
                     Faction faction = getFaction();
                     if (!isAttacking() && (faction == null || !FactionChecks.isAggressiveToPlayer(faction, player))) {
