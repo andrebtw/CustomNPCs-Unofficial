@@ -126,4 +126,16 @@ class LangTest {
             assertTrue(lang.has(key), key);
         }
     }
+
+    /** Border messages (stage 2d-5), with the 1.12.2 text. */
+    @Test
+    void borderMessagesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        assertTrue(lang.get("availability.areaNotAvailable").getAsString().equals("You can't go this way"));
+        String copied = lang.get("copy.settings.adjacent.block").getAsString();
+        assertTrue(copied.equals("\u00a78Settings from the neighboring block were copied and installed "
+                + "[%s\u00a78, %s\u00a78, %s\u00a78]"), copied);
+    }
 }

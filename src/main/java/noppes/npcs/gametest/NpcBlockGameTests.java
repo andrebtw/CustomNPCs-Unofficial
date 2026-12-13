@@ -10,7 +10,10 @@ import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RedstoneLampBlock;
+import noppes.npcs.blocks.BlockBorder;
 import noppes.npcs.blocks.BlockNpcRedstone;
+import noppes.npcs.blocks.tiles.TileBorder;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
 import noppes.npcs.blocks.tiles.TileRedstoneBlock;
 import noppes.npcs.blocks.tiles.TileWaypoint;
 import noppes.npcs.quest.PlayerQuestData;
@@ -74,6 +77,15 @@ public final class NpcBlockGameTests {
         FUNCTIONS.register("waypoint_marks_once", () -> NpcBlockGameTests::waypointMarksOnce);
         FUNCTIONS.register("waypoint_range_floor_and_unnamed", () -> NpcBlockGameTests::waypointRangeFloorAndUnnamed);
         FUNCTIONS.register("waypoint_data_round_trips", () -> NpcBlockGameTests::waypointDataRoundTrips);
+        FUNCTIONS.register("border_turns_back_failing_player", () -> NpcBlockGameTests::borderTurnsBackFailingPlayer);
+        FUNCTIONS.register("border_lets_qualifying_player_pass", () -> NpcBlockGameTests::borderLetsQualifyingPass);
+        FUNCTIONS.register("border_spares_creative", () -> NpcBlockGameTests::borderSparesCreative);
+        FUNCTIONS.register("border_climbs_to_air", () -> NpcBlockGameTests::borderClimbsToAir);
+        FUNCTIONS.register("border_discards_pushed_players_pearl", () -> NpcBlockGameTests::borderDiscardsPearl);
+        FUNCTIONS.register("border_copies_adjacent_settings", () -> NpcBlockGameTests::borderCopiesAdjacent);
+        FUNCTIONS.register("border_adjacent_search_prefers_faces", () -> NpcBlockGameTests::borderPrefersFaces);
+        FUNCTIONS.register("border_rotation_from_data", () -> NpcBlockGameTests::borderRotationFromData);
+        FUNCTIONS.register("border_data_round_trips", () -> NpcBlockGameTests::borderDataRoundTrips);
     }
 
     private NpcBlockGameTests() {}
@@ -815,6 +827,306 @@ public final class NpcBlockGameTests {
         h.assertValueEqual(20, fresh.getIntOr("BlockOffRange", 0), "default off-range 20");
         h.assertValueEqual(12, fresh.getIntOr("BlockOnRangeX", 0), "default on-range X 12");
         h.assertValueEqual(20, fresh.getIntOr("BlockOffRangeZ", 0), "default off-range Z 20");
+        h.succeed();
+    }
+
+    // ---- border block ----
+
+    private static final BlockPos BORDER_POS = new BlockPos(16, 1, 16);
+
+    /** A border at the arena centre with this rotation, loaded with {@code data} (null: the defaults). */
+    private static TileBorder border(GameTestHelper h, int rotation, CompoundTag data) {
+        h.setBlock(BORDER_POS, NpcBlocks.BORDER.get().defaultBlockState().setValue(BlockBorder.ROTATION, rotation));
+        TileBorder tile = (TileBorder) h.getBlockEntity(BORDER_POS, TileBorder.class);
+        loadBorder(h, tile, data);
+        return tile;
+    }
+
+    private static void loadBorder(GameTestHelper h, TileBorder tile, CompoundTag data) {
+        tile.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(),
+                data == null ? new CompoundTag() : data));
+    }
+
+    /** Border data whose availability fails only the player of this name ("Except"). */
+    private static CompoundTag borderExcept(String name) {
+        CompoundTag availability = holder("AvailabilityPlayerNames", entry("Name", name, "Availability", 1));
+        CompoundTag data = new CompoundTag();
+        data.put("BorderAvailability", availability);
+        return data;
+    }
+
+    /** A survival player standing on the border (relative y 2, the block's own column). */
+    private static ServerPlayer borderPlayer(GameTestHelper h, String name, List<Component> messages) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name, messages::add);
+        player.snapTo(h.absoluteVec(new Vec3(16.5d, 2.0d, 16.5d)));
+        return player;
+    }
+
+    private static boolean at(GameTestHelper h, ServerPlayer player, double x, double y, double z) {
+        return player.position().distanceTo(h.absoluteVec(new Vec3(x, y, z))) < 0.01d;
+    }
+
+    private static boolean turnedBack(List<Component> messages) {
+        return messages.stream().anyMatch(m -> m.getContents() instanceof TranslatableContents tc
+                && tc.getKey().equals("availability.areaNotAvailable"));
+    }
+
+    private static void borderTurnsBackFailingPlayer(GameTestHelper h) {
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = borderPlayer(h, "GtBordA", messages);
+        try {
+            CompoundTag data = new CompoundTag();
+            data.put("BorderAvailability", holder("AvailabilityPlayerNames", entry("Name", "GtBordA", "Availability", 1)));
+            border(h, 0, data);
+            h.runAfterDelay(5, () -> {
+                try {
+                    h.assertTrue(at(h, player, 16.5d, 2.0d, 15.5d), "centre of the block north of the border, same height: "
+                            + player.position());
+                    h.assertTrue(turnedBack(messages), "the action-bar message was sent");
+                    h.succeed();
+                } finally {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void borderLetsQualifyingPass(GameTestHelper h) {
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = borderPlayer(h, "GtBordB", messages);
+        try {
+            border(h, 0, borderExcept("GtBordNobodyElse"));
+            h.runAfterDelay(10, () -> {
+                try {
+                    h.assertTrue(at(h, player, 16.5d, 2.0d, 16.5d), "not moved: " + player.position());
+                    h.assertFalse(turnedBack(messages), "no message");
+                    h.succeed();
+                } finally {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void borderSparesCreative(GameTestHelper h) {
+        ServerPlayer player = h.makeMockServerPlayerInLevel();
+        player.snapTo(h.absoluteVec(new Vec3(16.5d, 2.0d, 16.5d)));
+        String name = player.getName().getString();
+        TileBorder tile = border(h, 0, borderExcept(name));
+        h.runAfterDelay(10, () -> {
+            h.assertTrue(at(h, player, 16.5d, 2.0d, 16.5d), "a creative player passes: " + player.position());
+            CompoundTag data = borderExcept(name);
+            data.putBoolean("Bordercreative", true);
+            loadBorder(h, tile, data);
+            h.runAfterDelay(10, () -> {
+                h.assertTrue(at(h, player, 16.5d, 2.0d, 15.5d), "with Bordercreative it is turned back: " + player.position());
+                h.succeed();
+            });
+        });
+    }
+
+    private static void borderClimbsToAir(GameTestHelper h) {
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = borderPlayer(h, "GtBordC", messages);
+        try {
+            h.setBlock(new BlockPos(16, 2, 15), Blocks.STONE);
+            h.setBlock(new BlockPos(16, 3, 15), Blocks.STONE);
+            TileBorder tile = border(h, 0, borderExcept("GtBordC"));
+            h.runAfterDelay(5, () -> {
+                try {
+                    h.assertTrue(at(h, player, 16.5d, 4.0d, 15.5d), "two solid blocks: lands 2 higher: " + player.position());
+                    for (int y = 2; y <= 5; y++) {
+                        h.setBlock(new BlockPos(16, y, 15), Blocks.STONE);
+                    }
+                    CompoundTag data = borderExcept("GtBordC");
+                    data.putInt("BorderHeight", 2);
+                    loadBorder(h, tile, data);
+                    player.snapTo(h.absoluteVec(new Vec3(16.5d, 2.0d, 16.5d)));
+                    h.runAfterDelay(5, () -> {
+                        try {
+                            h.assertTrue(at(h, player, 16.5d, 3.0d, 15.5d),
+                                    "solid up to the height: the last checked block, still in front: " + player.position());
+                            h.succeed();
+                        } finally {
+                            NpcStoryGameTests.removePlayer(h, player);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static ThrownEnderpearl pearl(GameTestHelper h, ServerPlayer owner, double x) {
+        ThrownEnderpearl pearl = new ThrownEnderpearl(h.getLevel(), owner, new ItemStack(Items.ENDER_PEARL));
+        pearl.setNoGravity(true);
+        pearl.setDeltaMovement(Vec3.ZERO);
+        pearl.setPos(h.absoluteVec(new Vec3(x, 2.5d, 16.5d)));
+        h.getLevel().addFreshEntity(pearl);
+        return pearl;
+    }
+
+    private static void borderDiscardsPearl(GameTestHelper h) {
+        ServerPlayer failing = NpcCommandGameTests.survivalServerPlayer(h, "GtBordD1");
+        ServerPlayer passing = NpcCommandGameTests.survivalServerPlayer(h, "GtBordD2");
+        failing.snapTo(h.absoluteVec(new Vec3(16.5d, 1.0d, 20.5d)));
+        passing.snapTo(h.absoluteVec(new Vec3(16.5d, 1.0d, 21.5d)));
+        ThrownEnderpearl bad = pearl(h, failing, 16.3d);
+        ThrownEnderpearl good = pearl(h, passing, 16.7d);
+        try {
+            border(h, 0, borderExcept("GtBordD1"));
+            h.runAfterDelay(5, () -> {
+                try {
+                    h.assertTrue(bad.isRemoved(), "the failing player's pearl is discarded");
+                    h.assertTrue(at(h, failing, 16.5d, 3.0d, 15.5d), "its thrower is moved in front: " + failing.position());
+                    h.assertFalse(good.isRemoved(), "a qualifying player's pearl stays");
+                    h.assertTrue(at(h, passing, 16.5d, 1.0d, 21.5d), "its thrower stays");
+                    h.succeed();
+                } finally {
+                    good.discard();
+                    NpcStoryGameTests.removePlayer(h, failing);
+                    NpcStoryGameTests.removePlayer(h, passing);
+                }
+            });
+        } catch (RuntimeException e) {
+            good.discard();
+            bad.discard();
+            NpcStoryGameTests.removePlayer(h, failing);
+            NpcStoryGameTests.removePlayer(h, passing);
+            throw e;
+        }
+    }
+
+    private static boolean copiedLine(List<Component> messages) {
+        return messages.stream().anyMatch(m -> m.getContents() instanceof TranslatableContents tc
+                && tc.getKey().equals("copy.settings.adjacent.block"));
+    }
+
+    private static CompoundTag borderSaved(GameTestHelper h, BlockPos pos) {
+        return ((TileBorder) h.getBlockEntity(pos, TileBorder.class)).saveWithoutMetadata(h.getLevel().registryAccess());
+    }
+
+    private static void placeBorderBy(GameTestHelper h, BlockPos pos, int rotation, ServerPlayer placer) {
+        var state = NpcBlocks.BORDER.get().defaultBlockState().setValue(BlockBorder.ROTATION, rotation);
+        h.setBlock(pos, state);
+        NpcBlocks.BORDER.get().setPlacedBy(h.getLevel(), h.absolutePos(pos), state, placer,
+                new ItemStack(NpcBlocks.BORDER_ITEM.get()));
+    }
+
+    private static void borderCopiesAdjacent(GameTestHelper h) {
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer placer = NpcCommandGameTests.survivalServerPlayer(h, "GtBordE", messages::add);
+        try {
+            CompoundTag data = borderExcept("GtBordE");
+            data.putInt("BorderHeight", 4);
+            data.putString("BorderMessage", "gt.border.message");
+            data.putBoolean("Bordercreative", true);
+            border(h, 0, data);
+            BlockPos beside = new BlockPos(17, 1, 16);
+            placeBorderBy(h, beside, 2, placer);
+            CompoundTag saved = borderSaved(h, beside);
+            h.assertValueEqual(4, saved.getIntOr("BorderHeight", 0), "height copied");
+            h.assertValueEqual("gt.border.message", saved.getStringOr("BorderMessage", ""), "message copied");
+            h.assertTrue(saved.getBooleanOr("Bordercreative", false), "creative copied");
+            h.assertTrue(saved.getCompoundOrEmpty("BorderAvailability").contains("AvailabilityPlayerNames"),
+                    "availability copied");
+            h.assertValueEqual(2, saved.getIntOr("BorderRotation", -1), "its own rotation");
+            h.assertValueEqual(0, borderSaved(h, BORDER_POS).getIntOr("BorderRotation", -1), "the source keeps its own");
+            h.assertTrue(copiedLine(messages), "the placer is told");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, placer);
+        }
+    }
+
+    /** The six faces come before the ring: a face border (height 3) wins over a corner border (height 7). */
+    private static void borderPrefersFaces(GameTestHelper h) {
+        ServerPlayer placer = NpcCommandGameTests.survivalServerPlayer(h, "GtBordF");
+        try {
+            CompoundTag ring = new CompoundTag();
+            ring.putInt("BorderHeight", 7);
+            CompoundTag face = new CompoundTag();
+            face.putInt("BorderHeight", 3);
+            h.setBlock(new BlockPos(17, 1, 17), NpcBlocks.BORDER.get().defaultBlockState());
+            loadBorder(h, (TileBorder) h.getBlockEntity(new BlockPos(17, 1, 17), TileBorder.class), ring);
+            h.setBlock(new BlockPos(16, 2, 16), NpcBlocks.BORDER.get().defaultBlockState());
+            loadBorder(h, (TileBorder) h.getBlockEntity(new BlockPos(16, 2, 16), TileBorder.class), face);
+            placeBorderBy(h, BORDER_POS, 0, placer);
+            h.assertValueEqual(3, borderSaved(h, BORDER_POS).getIntOr("BorderHeight", 0), "the face border is copied");
+
+            // Without a face border the ring is searched: the corner border level with the block.
+            h.setBlock(new BlockPos(16, 2, 16), Blocks.AIR);
+            placeBorderBy(h, new BlockPos(5, 1, 5), 0, placer);
+            h.assertValueEqual(10, borderSaved(h, new BlockPos(5, 1, 5)).getIntOr("BorderHeight", 0),
+                    "no neighbour: defaults");
+            placeBorderBy(h, BORDER_POS, 0, placer);
+            h.assertValueEqual(7, borderSaved(h, BORDER_POS).getIntOr("BorderHeight", 0), "the ring border is copied");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, placer);
+        }
+    }
+
+    private static void borderRotationFromData(GameTestHelper h) {
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = borderPlayer(h, "GtBordG", messages);
+        try {
+            border(h, 0, borderExcept("GtBordG"));
+            BlockPos abs = h.absolutePos(BORDER_POS);
+            var run = NpcCommandGameTests.run(h, h.relativeVec(Vec3.atCenterOf(abs)),
+                    "data merge block " + abs.getX() + " " + abs.getY() + " " + abs.getZ() + " {BorderRotation:2}");
+            h.assertTrue(run.error() == null, "data merge: " + run.error());
+            h.runAfterDelay(5, () -> {
+                try {
+                    h.assertValueEqual(2, h.getBlockState(BORDER_POS).getValue(BlockBorder.ROTATION), "state follows the data");
+                    h.assertTrue(at(h, player, 16.5d, 2.0d, 17.5d), "the push goes south: " + player.position());
+                    h.succeed();
+                } finally {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void borderDataRoundTrips(GameTestHelper h) {
+        CompoundTag data = new CompoundTag();
+        data.put("BorderAvailability", holder("AvailabilityPlayerNames", entry("Name", "GtBordH", "Availability", 1)));
+        data.getCompoundOrEmpty("BorderAvailability").putString("SomeUnknownKey", "kept");
+        data.putInt("BorderHeight", 6);
+        data.putString("BorderMessage", "");
+        data.putBoolean("Bordercreative", true);
+        border(h, 3, data);
+        CompoundTag saved = borderSaved(h, BORDER_POS);
+        h.assertValueEqual(6, saved.getIntOr("BorderHeight", 0), "BorderHeight");
+        h.assertTrue(saved.contains("BorderMessage") && saved.getStringOr("BorderMessage", "x").isEmpty(),
+                "an empty message stays empty");
+        h.assertTrue(saved.getBooleanOr("Bordercreative", false), "Bordercreative");
+        h.assertValueEqual(3, saved.getIntOr("BorderRotation", -1), "BorderRotation is the state's");
+        h.assertTrue(saved.getCompoundOrEmpty("BorderAvailability").contains("AvailabilityPlayerNames"),
+                "availability compound");
+        h.assertValueEqual("kept", saved.getCompoundOrEmpty("BorderAvailability").getStringOr("SomeUnknownKey", ""),
+                "unknown availability keys survive");
+
+        TileBorder fresh = (TileBorder) h.getBlockEntity(BORDER_POS, TileBorder.class);
+        loadBorder(h, fresh, null);
+        CompoundTag defaults = fresh.saveWithoutMetadata(h.getLevel().registryAccess());
+        h.assertValueEqual(10, defaults.getIntOr("BorderHeight", 0), "default height 10");
+        h.assertValueEqual("availability.areaNotAvailable", defaults.getStringOr("BorderMessage", ""), "default message");
+        h.assertFalse(defaults.getBooleanOr("Bordercreative", true), "default not creative");
         h.succeed();
     }
 }

@@ -12,6 +12,8 @@
   "faction.name.friendly": "Friendly",
   "faction.name.neutral": "Neutral",
   "quest.newquest": "New Quest",
+  "availability.areaNotAvailable": "You can't go this way",
+  "copy.settings.adjacent.block": "§8Settings from the neighboring block were copied and installed [%s§8, %s§8, %s§8]",
   "quest.completed": "Quest Complete",
   "quest.finished": "Task Completed",
   "quest.message.craft.0": "§7Created \",%s§7\" - %s§7/%s§7. quest: %s",
