@@ -8,6 +8,10 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RedstoneLampBlock;
+import noppes.npcs.blocks.BlockNpcRedstone;
+import noppes.npcs.blocks.tiles.TileRedstoneBlock;
 import noppes.npcs.blocks.tiles.TileWaypoint;
 import noppes.npcs.quest.PlayerQuestData;
 import noppes.npcs.registry.NpcBlocks;
@@ -44,7 +48,17 @@ public final class NpcBlockGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> MIDNIGHT =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /** The redstone block turns off while NPCs are frozen: it runs in the freeze environment, alone. */
+    static final DeferredRegister<Consumer<GameTestHelper>> FROZEN =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     static {
+        FROZEN.register("redstone_off_when_npcs_frozen", () -> NpcBlockGameTests::redstoneOffWhenFrozen);
+        FUNCTIONS.register("redstone_turns_on_near_and_off_away", () -> NpcBlockGameTests::redstoneOnNearOffAway);
+        FUNCTIONS.register("redstone_hysteresis", () -> NpcBlockGameTests::redstoneHysteresis);
+        FUNCTIONS.register("redstone_detailed_ranges", () -> NpcBlockGameTests::redstoneDetailedRanges);
+        FUNCTIONS.register("redstone_availability_gates", () -> NpcBlockGameTests::redstoneAvailabilityGates);
+        FUNCTIONS.register("redstone_data_round_trips", () -> NpcBlockGameTests::redstoneDataRoundTrips);
         NOON.register("availability_daytime_by_day", () -> NpcBlockGameTests::availabilityDaytimeByDay);
         MIDNIGHT.register("availability_daytime_by_night", () -> NpcBlockGameTests::availabilityDaytimeByNight);
         FUNCTIONS.register("availability_dialog_and_quest", () -> NpcBlockGameTests::availabilityDialogAndQuest);
@@ -603,6 +617,202 @@ public final class NpcBlockGameTests {
         CompoundTag empty = unnamed.saveWithoutMetadata(h.getLevel().registryAccess());
         h.assertFalse(empty.contains("LocationName"), "LocationName is written only when not empty");
         h.assertValueEqual(10, empty.getIntOr("LocationRange", 0), "default range 10");
+        h.succeed();
+    }
+
+    // ---- redstone block ----
+
+    private static final BlockPos REDSTONE_POS = new BlockPos(16, 1, 16);
+    private static final BlockPos LAMP_POS = new BlockPos(17, 1, 16);
+
+    /**
+     * An NPC redstone block at the arena centre with a lamp beside it, loaded with {@code data} plus an availability
+     * that admits only {@code owner} (other tests' players share the level).
+     */
+    private static TileRedstoneBlock redstone(GameTestHelper h, String owner, boolean active, CompoundTag data) {
+        h.setBlock(LAMP_POS, Blocks.REDSTONE_LAMP);
+        h.setBlock(REDSTONE_POS, NpcBlocks.REDSTONE.get().defaultBlockState().setValue(BlockNpcRedstone.ACTIVE, active));
+        TileRedstoneBlock tile = (TileRedstoneBlock) h.getBlockEntity(REDSTONE_POS, TileRedstoneBlock.class);
+        CompoundTag root = data == null ? new CompoundTag() : data.copy();
+        ListTag names = new ListTag();
+        names.add(entry("Name", owner, "Availability", 0));
+        root.put("AvailabilityPlayerNames", names);
+        root.putBoolean("BlockActivated", active);
+        tile.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(), root));
+        return tile;
+    }
+
+    private static ServerPlayer redstonePlayer(GameTestHelper h, String name, double dx, double dy, double dz) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name);
+        movePlayer(h, player, dx, dy, dz);
+        return player;
+    }
+
+    private static void movePlayer(GameTestHelper h, ServerPlayer player, double dx, double dy, double dz) {
+        player.snapTo(h.absoluteVec(new Vec3(16.5d + dx, 1.0d + dy, 16.5d + dz)));
+    }
+
+    private static boolean powered(GameTestHelper h) {
+        return h.getBlockState(REDSTONE_POS).getValue(BlockNpcRedstone.ACTIVE);
+    }
+
+    private static boolean lit(GameTestHelper h) {
+        return h.getBlockState(LAMP_POS).getValue(RedstoneLampBlock.LIT);
+    }
+
+    private static void redstoneOnNearOffAway(GameTestHelper h) {
+        ServerPlayer player = redstonePlayer(h, "GtRedAP", 0, 0, 5);
+        try {
+            redstone(h, "GtRedAP", false, null);
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertTrue(powered(h), "a player 5 blocks away turns it on");
+                    h.assertTrue(lit(h), "the lamp beside it is lit");
+                    movePlayer(h, player, 0, 0, 25);
+                    h.runAfterDelay(30, () -> {
+                        try {
+                            h.assertFalse(powered(h), "a player 25 blocks away turns it off");
+                            h.assertFalse(lit(h), "the lamp goes out");
+                            h.succeed();
+                        } finally {
+                            NpcStoryGameTests.removePlayer(h, player);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void redstoneHysteresis(GameTestHelper h) {
+        ServerPlayer player = redstonePlayer(h, "GtRedBP", 0, 0, 15);
+        try {
+            redstone(h, "GtRedBP", true, null);
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertTrue(powered(h), "15 blocks is outside the on-range 12 but inside the off-range 20: stays on");
+                    h.succeed();
+                } finally {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void redstoneDetailedRanges(GameTestHelper h) {
+        ServerPlayer player = redstonePlayer(h, "GtRedCP", 0, 3, 0);
+        try {
+            CompoundTag data = new CompoundTag();
+            data.putBoolean("BlockIsDetailed", true);
+            data.putInt("BlockOnRangeX", 12);
+            data.putInt("BlockOnRangeY", 1);
+            data.putInt("BlockOnRangeZ", 12);
+            redstone(h, "GtRedCP", false, data);
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertFalse(powered(h), "3 blocks above is outside an on-range of 1 vertically");
+                    movePlayer(h, player, 0, 0, 3);
+                    h.runAfterDelay(30, () -> {
+                        try {
+                            h.assertTrue(powered(h), "level with it, 3 blocks away, is inside the horizontal range");
+                            h.succeed();
+                        } finally {
+                            NpcStoryGameTests.removePlayer(h, player);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void redstoneAvailabilityGates(GameTestHelper h) {
+        ServerPlayer player = redstonePlayer(h, "GtRedDP", 0, 0, 3);
+        try {
+            CompoundTag data = new CompoundTag();
+            data.putBoolean("OnlyGM", true);
+            redstone(h, "GtRedDP", false, data);
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertFalse(powered(h), "OnlyGM keeps a survival player from turning it on");
+                    h.succeed();
+                } finally {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void redstoneOffWhenFrozen(GameTestHelper h) {
+        ServerPlayer player = redstonePlayer(h, "GtRedEP", 0, 0, 3);
+        try {
+            redstone(h, "GtRedEP", true, null);
+            CustomNpcs.freezeNpcs = true;
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertFalse(powered(h), "frozen NPCs turn it off though a player stands next to it");
+                    h.succeed();
+                } finally {
+                    CustomNpcs.freezeNpcs = false;
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            });
+        } catch (RuntimeException e) {
+            CustomNpcs.freezeNpcs = false;
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void redstoneDataRoundTrips(GameTestHelper h) {
+        CompoundTag data = new CompoundTag();
+        data.putInt("BlockOnRange", 7);
+        data.putInt("BlockOffRange", 9);
+        data.putBoolean("BlockIsDetailed", true);
+        data.putInt("BlockOnRangeX", 1);
+        data.putInt("BlockOnRangeY", 2);
+        data.putInt("BlockOnRangeZ", 3);
+        data.putInt("BlockOffRangeX", 4);
+        data.putInt("BlockOffRangeY", 5);
+        data.putInt("BlockOffRangeZ", 6);
+        data.putInt("AvailabilityMinPlayerLevel", 4);
+        data.putString("SomeUnknownKey", "kept");
+        TileRedstoneBlock tile = redstone(h, "GtRedFP", false, data);
+        CompoundTag saved = tile.saveWithoutMetadata(h.getLevel().registryAccess());
+        h.assertValueEqual(7, saved.getIntOr("BlockOnRange", 0), "BlockOnRange");
+        h.assertValueEqual(9, saved.getIntOr("BlockOffRange", 0), "BlockOffRange");
+        h.assertTrue(saved.getBooleanOr("BlockIsDetailed", false), "BlockIsDetailed");
+        h.assertValueEqual(3, saved.getIntOr("BlockOnRangeZ", 0), "BlockOnRangeZ");
+        h.assertValueEqual(5, saved.getIntOr("BlockOffRangeY", 0), "BlockOffRangeY");
+        h.assertTrue(saved.contains("BlockActivated"), "BlockActivated is written");
+        h.assertValueEqual(4, saved.getIntOr("AvailabilityMinPlayerLevel", 0), "availability keys at the root");
+        h.assertValueEqual("kept", saved.getStringOr("SomeUnknownKey", ""), "unknown root keys survive");
+        h.assertTrue(saved.contains("AvailabilityPlayerNames"), "player names at the root");
+
+        TileRedstoneBlock defaults = (TileRedstoneBlock) h.getBlockEntity(REDSTONE_POS, TileRedstoneBlock.class);
+        defaults.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(),
+                new CompoundTag()));
+        CompoundTag fresh = defaults.saveWithoutMetadata(h.getLevel().registryAccess());
+        h.assertValueEqual(12, fresh.getIntOr("BlockOnRange", 0), "default on-range 12");
+        h.assertValueEqual(20, fresh.getIntOr("BlockOffRange", 0), "default off-range 20");
+        h.assertValueEqual(12, fresh.getIntOr("BlockOnRangeX", 0), "default on-range X 12");
+        h.assertValueEqual(20, fresh.getIntOr("BlockOffRangeZ", 0), "default off-range Z 20");
         h.succeed();
     }
 }

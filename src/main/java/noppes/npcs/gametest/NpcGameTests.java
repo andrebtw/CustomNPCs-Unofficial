@@ -106,6 +106,7 @@ public final class NpcGameTests {
         NpcCloneGameTests.FUNCTIONS.register(modBus);
         NpcCloneGameTests.LONG.register(modBus);
         NpcCommandGameTests.FROZEN.register(modBus);
+        NpcBlockGameTests.FROZEN.register(modBus);
         NpcCommandGameTests.LONG.register(modBus);
         NpcDeathGameTests.FUNCTIONS.register(modBus);
         NpcRangedGameTests.FUNCTIONS.register(modBus);
@@ -179,6 +180,11 @@ public final class NpcGameTests {
         // The freeze flag is server-wide: its own environment is its own batch, run alone.
         registerAll(event, NpcCommandGameTests.FROZEN, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "frozen"),
+                        new FreezeResetEnvironment()),
+                NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
+        // The same flag, a batch of its own: two freeze tests in one batch would run in parallel and unfreeze each other.
+        registerAll(event, NpcBlockGameTests.FROZEN, new TestData<>(
+                event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "frozen_redstone"),
                         new FreezeResetEnvironment()),
                 NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
         registerAll(event, NpcWorldGameTests.RAIN, arenaAt(event, "rain", 6000, TestEnvironmentDefinition.Weather.Type.RAIN));
