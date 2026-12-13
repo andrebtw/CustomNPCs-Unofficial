@@ -35,16 +35,23 @@ public class ItemSoulstoneEmpty extends Item {
      * stores it, and claims the click either way (1.12.2 {@code cnpcEntityInteract}).
      */
     public static void onEntityInteract(PlayerInteractEvent.EntityInteract event) {
-        if (event.getHand() != InteractionHand.MAIN_HAND || !(event.getEntity() instanceof ServerPlayer player)
-                || !(event.getTarget() instanceof LivingEntity target)) {
+        Player player = event.getEntity();
+        if (event.getHand() != InteractionHand.MAIN_HAND || !(event.getTarget() instanceof LivingEntity target)) {
             return;
         }
         ItemStack stack = player.getMainHandItem();
-        if (stack.is(NpcItems.SOULSTONE_EMPTY.get())) {
-            store(target, stack, player);
-            event.setCanceled(true);
-            event.setCancellationResult(InteractionResult.SUCCESS_SERVER);
+        if (!stack.is(NpcItems.SOULSTONE_EMPTY.get())) {
+            return;
         }
+        // Both sides claim the click, so neither the target's own interaction nor the stone's use runs; only the
+        // server stores.
+        if (player instanceof ServerPlayer serverPlayer) {
+            store(target, stack, serverPlayer);
+            event.setCancellationResult(InteractionResult.SUCCESS_SERVER);
+        } else {
+            event.setCancellationResult(InteractionResult.SUCCESS);
+        }
+        event.setCanceled(true);
     }
 
     /**
