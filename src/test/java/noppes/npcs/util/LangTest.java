@@ -105,4 +105,25 @@ class LangTest {
         }
         assertTrue(lang.get("command.money.get.money").getAsString().equals("\u00a77Your\u00a7e coin\u00a77 balance:\u00a7r %s%s"));
     }
+
+    /** Item, block and tooltip names (stage 2d-5), with the 1.12.2 text. */
+    @Test
+    void itemAndBlockNamesExist() throws Exception {
+        var stream = LangTest.class.getResourceAsStream("/assets/customnpcs/lang/en_us.json");
+        assertNotNull(stream);
+        JsonObject lang = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        for (String key : new String[] {"item.customnpcs.npcmobcloner", "item.customnpcs.npcscripter",
+                "item.customnpcs.npcmounter", "item.customnpcs.npcteleporter", "item.customnpcs.npcsoulstoneempty",
+                "item.customnpcs.npcsoulstonefilled", "item.customnpcs.npcmovingpath", "block.customnpcs.npcwaypoint",
+                "block.customnpcs.npcborder", "block.customnpcs.npcredstoneblock", "block.customnpcs.npcmailbox",
+                "block.customnpcs.npccarpentybench", "info.item.cloner", "info.item.cloner.empty.0",
+                "info.item.cloner.empty.1", "info.item.cloner.set.0", "info.item.cloner.set.1",
+                "info.item.mounter", "info.item.mounter.0", "info.item.moving.path", "info.item.moving.path.0",
+                "info.item.moving.path.1", "info.item.moving.path.2", "info.item.moving.path.3",
+                "info.item.moving.path.4", "info.item.moving.path.5", "info.item.moving.path.6", "ai.movingpath",
+                "info.item.scripter", "info.item.scripter.0", "info.item.soulstone.0", "info.item.teleporter",
+                "info.item.teleporter.0"}) {
+            assertTrue(lang.has(key), key);
+        }
+    }
 }

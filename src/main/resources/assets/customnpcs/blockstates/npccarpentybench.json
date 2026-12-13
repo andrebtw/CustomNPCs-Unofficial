@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "rotation=0": {
+      "model": "customnpcs:block/npccarpentybench"
+    },
+    "rotation=1": {
+      "model": "customnpcs:block/npccarpentybench",
+      "y": 90
+    },
+    "rotation=2": {
+      "model": "customnpcs:block/npccarpentybench",
+      "y": 180
+    },
+    "rotation=3": {
+      "model": "customnpcs:block/npccarpentybench",
+      "y": 270
+    }
+  }
+}

@@ -15,6 +15,8 @@ import noppes.npcs.dialog.DialogRegistry;
 import noppes.npcs.gametest.NpcGameTests;
 import noppes.npcs.network.NpcNetwork;
 import noppes.npcs.quest.QuestRegistry;
+import noppes.npcs.registry.NpcBlocks;
+import noppes.npcs.registry.NpcComponents;
 import noppes.npcs.registry.NpcEntities;
 import noppes.npcs.registry.NpcAttachments;
 import noppes.npcs.registry.NpcItems;
@@ -36,7 +38,9 @@ public final class CustomNpcs {
 
     public CustomNpcs(IEventBus modBus, ModContainer container) {
         NpcEntities.init();
+        NpcBlocks.init();
         NpcItems.init();
+        NpcComponents.init();
         NpcAttachments.init();
         NpcRegistries.register(modBus);
         noppes.npcs.command.NpcNameArgument.register(modBus);

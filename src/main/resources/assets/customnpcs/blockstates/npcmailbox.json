@@ -1,0 +1,49 @@
+{
+  "variants": {
+    "rotation=0,type=0": {
+      "model": "customnpcs:block/npcmailbox"
+    },
+    "rotation=0,type=1": {
+      "model": "customnpcs:block/npcmailbox"
+    },
+    "rotation=0,type=2": {
+      "model": "customnpcs:block/npcmailbox"
+    },
+    "rotation=1,type=0": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 90
+    },
+    "rotation=1,type=1": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 90
+    },
+    "rotation=1,type=2": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 90
+    },
+    "rotation=2,type=0": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 180
+    },
+    "rotation=2,type=1": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 180
+    },
+    "rotation=2,type=2": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 180
+    },
+    "rotation=3,type=0": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 270
+    },
+    "rotation=3,type=1": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 270
+    },
+    "rotation=3,type=2": {
+      "model": "customnpcs:block/npcmailbox",
+      "y": 270
+    }
+  }
+}

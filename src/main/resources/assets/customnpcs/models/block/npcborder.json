@@ -1,0 +1,10 @@
+{
+  "parent": "minecraft:block/orientable_with_bottom",
+  "textures": {
+    "particle": "customnpcs:block/border_side",
+    "bottom": "customnpcs:block/border_side",
+    "top": "customnpcs:block/border",
+    "front": "customnpcs:block/border",
+    "side": "customnpcs:block/border_side"
+  }
+}
