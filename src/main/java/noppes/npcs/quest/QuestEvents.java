@@ -184,6 +184,36 @@ public final class QuestEvents {
         });
     }
 
+    // ---- locations ----
+
+    /**
+     * A waypoint named {@code name} reached the player (1.12.2 {@code TileWaypoint.update}): every LOCATION objective
+     * whose target name equals it (case-sensitive) and is not found yet is marked found, with the
+     * {@code quest.message.location.1} line when the quest has {@code ShowProgressInChat}, under the step rules of
+     * {@link #countProgress}; a quest whose progress changed is checked for completion.
+     *
+     * @return true if any objective was marked
+     */
+    public static boolean findLocation(ServerPlayer p, String name) {
+        if (name.isEmpty()) {
+            return false;
+        }
+        boolean[] marked = {false};
+        countProgress(p, (q, active, o) -> {
+            if (o.type != EnumQuestTask.LOCATION || !o.targetName.equals(name) || active.found(o.index)) {
+                return false;
+            }
+            active.setFound(o.index, name, true);
+            if (q.showProgressInChat()) {
+                p.sendSystemMessage(Component.translatable("quest.message.location.1",
+                        Component.translatable(name), q.title()));
+            }
+            marked[0] = true;
+            return true;
+        });
+        return marked[0];
+    }
+
     // ---- shared ----
 
     /** Counts one event for one objective; true when the objective's progress changed. */

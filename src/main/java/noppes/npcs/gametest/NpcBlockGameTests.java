@@ -1,6 +1,16 @@
 package noppes.npcs.gametest;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.Vec3;
+import noppes.npcs.blocks.tiles.TileWaypoint;
+import noppes.npcs.quest.PlayerQuestData;
+import noppes.npcs.registry.NpcBlocks;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -44,6 +54,12 @@ public final class NpcBlockGameTests {
         FUNCTIONS.register("availability_names_health_gm_level",
                 () -> NpcBlockGameTests::availabilityNamesHealthGmLevel);
         FUNCTIONS.register("availability_unported_families", () -> NpcBlockGameTests::availabilityUnportedFamilies);
+        FUNCTIONS.register("waypoint_completes_location_objective", () -> NpcBlockGameTests::waypointCompletes);
+        FUNCTIONS.register("waypoint_out_of_range_or_other_name", () -> NpcBlockGameTests::waypointOutOfRangeOrOtherName);
+        FUNCTIONS.register("waypoint_respects_step_order", () -> NpcBlockGameTests::waypointRespectsStepOrder);
+        FUNCTIONS.register("waypoint_marks_once", () -> NpcBlockGameTests::waypointMarksOnce);
+        FUNCTIONS.register("waypoint_range_floor_and_unnamed", () -> NpcBlockGameTests::waypointRangeFloorAndUnnamed);
+        FUNCTIONS.register("waypoint_data_round_trips", () -> NpcBlockGameTests::waypointDataRoundTrips);
     }
 
     private NpcBlockGameTests() {}
@@ -336,5 +352,257 @@ public final class NpcBlockGameTests {
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
         }
+    }
+
+    // ---- waypoint ----
+
+    private static final String LOCATION_LINE = "quest.message.location.1";
+
+    /** Places a waypoint at the arena centre (relative 16,1,16) and loads {@code data} into it. */
+    private static TileWaypoint waypoint(GameTestHelper h, String name, Integer range, String extra) {
+        BlockPos pos = new BlockPos(16, 1, 16);
+        h.setBlock(pos, NpcBlocks.WAYPOINT.get());
+        TileWaypoint tile = (TileWaypoint) h.getBlockEntity(pos, TileWaypoint.class);
+        CompoundTag data = new CompoundTag();
+        if (name != null) {
+            data.putString("LocationName", name);
+        }
+        if (range != null) {
+            data.putInt("LocationRange", range);
+        }
+        if (extra != null) {
+            CompoundTag stored = new CompoundTag();
+            stored.putString("Key", extra);
+            data.put("CustomNPCsData", stored);
+        }
+        tile.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(), data));
+        return tile;
+    }
+
+    /** A survival player {@code distance} blocks south of the waypoint, counting the system messages it receives. */
+    private static ServerPlayer waypointPlayer(GameTestHelper h, String name, double distance, List<Component> messages) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name, messages::add);
+        player.snapTo(h.absoluteVec(new Vec3(16.5d, 1.0d, 16.5d + distance)));
+        return player;
+    }
+
+    private static long locationLines(List<Component> messages) {
+        return messages.stream().filter(m -> m.getContents() instanceof TranslatableContents tc
+                && tc.getKey().equals(LOCATION_LINE)).count();
+    }
+
+    private static boolean found(ServerPlayer player, Quest q, int index) {
+        return PlayerQuests.progress(player, q, q.objectives().get(index)) >= 1;
+    }
+
+    private static void waypointCompletes(GameTestHelper h) {
+        String category = "GtWayA";
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = waypointPlayer(h, "GtWayAP", 2.0d, messages);
+        try {
+            Quest q = NpcStoryGameTests.quests(h).save(category, NpcStoryGameTests.newQuest("GtWayAQuest",
+                    EnumQuestCompletion.Instant, NpcStoryGameTests.objective(EnumQuestTask.LOCATION, "GtWayA", 1)));
+            q.setShowProgressInChat(true);
+            h.assertValueEqual(PlayerQuests.StartResult.STARTED, PlayerQuests.start(player, q, false), "start");
+            waypoint(h, "GtWayA", 3, null);
+            h.runAfterDelay(25, () -> {
+                try {
+                    PlayerQuestData data = player.getData(NpcAttachments.QUEST_DATA);
+                    h.assertTrue(data.isFinished(q.id), "the Instant quest was turned in");
+                    h.assertFalse(data.active().containsKey(q.id), "no longer active");
+                    h.assertValueEqual(1L, locationLines(messages), "location lines");
+                    h.succeed();
+                } finally {
+                    NpcStoryGameTests.removePlayer(h, player);
+                    NpcStoryGameTests.quests(h).deleteCategory(category);
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.quests(h).deleteCategory(category);
+            throw e;
+        }
+    }
+
+    private static void waypointOutOfRangeOrOtherName(GameTestHelper h) {
+        String category = "GtWayB";
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer far = waypointPlayer(h, "GtWayBFar", 6.0d, messages);
+        ServerPlayer near = waypointPlayer(h, "GtWayBNear", 2.0d, messages);
+        try {
+            Quest q = NpcStoryGameTests.quests(h).save(category, NpcStoryGameTests.newQuest("GtWayBQuest",
+                    EnumQuestCompletion.Npc, NpcStoryGameTests.objective(EnumQuestTask.LOCATION, "GtWayB", 1)));
+            PlayerQuests.start(far, q, false);
+            PlayerQuests.start(near, q, false);
+            waypoint(h, "GtWayBOther", 3, null);
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertFalse(found(near, q, 0), "another waypoint name does not match");
+                    h.assertFalse(found(far, q, 0), "out of range and another name");
+                    waypoint(h, "GtWayB", 3, null);
+                    h.runAfterDelay(30, () -> {
+                        try {
+                            h.assertTrue(found(near, q, 0), "the right name within range is found");
+                            h.assertFalse(found(far, q, 0), "6 blocks away is outside a range of 3");
+                            h.succeed();
+                        } finally {
+                            NpcStoryGameTests.removePlayer(h, near);
+                            NpcStoryGameTests.removePlayer(h, far);
+                            NpcStoryGameTests.quests(h).deleteCategory(category);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    NpcStoryGameTests.removePlayer(h, near);
+                    NpcStoryGameTests.removePlayer(h, far);
+                    NpcStoryGameTests.quests(h).deleteCategory(category);
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, near);
+            NpcStoryGameTests.removePlayer(h, far);
+            NpcStoryGameTests.quests(h).deleteCategory(category);
+            throw e;
+        }
+    }
+
+    private static void waypointRespectsStepOrder(GameTestHelper h) {
+        String category = "GtWayC";
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = waypointPlayer(h, "GtWayCP", 2.0d, messages);
+        try {
+            Quest q = NpcStoryGameTests.newQuest("GtWayCQuest", EnumQuestCompletion.Npc,
+                    NpcStoryGameTests.objective(EnumQuestTask.MANUAL, "GtWayCTask", 1),
+                    NpcStoryGameTests.objective(EnumQuestTask.LOCATION, "GtWayC", 1));
+            q.setStep(1);
+            q = NpcStoryGameTests.quests(h).save(category, q);
+            Quest quest = q;
+            PlayerQuests.start(player, quest, false);
+            waypoint(h, "GtWayC", 3, null);
+            h.runAfterDelay(25, () -> {
+                try {
+                    h.assertFalse(found(player, quest, 1), "not found while the manual objective is open");
+                    PlayerQuests.setProgress(player, quest, quest.objectives().get(0), 1);
+                    h.runAfterDelay(25, () -> {
+                        try {
+                            h.assertTrue(found(player, quest, 1), "found once the manual objective is done");
+                            h.succeed();
+                        } finally {
+                            NpcStoryGameTests.removePlayer(h, player);
+                            NpcStoryGameTests.quests(h).deleteCategory(category);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                    NpcStoryGameTests.quests(h).deleteCategory(category);
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.quests(h).deleteCategory(category);
+            throw e;
+        }
+    }
+
+    private static void waypointMarksOnce(GameTestHelper h) {
+        String category = "GtWayD";
+        List<Component> loud = new ArrayList<>();
+        List<Component> quiet = new ArrayList<>();
+        ServerPlayer loudPlayer = waypointPlayer(h, "GtWayDLoud", 2.0d, loud);
+        ServerPlayer quietPlayer = waypointPlayer(h, "GtWayDQuiet", 1.0d, quiet);
+        try {
+            Quest chat = NpcStoryGameTests.newQuest("GtWayDChat", EnumQuestCompletion.Npc,
+                    NpcStoryGameTests.objective(EnumQuestTask.LOCATION, "GtWayD", 1));
+            chat.setShowProgressInChat(true);
+            chat = NpcStoryGameTests.quests(h).save(category, chat);
+            Quest silent = NpcStoryGameTests.newQuest("GtWayDSilent", EnumQuestCompletion.Npc,
+                    NpcStoryGameTests.objective(EnumQuestTask.LOCATION, "GtWayD", 1));
+            silent.setShowProgressInChat(false);
+            silent = NpcStoryGameTests.quests(h).save(category, silent);
+            Quest chatQuest = chat;
+            Quest silentQuest = silent;
+            PlayerQuests.start(loudPlayer, chatQuest, false);
+            PlayerQuests.start(quietPlayer, silentQuest, false);
+            waypoint(h, "GtWayD", 4, null);
+            h.runAfterDelay(45, () -> {
+                try {
+                    h.assertTrue(found(loudPlayer, chatQuest, 0), "found with chat on");
+                    h.assertValueEqual(1L, locationLines(loud), "one line in 45 ticks of standing there");
+                    h.assertTrue(found(quietPlayer, silentQuest, 0), "found with chat off");
+                    h.assertValueEqual(0L, locationLines(quiet), "no line with ShowProgressInChat off");
+                    h.succeed();
+                } finally {
+                    NpcStoryGameTests.removePlayer(h, loudPlayer);
+                    NpcStoryGameTests.removePlayer(h, quietPlayer);
+                    NpcStoryGameTests.quests(h).deleteCategory(category);
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, loudPlayer);
+            NpcStoryGameTests.removePlayer(h, quietPlayer);
+            NpcStoryGameTests.quests(h).deleteCategory(category);
+            throw e;
+        }
+    }
+
+    private static void waypointRangeFloorAndUnnamed(GameTestHelper h) {
+        String category = "GtWayE";
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = waypointPlayer(h, "GtWayEP", 2.0d, messages);
+        try {
+            Quest named = NpcStoryGameTests.quests(h).save(category, NpcStoryGameTests.newQuest("GtWayENamed",
+                    EnumQuestCompletion.Npc, NpcStoryGameTests.objective(EnumQuestTask.LOCATION, "GtWayE", 1)));
+            Quest unnamed = NpcStoryGameTests.quests(h).save(category, NpcStoryGameTests.newQuest("GtWayEUnnamed",
+                    EnumQuestCompletion.Npc, NpcStoryGameTests.objective(EnumQuestTask.LOCATION, "", 1)));
+            PlayerQuests.start(player, named, false);
+            PlayerQuests.start(player, unnamed, false);
+            TileWaypoint tile = waypoint(h, null, 5, null);
+            h.assertValueEqual("", tile.name(), "unnamed");
+            h.runAfterDelay(25, () -> {
+                try {
+                    h.assertFalse(found(player, unnamed, 0), "an unnamed waypoint matches no objective, not even an empty one");
+                    h.assertFalse(found(player, named, 0), "an unnamed waypoint does nothing");
+                    TileWaypoint floored = waypoint(h, "GtWayE", 0, null);
+                    h.assertValueEqual(2, floored.range(), "LocationRange 0 reads as 2");
+                    h.runAfterDelay(25, () -> {
+                        try {
+                            h.assertTrue(found(player, named, 0), "range 2 reaches a player 2 blocks away");
+                            h.succeed();
+                        } finally {
+                            NpcStoryGameTests.removePlayer(h, player);
+                            NpcStoryGameTests.quests(h).deleteCategory(category);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                    NpcStoryGameTests.quests(h).deleteCategory(category);
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.quests(h).deleteCategory(category);
+            throw e;
+        }
+    }
+
+    private static void waypointDataRoundTrips(GameTestHelper h) {
+        TileWaypoint tile = waypoint(h, "GtWayG", 7, "kept");
+        h.assertValueEqual("GtWayG", tile.name(), "name");
+        h.assertValueEqual(7, tile.range(), "range");
+        CompoundTag saved = tile.saveWithoutMetadata(h.getLevel().registryAccess());
+        h.assertValueEqual("GtWayG", saved.getStringOr("LocationName", ""), "saved name");
+        h.assertValueEqual(7, saved.getIntOr("LocationRange", 0), "saved range");
+        h.assertValueEqual("kept", saved.getCompoundOrEmpty("CustomNPCsData").getStringOr("Key", ""), "stored data key");
+        tile.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(), saved));
+        h.assertValueEqual("GtWayG", tile.name(), "name after reload");
+        h.assertValueEqual(7, tile.range(), "range after reload");
+
+        TileWaypoint unnamed = waypoint(h, null, null, null);
+        CompoundTag empty = unnamed.saveWithoutMetadata(h.getLevel().registryAccess());
+        h.assertFalse(empty.contains("LocationName"), "LocationName is written only when not empty");
+        h.assertValueEqual(10, empty.getIntOr("LocationRange", 0), "default range 10");
+        h.succeed();
     }
 }
