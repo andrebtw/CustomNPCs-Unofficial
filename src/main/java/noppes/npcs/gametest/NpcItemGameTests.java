@@ -56,6 +56,15 @@ public final class NpcItemGameTests {
         FUNCTIONS.register("pather_appends_points", () -> NpcItemGameTests::patherAppendsPoints);
         FUNCTIONS.register("pather_with_missing_npc_does_nothing", () -> NpcItemGameTests::patherWithMissingNpc);
         FUNCTIONS.register("pather_needs_gamemaster", () -> NpcItemGameTests::patherNeedsGamemaster);
+        FUNCTIONS.register("cloner_summons_server_clone", () -> NpcItemGameTests::clonerSummonsServerClone);
+        FUNCTIONS.register("cloner_summons_embedded_nbt", () -> NpcItemGameTests::clonerSummonsEmbeddedNbt);
+        FUNCTIONS.register("cloner_missing_clone_keeps_settings", () -> NpcItemGameTests::clonerMissingCloneKeepsSettings);
+        FUNCTIONS.register("cloner_without_sneak_does_nothing", () -> NpcItemGameTests::clonerWithoutSneakDoesNothing);
+        FUNCTIONS.register("cloner_needs_gamemaster", () -> NpcItemGameTests::clonerNeedsGamemaster);
+        FUNCTIONS.register("cloner_legacy_embedded_nbt_keeps_settings", () -> NpcItemGameTests::clonerLegacyEmbeddedKeepsSettings);
+        FUNCTIONS.register("teleporter_jumps_to_looked_block", () -> NpcItemGameTests::teleporterJumpsToLookedBlock);
+        FUNCTIONS.register("teleporter_swing_jumps_for_gamemaster_only", () -> NpcItemGameTests::teleporterSwingNeedsGamemaster);
+        FUNCTIONS.register("teleporter_never_breaks_blocks", () -> NpcItemGameTests::teleporterNeverBreaksBlocks);
         FUNCTIONS.register("tools_claim_npc_click", () -> NpcItemGameTests::toolsClaimNpcClick);
     }
 
@@ -612,6 +621,245 @@ public final class NpcItemGameTests {
             npcs.forEach(net.minecraft.world.entity.Entity::discard);
             NpcStoryGameTests.removePlayer(h, player);
         }
+        h.succeed();
+    }
+
+    // ---- mob cloner and teleporter ----
+
+    private static net.minecraft.nbt.CompoundTag npcData(GameTestHelper h, String name) {
+        var npc = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(), new BlockPos(2, 1, 2));
+        npc.display.setName(name);
+        var out = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                net.minecraft.util.ProblemReporter.DISCARDING, h.getLevel().registryAccess());
+        npc.saveWithoutId(out);
+        npc.discard();
+        var data = out.buildResult();
+        data.putString("id", "customnpcs:customnpc");
+        noppes.npcs.clone.CloneStore.cleanTags(data);
+        return data;
+    }
+
+    private static ItemStack clonerIn(ServerPlayer player, noppes.npcs.items.ClonerSettings settings) {
+        ItemStack stack = new ItemStack(NpcItems.MOB_CLONER.get());
+        stack.set(NpcComponents.CLONER_SETTINGS.get(), settings);
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack);
+        return stack;
+    }
+
+    private static java.util.List<noppes.npcs.entity.EntityCustomNpc> npcsNamed(GameTestHelper h, String name) {
+        return h.getLevel().getEntitiesOfClass(noppes.npcs.entity.EntityCustomNpc.class,
+                new AABB(h.absolutePos(new BlockPos(0, 0, 0))).inflate(40), n -> n.display.getName().equals(name));
+    }
+
+    private static void discardNamed(GameTestHelper h, String name) {
+        npcsNamed(h, name).forEach(net.minecraft.world.entity.Entity::discard);
+    }
+
+    private static void clonerSummonsServerClone(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtClonerAP", messages::add);
+        var store = noppes.npcs.clone.CloneStore.of(h.getLevel().getServer());
+        try {
+            store.write(1, "GtClonerA", npcData(h, "GtClonerA"));
+            ItemStack stack = clonerIn(player, new noppes.npcs.items.ClonerSettings("GtClonerA", 1, true,
+                    java.util.Optional.empty(), 0));
+            player.setShiftKeyDown(true);
+            BlockPos block = h.absolutePos(new BlockPos(6, 0, 6));
+            h.assertTrue(clickBlock(player, stack, block).consumesAction(), "click used");
+            var found = npcsNamed(h, "GtClonerA");
+            h.assertValueEqual(1, found.size(), "one npc summoned");
+            h.assertValueEqual(block.above(), found.get(0).blockPosition(), "standing on the block");
+            h.assertValueEqual(block.above(), found.get(0).ai.getStartPos(), "start position there");
+            h.assertTrue(stack.get(NpcComponents.CLONER_SETTINGS.get()) != null, "settings kept");
+        } catch (java.io.IOException | noppes.npcs.clone.CloneStore.InvalidNameException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            store.delete(1, "GtClonerA");
+            discardNamed(h, "GtClonerA");
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void clonerSummonsEmbeddedNbt(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtClonerBP", messages::add);
+        try {
+            var data = npcData(h, "GtClonerB");
+            int version = net.minecraft.SharedConstants.getCurrentVersion().dataVersion().version();
+            ItemStack stack = clonerIn(player, new noppes.npcs.items.ClonerSettings("", 0, false,
+                    java.util.Optional.of(data), version));
+            player.setShiftKeyDown(true);
+            BlockPos block = h.absolutePos(new BlockPos(8, 0, 6));
+            clickBlock(player, stack, block);
+            var found = npcsNamed(h, "GtClonerB");
+            h.assertValueEqual(1, found.size(), "one npc summoned");
+            h.assertValueEqual(block.above(), found.get(0).blockPosition(), "standing on the block");
+            var settings = stack.get(NpcComponents.CLONER_SETTINGS.get());
+            h.assertValueEqual("GtClonerB", settings.name(), "empty name filled from the entity");
+            h.assertTrue(settings.entityNbt().isPresent(), "embedded nbt kept");
+        } finally {
+            discardNamed(h, "GtClonerB");
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void clonerMissingCloneKeepsSettings(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtClonerCP", messages::add);
+        try {
+            var settings = new noppes.npcs.items.ClonerSettings("GtClonerMissing", 3, true, java.util.Optional.empty(), 0);
+            ItemStack stack = clonerIn(player, settings);
+            player.setShiftKeyDown(true);
+            clickBlock(player, stack, h.absolutePos(new BlockPos(10, 0, 6)));
+            h.assertTrue(messages.stream().anyMatch(c -> c.getString().equals("Failed to create an entity out of your clone")),
+                    "failure message: " + messages);
+            h.assertValueEqual(settings, stack.get(NpcComponents.CLONER_SETTINGS.get()), "settings unchanged");
+            h.assertTrue(npcsNamed(h, "GtClonerMissing").isEmpty(), "nothing spawned");
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void clonerLegacyEmbeddedKeepsSettings(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtClonerEP", messages::add);
+        try {
+            var settings = new noppes.npcs.items.ClonerSettings("GtClonerLegacy", 0, false,
+                    java.util.Optional.of(npcData(h, "GtClonerLegacy")), 1343);
+            ItemStack stack = clonerIn(player, settings);
+            player.setShiftKeyDown(true);
+            clickBlock(player, stack, h.absolutePos(new BlockPos(12, 0, 6)));
+            h.assertTrue(npcsNamed(h, "GtClonerLegacy").isEmpty(), "legacy payload is not spawned until task 9");
+            h.assertValueEqual(settings, stack.get(NpcComponents.CLONER_SETTINGS.get()), "settings unchanged");
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void clonerWithoutSneakDoesNothing(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtClonerDP", messages::add);
+        var store = noppes.npcs.clone.CloneStore.of(h.getLevel().getServer());
+        try {
+            store.write(1, "GtClonerD", npcData(h, "GtClonerD"));
+            ItemStack stack = clonerIn(player, new noppes.npcs.items.ClonerSettings("GtClonerD", 1, true,
+                    java.util.Optional.empty(), 0));
+            clickBlock(player, stack, h.absolutePos(new BlockPos(14, 0, 6)));
+            h.assertTrue(npcsNamed(h, "GtClonerD").isEmpty(), "nothing spawned");
+            h.assertTrue(messages.isEmpty(), "nothing said: " + messages);
+        } catch (java.io.IOException | noppes.npcs.clone.CloneStore.InvalidNameException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            store.delete(1, "GtClonerD");
+            discardNamed(h, "GtClonerD");
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void clonerNeedsGamemaster(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtClonerFP", messages::add);
+        var store = noppes.npcs.clone.CloneStore.of(h.getLevel().getServer());
+        try {
+            store.write(1, "GtClonerF", npcData(h, "GtClonerF"));
+            ItemStack stack = clonerIn(player, new noppes.npcs.items.ClonerSettings("GtClonerF", 1, true,
+                    java.util.Optional.empty(), 0));
+            player.setShiftKeyDown(true);
+            var result = clickBlock(player, stack, h.absolutePos(new BlockPos(16, 0, 6)));
+            h.assertValueEqual(net.minecraft.world.InteractionResult.FAIL, result, "refused");
+            h.assertTrue(sent(messages, "availability.permission"), "permission message");
+            h.assertTrue(npcsNamed(h, "GtClonerF").isEmpty(), "nothing spawned");
+        } catch (java.io.IOException | noppes.npcs.clone.CloneStore.InvalidNameException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            store.delete(1, "GtClonerF");
+            discardNamed(h, "GtClonerF");
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void teleporterJumpsToLookedBlock(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtTeleJumpP", messages::add);
+        BlockPos pillar = h.absolutePos(new BlockPos(26, 1, 10));
+        try {
+            for (int y = 1; y <= 3; y++) {
+                h.getLevel().setBlockAndUpdate(h.absolutePos(new BlockPos(26, y, 10)), Blocks.STONE.defaultBlockState());
+            }
+            // 10 blocks west of the 3 high pillar, eyes inside its height, looking east (yaw -90)
+            BlockPos from = h.absolutePos(new BlockPos(16, 1, 10));
+            player.snapTo(from.getX() + 0.5, from.getY(), from.getZ() + 0.5, -90f, 0f);
+            h.assertTrue(noppes.npcs.items.ItemTeleporter.jump(player), "jumped");
+            h.assertValueEqual(pillar.getX() + 0.5, player.getX(), "x at the block centre");
+            h.assertValueEqual(pillar.getZ() + 0.5, player.getZ(), "z at the block centre");
+            h.assertValueEqual((double) h.absolutePos(new BlockPos(26, 5, 10)).getY(), player.getY(),
+                    "one above the air block over the pillar");
+            // the eye inside another entity's box: nothing happens (1.12.2)
+            player.snapTo(from.getX() + 0.5, from.getY(), from.getZ() + 0.5, -90f, 0f);
+            var zombie = h.spawn(net.minecraft.world.entity.EntityType.ZOMBIE, new BlockPos(16, 1, 10));
+            zombie.setNoAi(true);
+            zombie.snapTo(from.getX() + 0.5, from.getY(), from.getZ() + 0.5, 0f, 0f);
+            h.assertFalse(noppes.npcs.items.ItemTeleporter.jump(player), "eye inside an entity");
+            h.assertValueEqual(from.getX() + 0.5, player.getX(), "not moved by the entity rule");
+            zombie.discard();
+            // nothing within 80 blocks: high in the sky, looking up
+            player.snapTo(from.getX() + 0.5, 200.0, from.getZ() + 0.5, 0f, -90f);
+            h.assertFalse(noppes.npcs.items.ItemTeleporter.jump(player), "nothing in sight");
+            h.assertValueEqual(200.0, player.getY(), "not moved");
+            h.assertValueEqual(from.getX() + 0.5, player.getX(), "not moved sideways");
+        } finally {
+            for (int y = 1; y <= 3; y++) {
+                h.getLevel().setBlockAndUpdate(h.absolutePos(new BlockPos(26, y, 10)), Blocks.AIR.defaultBlockState());
+            }
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void teleporterSwingNeedsGamemaster(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer master = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtTeleSwingMP", messages::add);
+        var others = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer plain = NpcCommandGameTests.survivalServerPlayer(h, "GtTeleSwingPP", others::add);
+        try {
+            for (int y = 1; y <= 3; y++) {
+                h.getLevel().setBlockAndUpdate(h.absolutePos(new BlockPos(26, y, 14)), Blocks.STONE.defaultBlockState());
+            }
+            BlockPos from = h.absolutePos(new BlockPos(16, 1, 14));
+            for (ServerPlayer p : new ServerPlayer[] {master, plain}) {
+                p.snapTo(from.getX() + 0.5, from.getY(), from.getZ() + 0.5, -90f, 0f);
+                p.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(NpcItems.TELEPORTER.get()));
+                p.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+            }
+            h.assertValueEqual(h.absolutePos(new BlockPos(26, 1, 14)).getX() + 0.5, master.getX(), "gamemaster jumped");
+            h.assertValueEqual(from.getX() + 0.5, plain.getX(), "plain player stayed");
+            h.assertTrue(sent(others, "availability.permission"), "permission message");
+        } finally {
+            for (int y = 1; y <= 3; y++) {
+                h.getLevel().setBlockAndUpdate(h.absolutePos(new BlockPos(26, y, 14)), Blocks.AIR.defaultBlockState());
+            }
+            NpcStoryGameTests.removePlayer(h, master);
+            NpcStoryGameTests.removePlayer(h, plain);
+        }
+        h.succeed();
+    }
+
+    private static void teleporterNeverBreaksBlocks(GameTestHelper h) {
+        ItemStack stack = new ItemStack(NpcItems.TELEPORTER.get());
+        BlockPos pos = h.absolutePos(new BlockPos(4, 0, 4));
+        var player = h.makeMockPlayer(net.minecraft.world.level.GameType.SURVIVAL);
+        h.assertFalse(stack.canDestroyBlock(h.getLevel().getBlockState(pos), h.getLevel(), pos, player),
+                "the teleporter refuses to break blocks");
+        var result = stack.use(h.getLevel(), player, net.minecraft.world.InteractionHand.MAIN_HAND);
+        h.assertTrue(result instanceof net.minecraft.world.InteractionResult.Success success
+                && success.swingSource() == net.minecraft.world.InteractionResult.SwingSource.NONE,
+                "right-click does not swing: " + result);
         h.succeed();
     }
 
