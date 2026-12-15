@@ -233,7 +233,7 @@ the target, round trip of a stuck shot).
   stone shows the entity name, the cloner its clone name); `/data merge block <pos> {LocationName:"Town",LocationRange:5}`
   and `{BorderAvailability:{OnlyGM:1b}}` work from chat; the border's action-bar message shows translated; the
   teleporter jump feels right and never breaks blocks in survival; the teleporter's right-click does not swing or jump
-  (R10); the pather's chat lines show translated; the pather's cross-level case (Task 7 dropped its GameTest, a nether
+  (R10); opening a door or pressing a button with the teleporter in hand does not jump; the pather's chat lines show translated; the pather's cross-level case (Task 7 dropped its GameTest, a nether
   entity never ticks in a GameTest server); the empty soulstone does not trigger vanilla interaction (villager trade,
   animal feeding) on the client; tool clicks on an attacking NPC are claimed (R9)).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
@@ -822,7 +822,11 @@ frozen redstone test has its own `frozen_redstone` environment, since sharing `f
 spec defaults (height 10, `availability.areaNotAvailable`); (R9) tool clicks (wand, cloner, mounter, scripter, pather)
 are claimed client-side even while the NPC is attacking (1.12.2 returned `!isAttacking()` for every click); (R10) the
 teleporter's `use` and `useOn` return `CONSUME` so a right-click does not swing (a swing is a jump); its dimension list
-is stage 4.
+is stage 4; (R11) an empty soulstone refuses a tamed animal (an `OwnableEntity` with an owner) unless the player is its
+owner or a creative gamemaster, with `availability.permission` (1.12.2 let anyone take it); (R12) the border keeps
+resistance 10 as spec goal 1 and 1.12.2 had it, so TNT can remove it, and changing that is a user call (follow-up for
+the user: bedrock-like resistance); (R13) the final-review fix wave takes I1-I3, M1, M2, M5-M7, T9(1) and T9(3), and
+defers M4, M8, M9 (beyond I1's pre-assert) and the per-task minors.
 Fixed 1.12.2 bugs: the pather crashed on an NPC with an empty path (`list.get(list.size() - 1)` before the empty
 check); a soulstone stored its entity's riders and left them in the world, so releasing duplicated them; a failed
 cloner summon deleted the cloner's settings and an embedded clone with them; `Availability.load` read every player
@@ -861,6 +865,23 @@ player with the quest started is turned back by a border gated on quest 9101 (po
 redstone block with the same availability stays off; standing in the waypoint's range finishes the quest; the player
 then stays in the border's column unpushed, the redstone block turns on and its lamp lights; a legacy 1.12.2 pig
 soulstone releases a pig.
+Final-review fixes (2d-5): (I1) the redstone block updates the blocks around each neighbour on every state change,
+placement and removal, so a lamp behind a solid block next to it lights and goes out (`redstone_powers_through_a_block`,
+`redstone_removal_updates_blocks_behind`); (I2) a border dismounts a riding player before the push
+(`border_dismounts_riding_player`); (I3) soulstones refuse another player's tamed animal (R11,
+`store_refuses_someone_elses_pet`); (M1) `NeoForgeData` is the redstone block entity's own key, not a kept root key
+(`redstone_neighbour_data_is_its_own_key`); (M2) a pearl whose owner is in another level is only discarded, the owner
+is not moved (`border_pearl_of_owner_in_other_level_is_only_discarded`); (M5) `RightClickBlock` with the teleporter in
+the main hand denies the block use on both sides (`teleporter_denies_block_use`, server branch); (M6) tool clicks drop
+an NPC's target only for gamemasters, the click still claimed (`tool_click_drops_target_only_for_gamemaster`); (M7) a
+legacy stone's `Name` key (`entity.Pig.name`) becomes the entity type's description id when the entity id resolves;
+(T9 1) `LegacyEntityData` runs `LegacyCloneUpgrader` only for data version <= 1343, a newer-but-old NPC payload goes
+through the DataFixer from its own version (JUnit); (T9 3) a filled stone whose `custom_data` has no `Entity` is noted
+once (`legacy_stone_without_entity_is_noted`). Mutation: reducing the removal update to the block's own neighbours fails
+`redstone_removal_updates_blocks_behind`. Deferred from the final review: (M3) explosions can remove the border
+(R12, a user follow-up); (M4) a filled stone, cloner or pather inside a container item (shulker box, bundle) is not
+converted or noted; (M8) type-0 mailbox stacks that differ by a `block_state` component; (M9) `redstone_on_near_off_away`
+moves its player 25 blocks outside its structure.
 Deferred minors from 2d-5: (T1) an unused AT constant in `NpcItemGameTests`; no `STREAM_CODEC` round-trip test;
 rotation code duplicated in three blocks; the pather tooltip lines .3-.6 describe an unported sphere display;
 `NpcItemRules` unused until tasks 6-9; placeholder mailbox and bench models. (T2) an undecodable stack condition is
@@ -887,7 +908,7 @@ delivered twice if the server crashes between a login and the next autosave) and
 Follow-ups: the border regions (`BorderController`) and their commands; wiring `Availability` into dialogs, dialog
 options and quest drops; crafting recipes (the 1.12.2 ones were carpentry "global" recipes); the editors, mailbox and
 bench screens, mounter mounting and the scripter (stages 3/4 and 5); roles' soulstone rules.
-Tests: JUnit 235 → 257, GameTests 454 → 523 (before the final review; the controller updates both after it). Known
+Tests: JUnit 235 → 258, GameTests 454 → 532 (257 and 523 before the final-review fixes; the controller adds the three final gate runs). Known
 flakes seen while building 2d-5 (green on re-run): `pausing_wanderer_starts_at_1122_pace` (Task 4 gate),
 `exit_kill_loot_xp_respawn` (Task 8) and `availability_daytime_by_day` (fixed, see above).
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
