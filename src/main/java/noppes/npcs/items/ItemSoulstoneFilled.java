@@ -3,7 +3,6 @@ package noppes.npcs.items;
 import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import net.minecraft.ChatFormatting;
-import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionResult;
@@ -12,6 +11,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.storage.TagValueInput;
+import noppes.npcs.CustomNpcs;
 import noppes.npcs.entity.EntityCustomNpc;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -53,16 +53,21 @@ public class ItemSoulstoneFilled extends Item {
 
     /**
      * The stored entity's data for {@link #release}, as the current data version reads it, or null when this stone
-     * cannot be read. Hook for the legacy upgrade (Task 9): a stone whose {@code dataVersion} is older than the
-     * current one (1.12.2 wrote 1343) is upgraded here (an NPC through {@code LegacyCloneUpgrader}, any other entity
-     * through the DataFixer {@code ENTITY} reference); until then it is unreadable and releases nothing.
+     * cannot be read. A stone written at a data version before the current one (1.12.2 wrote 1343) is upgraded here
+     * (an NPC through {@code LegacyCloneUpgrader}, any other entity through the DataFixer {@code ENTITY} reference);
+     * one written at the current or a later version is read as it is.
      */
     @Nullable
     private static CompoundTag currentEntityData(SoulstoneData data, ServerLevel level) {
-        if (data.dataVersion() != SharedConstants.getCurrentVersion().dataVersion().version()) {
+        if (LegacyEntityData.isCurrent(data.dataVersion())) {
+            return data.entity().copy();
+        }
+        try {
+            return LegacyEntityData.upgrade(data.entity(), data.dataVersion(), data.name(), level.registryAccess());
+        } catch (RuntimeException e) {
+            CustomNpcs.LOGGER.warn("Soulstone \"{}\" holds entity data that cannot be upgraded", data.name(), e);
             return null;
         }
-        return data.entity().copy();
     }
 
     /**

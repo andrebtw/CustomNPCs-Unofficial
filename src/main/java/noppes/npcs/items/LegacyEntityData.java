@@ -1,0 +1,58 @@
+package noppes.npcs.items;
+
+import com.mojang.serialization.Dynamic;
+import java.util.Locale;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.util.datafix.fixes.References;
+import org.jspecify.annotations.Nullable;
+import noppes.npcs.clone.CloneStore;
+import noppes.npcs.clone.LegacyCloneUpgrader;
+import noppes.npcs.util.LegacyItems;
+
+/**
+ * Upgrades the entity data a soulstone or mob cloner stored as 1.12.2 wrote it ({@code LegacyItems} leaves it as is
+ * until the item is used, because the upgrade needs the registries): an NPC through {@link LegacyCloneUpgrader}, any
+ * other entity through the vanilla DataFixer {@code ENTITY} reference.
+ */
+final class LegacyEntityData {
+
+    private LegacyEntityData() {}
+
+    /** The data version stored data is current at. */
+    static int currentVersion() {
+        return SharedConstants.getCurrentVersion().dataVersion().version();
+    }
+
+    /** True when data written at {@code version} needs no upgrade: a later version is read as current. */
+    static boolean isCurrent(int version) {
+        return version >= currentVersion();
+    }
+
+    /**
+     * A new tag the current version reads, or null when {@code entity} cannot be upgraded. {@code version} is the
+     * data version it was written at (0: 1.12.2's). {@code entity} is not changed.
+     */
+    @Nullable
+    static CompoundTag upgrade(CompoundTag entity, int version, String name, HolderLookup.Provider registries) {
+        CompoundTag named = entity.copy();
+        // 1.12.2 rewrote the mod's entity ids as "minecraft:customnpcs.customnpc" and "minecraft:customnpcs:customnpc"
+        named.getString("id").filter(id -> id.toLowerCase(Locale.ROOT).startsWith("minecraft:customnpcs"))
+                .ifPresent(id -> named.putString("id", id.substring("minecraft:".length())));
+        if (CloneStore.entityKind(named) != CloneStore.EntityKind.NOT_NPC) {
+            named.putString("id", "customnpcs:customnpc");
+            CompoundTag upgraded = LegacyCloneUpgrader.upgrade(named, name, registries);
+            CloneStore.cleanTags(upgraded);
+            return upgraded;
+        }
+        int from = version > 0 ? version : LegacyItems.LEGACY_DATA_VERSION;
+        Tag fixed = DataFixers.getDataFixer()
+                .update(References.ENTITY, new Dynamic<>(NbtOps.INSTANCE, (Tag) named), from, currentVersion())
+                .getValue();
+        return fixed instanceof CompoundTag tag ? tag : null;
+    }
+}

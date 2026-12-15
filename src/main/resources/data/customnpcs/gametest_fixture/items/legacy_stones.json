@@ -1,0 +1,149 @@
+{
+	"Items": [
+		{
+			"id": "customnpcs:npcsoulstonefilled",
+			"Count": 1b,
+			"Damage": 0s,
+			"tag": {
+				"Entity": {
+				"id": "minecraft:pig",
+				"Pos": [
+					10.5d,
+					64.0d,
+					-3.5d
+				],
+				"Motion": [
+					0.0d,
+					-0.0784000015258789d,
+					0.0d
+				],
+				"Rotation": [
+					45.0f,
+					0.0f
+				],
+				"FallDistance": 0.0f,
+				"Fire": -1s,
+				"Air": 300s,
+				"OnGround": 1b,
+				"Dimension": 0,
+				"Invulnerable": 0b,
+				"PortalCooldown": 0,
+				"UUIDMost": 1234567890123456789L,
+				"UUIDLeast": -987654321987654321L,
+				"CustomName": "Porky",
+				"Health": 10.0f,
+				"HurtTime": 0s,
+				"HurtByTimestamp": 0,
+				"DeathTime": 0s,
+				"AbsorptionAmount": 0.0f,
+				"Attributes": [
+					{
+						"Name": "generic.maxHealth",
+						"Base": 10.0d
+					}
+				],
+				"Saddle": 1b
+			},
+				"Name": "entity.Pig.name",
+				"DisplayName": "Porky",
+				"ExtraText": "gui.health,:,10"
+			}
+		},
+		{
+			"id": "customnpcs:npcsoulstonefilled",
+			"Count": 1b,
+			"Damage": 0s,
+			"tag": {
+				"Entity": {
+				"id": "customnpcs:customnpc",
+				"Pos": [
+					10.5d,
+					64.0d,
+					-3.5d
+				],
+				"Motion": [
+					0.0d,
+					-0.0784000015258789d,
+					0.0d
+				],
+				"Rotation": [
+					0.0f,
+					0.0f
+				],
+				"Dimension": 0,
+				"UUIDMost": 1234567890123456789L,
+				"UUIDLeast": -987654321987654321L,
+				"Health": 20.0f,
+				"Attributes": [
+					{
+						"Name": "generic.maxHealth",
+						"Base": 20.0d
+					}
+				],
+				"Name": "Stone Keeper",
+				"Title": "",
+				"Texture": "customnpcs:textures/entity/humanmale/guardsteve.png",
+				"MaxHealth": 20.0d,
+				"Weapons": [
+					{
+						"Slot": 0b,
+						"id": "minecraft:iron_sword",
+						"Count": 1b,
+						"Damage": 10s
+					}
+				],
+				"Armor": [
+				],
+				"NpcInv": [
+				],
+				"ModRev": 18,
+				"HomeDimensionId": 0
+			},
+				"Name": "entity.customnpcs.customnpc.name",
+				"DisplayName": "Stone Keeper"
+			}
+		},
+		{
+			"id": "customnpcs:npcmobcloner",
+			"Count": 1b,
+			"Damage": 0s,
+			"tag": {
+				"Settings": {
+					"Name": "GtLegacyCloneName",
+					"Tab": 3,
+					"isServerClone": 1b
+				}
+			}
+		},
+		{
+			"id": "customnpcs:npcmovingpath",
+			"Count": 1b,
+			"Damage": 0s,
+			"tag": {
+				"NPCUUIDMost": 1234567890123456789L,
+				"NPCUUIDLeast": -987654321987654321L,
+				"NPCDIM": -1,
+				"NPCID": 5
+			}
+		},
+		{
+			"id": "customnpcs:npcmailbox",
+			"Count": 1b,
+			"Damage": 2s
+		},
+		{
+			"id": "customnpcs:npccarpentybench",
+			"Count": 1b,
+			"Damage": 0s
+		},
+		{
+			"id": "customnpcs:npcsoulstonefilled",
+			"Count": 1b,
+			"Damage": 0s,
+			"tag": {
+				"Entity": "broken",
+				"Name": "entity.Pig.name"
+			}
+		}
+	]
+}

@@ -2,7 +2,6 @@ package noppes.npcs.items;
 
 import java.util.function.Consumer;
 import net.minecraft.ChatFormatting;
-import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -72,7 +71,7 @@ public class ItemNpcCloner extends Item {
     /** The current entity data the settings name, or null when there is none or it cannot be read. */
     @Nullable
     private static CompoundTag entityData(ClonerSettings settings, ServerLevel level) {
-        CompoundTag data = settings.serverClone() ? serverCloneData(settings, level) : currentEmbeddedData(settings);
+        CompoundTag data = settings.serverClone() ? serverCloneData(settings, level) : currentEmbeddedData(settings, level);
         if (data != null && CloneStore.entityKind(data) == CloneStore.EntityKind.NOT_NPC) {
             CustomNpcs.LOGGER.warn("Cloner entity \"{}\" is not a CustomNPCs NPC; not spawned", settings.name());
             return null;
@@ -97,20 +96,24 @@ public class ItemNpcCloner extends Item {
     }
 
     /**
-     * The embedded {@code EntityNBT} when it is current data: {@code dataVersion} is the current version, or 0 (the
-     * field absent: written by this port's own tools). A legacy payload (version below the current one) returns
-     * null for now.
-     *
-     * <p>HOOK (Task 9): upgrade an embedded legacy payload here, through the DataFixer {@code ENTITY} reference and
-     * {@code LegacyCloneUpgrader}, instead of returning null.
+     * The embedded {@code EntityNBT} as the current data version reads it, or null when there is none or it cannot be
+     * upgraded. {@code dataVersion} 0 (the field absent: written by this port's own tools) and the current or a later
+     * version are read as they are; an earlier one (1.12.2's 1343) is upgraded: an NPC through
+     * {@code LegacyCloneUpgrader}, any other entity through the DataFixer {@code ENTITY} reference.
      */
     @Nullable
-    private static CompoundTag currentEmbeddedData(ClonerSettings settings) {
+    private static CompoundTag currentEmbeddedData(ClonerSettings settings, ServerLevel level) {
+        CompoundTag embedded = settings.entityNbt().orElse(null);
         int version = settings.dataVersion();
-        if (version != 0 && version != SharedConstants.getCurrentVersion().dataVersion().version()) {
+        if (embedded == null || version == 0 || LegacyEntityData.isCurrent(version)) {
+            return embedded == null ? null : embedded.copy();
+        }
+        try {
+            return LegacyEntityData.upgrade(embedded, version, settings.name(), level.registryAccess());
+        } catch (RuntimeException e) {
+            CustomNpcs.LOGGER.warn("Cloner \"{}\" holds entity data that cannot be upgraded", settings.name(), e);
             return null;
         }
-        return settings.entityNbt().map(CompoundTag::copy).orElse(null);
     }
 
     @Override

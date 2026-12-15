@@ -1,7 +1,9 @@
 package noppes.npcs.util;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import com.mojang.serialization.Dynamic;
 import net.minecraft.SharedConstants;
@@ -14,6 +16,11 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.util.datafix.fixes.References;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import noppes.npcs.CustomNpcs;
+import noppes.npcs.items.ClonerSettings;
+import noppes.npcs.items.PatherTarget;
+import noppes.npcs.items.SoulstoneData;
 
 /** Runs 1.12.2 item compounds through the vanilla DataFixer and checks them against {@link ItemStack#CODEC}. */
 public final class LegacyItems {
@@ -54,10 +61,10 @@ public final class LegacyItems {
                 list.remove(i);
                 continue;
             }
-            Optional<CompoundTag> fixed = fix(item);
+            String position = slot instanceof NumericTag n ? "slot " + n.intValue() : "entry " + i;
+            Optional<CompoundTag> fixed = fix(item, where + " " + position, dropped);
             if (fixed.isEmpty()) {
                 list.remove(i);
-                String position = slot instanceof NumericTag n ? "slot " + n.intValue() : "entry " + i;
                 dropped.add("item " + item.getStringOr("id", "?") + " (" + where + " " + position + ", does not load)");
             } else if (nested) {
                 entry.put("Item", fixed.get());
@@ -84,14 +91,190 @@ public final class LegacyItems {
         return id.isEmpty() || id.equals("minecraft:air") || item.getByteOr("Count", (byte) 1) <= 0;
     }
 
+    /** {@link #fix(CompoundTag, String, List)}, logging what does not convert. */
     public Optional<CompoundTag> fix(CompoundTag item) {
+        List<String> notes = new ArrayList<>();
+        Optional<CompoundTag> fixed = fix(item, "item", notes);
+        notes.forEach(note -> CustomNpcs.LOGGER.warn("1.12.2 item: {}", note));
+        return fixed;
+    }
+
+    /**
+     * The item through the vanilla DataFixer, then {@link #upgradeTags}, checked against {@link ItemStack#CODEC}.
+     * Empty when it does not load. A tag that does not convert stays in {@code custom_data} and is added to
+     * {@code notes}; the stack is kept.
+     *
+     * <p>The fixer keeps a 1.12.2 mod item's {@code tag} verbatim under {@code components."minecraft:custom_data"} and
+     * drops its {@code Damage} (it keeps one only for the vanilla items it knows are damageable), so the damage is
+     * read from {@code item} before the fixer runs.
+     */
+    public Optional<CompoundTag> fix(CompoundTag item, String where, List<String> notes) {
+        int legacyDamage = item.get("Damage") instanceof NumericTag n ? n.intValue() : 0;
         Tag fixed = DataFixers.getDataFixer()
                 .update(References.ITEM_STACK, new Dynamic<>(NbtOps.INSTANCE, (Tag) item), LEGACY_DATA_VERSION, current)
                 .getValue();
-        if (fixed instanceof CompoundTag good
-                && ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), good).isSuccess()) {
+        if (!(fixed instanceof CompoundTag good)) {
+            return Optional.empty();
+        }
+        CompoundTag converted = good.copy();
+        List<String> found = new ArrayList<>();
+        upgradeTags(converted, legacyDamage, where, found);
+        if (loads(converted)) {
+            notes.addAll(found);
+            return Optional.of(converted);
+        }
+        if (loads(good)) {
+            notes.add(where + ": the upgraded " + good.getStringOr("id", "?") + " does not load; its 1.12.2 tag is kept");
             return Optional.of(good);
         }
         return Optional.empty();
+    }
+
+    private boolean loads(CompoundTag item) {
+        return ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), item).isSuccess();
+    }
+
+    private static final String CUSTOM_DATA = "minecraft:custom_data";
+    private static final String SOULSTONE_ITEM = "customnpcs:npcsoulstonefilled";
+    private static final String CLONER_ITEM = "customnpcs:npcmobcloner";
+    private static final String PATHER_ITEM = "customnpcs:npcmovingpath";
+    private static final String MAILBOX_ITEM = "customnpcs:npcmailbox";
+
+    /** {@link #upgradeTags(CompoundTag, int, String, List)} for an item with no 1.12.2 {@code Damage}. */
+    public static void upgradeTags(CompoundTag fixed, String where, List<String> notes) {
+        upgradeTags(fixed, 0, where, notes);
+    }
+
+    /**
+     * Moves the 1.12.2 tag of a CustomNPCs item in {@code fixed} (an item after the DataFixer) out of
+     * {@code components."minecraft:custom_data"} into its component: a filled soulstone ({@code Entity}, {@code Name},
+     * {@code DisplayName}, {@code ExtraText}, marked data version 1343), a mob cloner ({@code Settings}, its
+     * {@code EntityNBT} marked 1343), a pather ({@code NPCUUIDMost/Least} and {@code NPCDIM} -1/0/1; {@code NPCID} is
+     * a 1.12.2 runtime id and dropped); a mailbox's {@code legacyDamage} 0..2 becomes its block-state {@code type}.
+     * A tag that does not convert is left in {@code custom_data} and noted once in {@code notes}.
+     */
+    public static void upgradeTags(CompoundTag fixed, int legacyDamage, String where, List<String> notes) {
+        String id = fixed.getStringOr("id", "");
+        CompoundTag components = fixed.getCompound("components").orElse(null);
+        CompoundTag custom = components == null ? null : components.getCompound(CUSTOM_DATA).orElse(null);
+        switch (id) {
+            case SOULSTONE_ITEM -> upgradeSoulstone(fixed, custom, where, notes);
+            case CLONER_ITEM -> upgradeCloner(fixed, custom, where, notes);
+            case PATHER_ITEM -> upgradePather(fixed, custom, where, notes);
+            case MAILBOX_ITEM -> {
+                if (legacyDamage >= 1 && legacyDamage <= 2) {
+                    CompoundTag state = components(fixed).getCompound("minecraft:block_state").orElseGet(CompoundTag::new);
+                    state.putString("type", Integer.toString(legacyDamage));
+                    components(fixed).put("minecraft:block_state", state);
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private static CompoundTag components(CompoundTag fixed) {
+        CompoundTag components = fixed.getCompound("components").orElse(null);
+        if (components == null) {
+            components = new CompoundTag();
+            fixed.put("components", components);
+        }
+        return components;
+    }
+
+    private static void note(List<String> notes, String where, String what) {
+        notes.add(where + ": the 1.12.2 " + what + " tag does not convert; it is kept in custom_data");
+    }
+
+    /** Stores {@code value} as the component and removes {@code keys} from the custom data (and it, once empty). */
+    private static void moveToComponent(CompoundTag fixed, CompoundTag custom, String component, Tag value,
+            String... keys) {
+        for (String key : keys) {
+            custom.remove(key);
+        }
+        CompoundTag components = components(fixed);
+        components.put(component, value);
+        if (custom.isEmpty()) {
+            components.remove(CUSTOM_DATA);
+        }
+    }
+
+    private static void upgradeSoulstone(CompoundTag fixed, CompoundTag custom, String where, List<String> notes) {
+        if (custom == null || !custom.contains("Entity")) {
+            return;
+        }
+        String[] keys = {"Entity", "Name", "DisplayName", "ExtraText", "DataVersion"};
+        CompoundTag component = new CompoundTag();
+        for (String key : keys) {
+            if (custom.contains(key)) {
+                component.put(key, custom.get(key));
+            }
+        }
+        if (!component.contains("DataVersion")) {
+            component.putInt("DataVersion", LEGACY_DATA_VERSION);
+        }
+        if (SoulstoneData.CODEC.parse(NbtOps.INSTANCE, component).isError()) {
+            note(notes, where, "soulstone");
+            return;
+        }
+        moveToComponent(fixed, custom, "customnpcs:soulstone", component, keys);
+    }
+
+    private static void upgradeCloner(CompoundTag fixed, CompoundTag custom, String where, List<String> notes) {
+        if (custom == null || !custom.contains("Settings")) {
+            return;
+        }
+        if (!(custom.get("Settings") instanceof CompoundTag settings)) {
+            note(notes, where, "cloner");
+            return;
+        }
+        CompoundTag component = settings.copy();
+        if (component.contains("EntityNBT") && !component.contains("DataVersion")) {
+            component.putInt("DataVersion", LEGACY_DATA_VERSION);
+        }
+        if (ClonerSettings.CODEC.parse(NbtOps.INSTANCE, component).isError()) {
+            note(notes, where, "cloner");
+            return;
+        }
+        moveToComponent(fixed, custom, "customnpcs:cloner_settings", component, "Settings");
+    }
+
+    private static void upgradePather(CompoundTag fixed, CompoundTag custom, String where, List<String> notes) {
+        if (custom == null || !(custom.contains("NPCID") || custom.contains("NPCUUIDMost"))) {
+            return;
+        }
+        if (!(custom.get("NPCUUIDMost") instanceof NumericTag most && custom.get("NPCUUIDLeast") instanceof NumericTag least)) {
+            // 1.12.2 pointed the pather at the NPC's runtime id, which means nothing after a restart: no target
+            moveWithoutComponent(fixed, custom, "NPCID", "NPCDIM", "NPCUUIDMost", "NPCUUIDLeast");
+            return;
+        }
+        // 1.12.2 dimension ids; an absent NPCDIM is the overworld, as 1.12.2 read it
+        Tag dimension = custom.get("NPCDIM");
+        var level = switch (dimension == null ? 0 : dimension instanceof NumericTag n ? n.intValue() : Integer.MIN_VALUE) {
+            case -1 -> Level.NETHER;
+            case 0 -> Level.OVERWORLD;
+            case 1 -> Level.END;
+            default -> null;
+        };
+        if (level == null) {
+            note(notes, where, "pather");
+            return;
+        }
+        Tag component = PatherTarget.CODEC.encodeStart(NbtOps.INSTANCE,
+                new PatherTarget(new UUID(most.longValue(), least.longValue()), level)).result().orElse(null);
+        if (component == null) {
+            note(notes, where, "pather");
+            return;
+        }
+        moveToComponent(fixed, custom, "customnpcs:pather_target", component, "NPCID", "NPCDIM", "NPCUUIDMost",
+                "NPCUUIDLeast");
+    }
+
+    private static void moveWithoutComponent(CompoundTag fixed, CompoundTag custom, String... keys) {
+        for (String key : keys) {
+            custom.remove(key);
+        }
+        if (custom.isEmpty()) {
+            components(fixed).remove(CUSTOM_DATA);
+        }
     }
 }

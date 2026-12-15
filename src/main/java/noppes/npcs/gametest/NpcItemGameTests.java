@@ -1,5 +1,7 @@
 package noppes.npcs.gametest;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -13,6 +15,7 @@ import noppes.npcs.items.ItemSoulstoneFilled;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.BlockItemStateProperties;
 import net.minecraft.world.level.block.Block;
@@ -61,11 +64,20 @@ public final class NpcItemGameTests {
         FUNCTIONS.register("cloner_missing_clone_keeps_settings", () -> NpcItemGameTests::clonerMissingCloneKeepsSettings);
         FUNCTIONS.register("cloner_without_sneak_does_nothing", () -> NpcItemGameTests::clonerWithoutSneakDoesNothing);
         FUNCTIONS.register("cloner_needs_gamemaster", () -> NpcItemGameTests::clonerNeedsGamemaster);
-        FUNCTIONS.register("cloner_legacy_embedded_nbt_keeps_settings", () -> NpcItemGameTests::clonerLegacyEmbeddedKeepsSettings);
+        FUNCTIONS.register("cloner_legacy_embedded_nbt_spawns_upgraded_npc", () -> NpcItemGameTests::clonerLegacyEmbeddedSpawns);
         FUNCTIONS.register("teleporter_jumps_to_looked_block", () -> NpcItemGameTests::teleporterJumpsToLookedBlock);
         FUNCTIONS.register("teleporter_swing_jumps_for_gamemaster_only", () -> NpcItemGameTests::teleporterSwingNeedsGamemaster);
         FUNCTIONS.register("teleporter_never_breaks_blocks", () -> NpcItemGameTests::teleporterNeverBreaksBlocks);
         FUNCTIONS.register("tools_claim_npc_click", () -> NpcItemGameTests::toolsClaimNpcClick);
+        FUNCTIONS.register("legacy_soulstone_becomes_component", () -> NpcItemGameTests::legacySoulstoneBecomesComponent);
+        FUNCTIONS.register("legacy_npc_soulstone_releases_upgraded_npc", () -> NpcItemGameTests::legacyNpcSoulstoneReleases);
+        FUNCTIONS.register("legacy_cloner_and_pather_convert", () -> NpcItemGameTests::legacyClonerAndPatherConvert);
+        FUNCTIONS.register("legacy_mailbox_type_and_bench_kept", () -> NpcItemGameTests::legacyMailboxTypeAndBenchKept);
+        FUNCTIONS.register("unconvertible_tag_keeps_stack", () -> NpcItemGameTests::unconvertibleTagKeepsStack);
+        FUNCTIONS.register("legacy_items_survive_mail_import", () -> NpcItemGameTests::legacyItemsSurviveMailImport);
+        FUNCTIONS.register("soulstone_newer_data_version_is_current", () -> NpcItemGameTests::soulstoneNewerDataVersionIsCurrent);
+        FUNCTIONS.register("legacy_soulstone_with_unreadable_entity_releases_nothing",
+                () -> NpcItemGameTests::legacyStoneWithUnreadableEntity);
     }
 
     private NpcItemGameTests() {}
@@ -723,17 +735,23 @@ public final class NpcItemGameTests {
         h.succeed();
     }
 
-    private static void clonerLegacyEmbeddedKeepsSettings(GameTestHelper h) {
+    private static void clonerLegacyEmbeddedSpawns(GameTestHelper h) {
         var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
         ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtClonerEP", messages::add);
         try {
+            net.minecraft.nbt.CompoundTag legacy = legacyNpcEntity();
+            legacy.putString("Name", "GtClonerLegacy");
             var settings = new noppes.npcs.items.ClonerSettings("GtClonerLegacy", 0, false,
-                    java.util.Optional.of(npcData(h, "GtClonerLegacy")), 1343);
+                    java.util.Optional.of(legacy), 1343);
             ItemStack stack = clonerIn(player, settings);
             player.setShiftKeyDown(true);
             clickBlock(player, stack, h.absolutePos(new BlockPos(12, 0, 6)));
-            h.assertTrue(npcsNamed(h, "GtClonerLegacy").isEmpty(), "legacy payload is not spawned until task 9");
+            var spawned = npcsNamed(h, "GtClonerLegacy");
+            h.assertValueEqual(1, spawned.size(), "the 1.12.2 payload is upgraded and spawned: " + messages);
+            h.assertValueEqual(Items.IRON_SWORD, spawned.get(0).getItemBySlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND)
+                    .getItem(), "its held item is upgraded");
             h.assertValueEqual(settings, stack.get(NpcComponents.CLONER_SETTINGS.get()), "settings unchanged");
+            discardNamed(h, "GtClonerLegacy");
         } finally {
             NpcStoryGameTests.removePlayer(h, player);
         }
@@ -860,6 +878,227 @@ public final class NpcItemGameTests {
         h.assertTrue(result instanceof net.minecraft.world.InteractionResult.Success success
                 && success.swingSource() == net.minecraft.world.InteractionResult.SwingSource.NONE,
                 "right-click does not swing: " + result);
+        h.succeed();
+    }
+
+    // ---- 1.12.2 item tags to components (Task 9)
+
+    private static final String LEGACY_FIXTURE = "/data/customnpcs/gametest_fixture/items/";
+    private static final int STONE_PIG = 0;
+    private static final int STONE_NPC = 1;
+    private static final int CLONER = 2;
+    private static final int PATHER = 3;
+    private static final int MAILBOX = 4;
+    private static final int BENCH = 5;
+    private static final int STONE_BROKEN = 6;
+
+    private static net.minecraft.nbt.CompoundTag legacyFixture(String name) {
+        try (java.io.InputStream in = NpcItemGameTests.class.getResourceAsStream(LEGACY_FIXTURE + name)) {
+            if (in == null) {
+                throw new IllegalStateException("missing fixture " + name);
+            }
+            return noppes.npcs.clone.CloneText.parse(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException | noppes.npcs.clone.CloneText.ParseException e) {
+            throw new IllegalStateException("bad fixture " + name, e);
+        }
+    }
+
+    /** The 1.12.2 NPC held by the fixture's NPC soulstone, as 1.12.2 wrote it. */
+    private static net.minecraft.nbt.CompoundTag legacyNpcEntity() {
+        return legacyFixture("legacy_stones.json").getListOrEmpty("Items").getCompoundOrEmpty(STONE_NPC)
+                .getCompoundOrEmpty("tag").getCompoundOrEmpty("Entity");
+    }
+
+    /** Fixture item {@code index} after {@code LegacyItems.fixList} (as every import path runs it), as a stack. */
+    private static ItemStack legacyStack(GameTestHelper h, int index, java.util.List<String> notes) {
+        net.minecraft.nbt.ListTag items = legacyFixture("legacy_stones.json").getListOrEmpty("Items");
+        new noppes.npcs.util.LegacyItems(h.getLevel().registryAccess()).fixList(items, "gt", notes);
+        h.assertValueEqual(7, items.size(), "no fixture item dropped");
+        return ItemStack.CODEC.parse(h.getLevel().registryAccess().createSerializationContext(
+                net.minecraft.nbt.NbtOps.INSTANCE), items.getCompoundOrEmpty(index)).getOrThrow();
+    }
+
+    private static void legacySoulstoneBecomesComponent(GameTestHelper h) {
+        ItemStack stone = legacyStack(h, STONE_PIG, new java.util.ArrayList<>());
+        h.assertTrue(stone.is(NpcItems.SOULSTONE_FILLED.get()), "a filled soulstone");
+        var data = stone.get(NpcComponents.SOULSTONE.get());
+        h.assertTrue(data != null, "has the soulstone component");
+        h.assertValueEqual(1343, data.dataVersion(), "marked 1.12.2 data");
+        h.assertValueEqual("entity.Pig.name", data.name(), "name");
+        h.assertValueEqual(java.util.Optional.of("Porky"), data.displayName(), "display name");
+        h.assertValueEqual(java.util.Optional.of("gui.health,:,10"), data.extraText(), "extra text");
+        h.assertTrue(stone.get(DataComponents.CUSTOM_DATA) == null, "no custom_data left");
+        var released = ItemSoulstoneFilled.release(null, stone, h.getLevel(), h.absolutePos(new BlockPos(18, 1, 10)));
+        try {
+            h.assertTrue(released instanceof net.minecraft.world.entity.animal.pig.Pig, "a pig is released");
+            h.assertValueEqual("Porky", released.getCustomName() == null ? "" : released.getCustomName().getString(),
+                    "1.12.2 plain-string CustomName upgraded");
+            h.assertValueEqual(10f, ((net.minecraft.world.entity.LivingEntity) released).getHealth(), "health");
+            h.assertTrue(((net.minecraft.world.entity.LivingEntity) released)
+                    .getItemBySlot(net.minecraft.world.entity.EquipmentSlot.SADDLE).is(Items.SADDLE),
+                    "the 1.12.2 Saddle flag became the saddle equipment");
+        } finally {
+            if (released != null) {
+                released.discard();
+            }
+        }
+        h.succeed();
+    }
+
+    private static void legacyNpcSoulstoneReleases(GameTestHelper h) {
+        ItemStack stone = legacyStack(h, STONE_NPC, new java.util.ArrayList<>());
+        h.assertTrue(stone.get(NpcComponents.SOULSTONE.get()) != null, "has the soulstone component");
+        var released = ItemSoulstoneFilled.release(null, stone, h.getLevel(), h.absolutePos(new BlockPos(18, 1, 10)));
+        try {
+            h.assertTrue(released instanceof noppes.npcs.entity.EntityCustomNpc, "an NPC is released");
+            var npc = (noppes.npcs.entity.EntityCustomNpc) released;
+            h.assertValueEqual("Stone Keeper", npc.display.getName(), "its 1.12.2 name");
+            var sword = npc.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND);
+            h.assertValueEqual(Items.IRON_SWORD, sword.getItem(), "its upgraded held item");
+            h.assertValueEqual(10, sword.getDamageValue(), "the sword's 1.12.2 Damage");
+        } finally {
+            if (released != null) {
+                released.discard();
+            }
+        }
+        h.succeed();
+    }
+
+    private static void legacyClonerAndPatherConvert(GameTestHelper h) {
+        ItemStack cloner = legacyStack(h, CLONER, new java.util.ArrayList<>());
+        var settings = cloner.get(NpcComponents.CLONER_SETTINGS.get());
+        h.assertTrue(settings != null, "cloner_settings");
+        h.assertValueEqual("GtLegacyCloneName", settings.name(), "name");
+        h.assertValueEqual(3, settings.tab(), "tab");
+        h.assertTrue(settings.serverClone(), "serverClone");
+        h.assertTrue(settings.entityNbt().isEmpty(), "no embedded entity");
+        h.assertTrue(cloner.get(DataComponents.CUSTOM_DATA) == null, "cloner custom_data moved");
+
+        ItemStack pather = legacyStack(h, PATHER, new java.util.ArrayList<>());
+        var target = pather.get(NpcComponents.PATHER_TARGET.get());
+        h.assertTrue(target != null, "pather_target");
+        h.assertValueEqual(new java.util.UUID(1234567890123456789L, -987654321987654321L), target.npc(), "uuid from Most/Least");
+        h.assertValueEqual(net.minecraft.world.level.Level.NETHER, target.level(), "NPCDIM -1 is the nether");
+        h.assertTrue(pather.get(DataComponents.CUSTOM_DATA) == null, "pather custom_data moved (NPCID dropped)");
+        h.succeed();
+    }
+
+    private static void legacyMailboxTypeAndBenchKept(GameTestHelper h) {
+        ItemStack mailbox = legacyStack(h, MAILBOX, new java.util.ArrayList<>());
+        h.assertTrue(mailbox.is(NpcBlocks.MAILBOX_ITEM.get()), "a mailbox item");
+        ItemStack bench = legacyStack(h, BENCH, new java.util.ArrayList<>());
+        h.assertTrue(bench.is(NpcBlocks.CARPENTRY_BENCH_ITEM.get()) && bench.getCount() == 1, "the bench loads");
+
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyMailboxP");
+        BlockPos floor = new BlockPos(12, 1, 12);
+        BlockPos pos = floor.above();
+        try {
+            h.setBlock(floor, Blocks.STONE.defaultBlockState());
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, mailbox);
+            clickBlock(player, mailbox, h.absolutePos(floor));
+            BlockState placed = h.getBlockState(pos);
+            h.assertTrue(placed.is(NpcBlocks.MAILBOX.get()), "mailbox placed");
+            h.assertValueEqual(2, placed.getValue(BlockMailbox.TYPE), "type 2 from Damage 2");
+        } finally {
+            h.setBlock(pos, Blocks.AIR.defaultBlockState());
+            h.setBlock(floor, Blocks.AIR.defaultBlockState());
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void unconvertibleTagKeepsStack(GameTestHelper h) {
+        var notes = new java.util.ArrayList<String>();
+        ItemStack stone = legacyStack(h, STONE_BROKEN, notes);
+        h.assertTrue(stone.is(NpcItems.SOULSTONE_FILLED.get()), "still a filled soulstone");
+        h.assertTrue(stone.get(NpcComponents.SOULSTONE.get()) == null, "no component");
+        var custom = stone.get(DataComponents.CUSTOM_DATA);
+        h.assertTrue(custom != null && custom.copyTag().getStringOr("Entity", "").equals("broken"),
+                "the tag stays in custom_data");
+        h.assertValueEqual(1, notes.size(), "noted once: " + notes);
+        h.assertTrue(notes.get(0).contains("npcsoulstonefilled") || notes.get(0).contains("soulstone"), "names the item: " + notes);
+        h.succeed();
+    }
+
+    private static void legacyItemsSurviveMailImport(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "legacy_items_survive_mail_import");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtStoneMailer");
+        try {
+            Path file = root.resolve("playerdata").resolve(player.getUUID().toString()).resolve("Legacy.json");
+            Files.createDirectories(file.getParent());
+            try (java.io.InputStream in = NpcItemGameTests.class.getResourceAsStream(LEGACY_FIXTURE + "legacy_stone_mail.json")) {
+                Files.write(file, in.readAllBytes());
+            }
+            h.assertTrue(noppes.npcs.quest.LegacyPlayerImport.importIfNew(player, root.resolve("playerdata")), "imported");
+            var mail = player.getData(noppes.npcs.registry.NpcAttachments.MAIL_DATA).mails().stream()
+                    .filter(m -> m.subject().equals("GtStoneLetter")).findFirst().orElse(null);
+            h.assertTrue(mail != null, "the letter is imported");
+            h.assertValueEqual(1, mail.items().size(), "its item kept");
+            var held = mail.items().getCompoundOrEmpty(0);
+            ItemStack stack = ItemStack.CODEC.parse(h.getLevel().registryAccess().createSerializationContext(
+                    net.minecraft.nbt.NbtOps.INSTANCE), held).getOrThrow();
+            var data = stack.get(NpcComponents.SOULSTONE.get());
+            h.assertTrue(data != null, "the mailed stone has the soulstone component: " + held);
+            h.assertValueEqual(1343, data.dataVersion(), "marked 1.12.2 data");
+            h.assertTrue(stack.get(DataComponents.CUSTOM_DATA) == null, "no custom_data left");
+            h.succeed();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    /** A stone written at a later data version holds current-format data: the 1.12.2 upgrade must not touch it. */
+    private static void soulstoneNewerDataVersionIsCurrent(GameTestHelper h) {
+        var npc = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(), new BlockPos(2, 1, 2));
+        npc.display.setName("GtNewerStone");
+        var drop = new noppes.npcs.entity.data.DropSet();
+        drop.item = new ItemStack(Items.OAK_LOG, 3);
+        npc.inventory.drops.add(drop);
+        var out = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                net.minecraft.util.ProblemReporter.DISCARDING, h.getLevel().registryAccess());
+        npc.saveWithoutId(out);
+        npc.discard();
+        var tag = out.buildResult();
+        tag.putString("id", "customnpcs:customnpc");
+        noppes.npcs.clone.CloneStore.cleanTags(tag);
+        int later = net.minecraft.SharedConstants.getCurrentVersion().dataVersion().version() + 5;
+        ItemStack stone = new ItemStack(NpcItems.SOULSTONE_FILLED.get());
+        stone.set(NpcComponents.SOULSTONE.get(), new noppes.npcs.items.SoulstoneData(tag, later,
+                "entity.customnpcs.customnpc.name", java.util.Optional.empty(), java.util.Optional.empty()));
+        var released = ItemSoulstoneFilled.release(null, stone, h.getLevel(), h.absolutePos(new BlockPos(18, 1, 10)));
+        try {
+            h.assertTrue(released instanceof noppes.npcs.entity.EntityCustomNpc, "a stone from a later data version is read as current");
+            var drops = ((noppes.npcs.entity.EntityCustomNpc) released).inventory.drops;
+            h.assertValueEqual(1, drops.size(), "its drop");
+            h.assertValueEqual(3, drops.get(0).item.getCount(),
+                    "its current-format data was not run through the 1.12.2 upgrade");
+        } finally {
+            if (released != null) {
+                released.discard();
+            }
+        }
+        h.succeed();
+    }
+
+    private static void legacyStoneWithUnreadableEntity(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtBrokenStoneP", messages::add);
+        try {
+            var broken = new net.minecraft.nbt.CompoundTag();
+            broken.putString("id", "othermod:gadget");
+            ItemStack stone = new ItemStack(NpcItems.SOULSTONE_FILLED.get());
+            stone.set(NpcComponents.SOULSTONE.get(), new noppes.npcs.items.SoulstoneData(broken, 1343,
+                    "entity.othermod.gadget", java.util.Optional.empty(), java.util.Optional.empty()));
+            var released = ItemSoulstoneFilled.release(player, stone, h.getLevel(), h.absolutePos(new BlockPos(18, 1, 10)));
+            h.assertTrue(released == null, "an unknown 1.12.2 entity releases nothing");
+            h.assertValueEqual(1L, messageCount(messages, "error.failedToSpawn"), "the player is told");
+            h.assertTrue(!stone.isEmpty() && stone.get(NpcComponents.SOULSTONE.get()) != null, "the stone is kept");
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
         h.succeed();
     }
 

@@ -1,0 +1,39 @@
+{
+	"PlayerName": "GtStoneMailer",
+	"UUID": "0d4c7e1b-8a2f-4b6d-9c3e-5f1a2b7d8e90",
+	"MailData": [
+		{
+			"Subject": "GtStoneLetter",
+			"Sender": "Postmaster",
+			"Message": {
+				"pages": [
+					"A pig for you"
+				]
+			},
+			"BeenRead": 0b,
+			"Returned": 0b,
+			"TimeWillCome": 1500000200000L,
+			"TimeWhenReceived": 1500000000000L,
+			"MailQuest": -1,
+			"MailItems": [
+				{
+					"Slot": 0b,
+					"id": "customnpcs:npcsoulstonefilled",
+					"Count": 1b,
+					"Damage": 0s,
+					"tag": {
+						"Entity": {
+							"id": "minecraft:pig",
+							"Health": 10.0f,
+							"CustomName": "Mailed Porky"
+						},
+						"Name": "entity.Pig.name"
+					}
+				}
+			],
+			"Money": 0,
+			"Donat": 0,
+			"Ransom": 0
+		}
+	]
+}
