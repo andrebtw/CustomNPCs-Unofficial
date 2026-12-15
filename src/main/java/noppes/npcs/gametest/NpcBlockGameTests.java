@@ -85,6 +85,8 @@ public final class NpcBlockGameTests {
         FUNCTIONS.register("border_copies_adjacent_settings", () -> NpcBlockGameTests::borderCopiesAdjacent);
         FUNCTIONS.register("border_adjacent_search_prefers_faces", () -> NpcBlockGameTests::borderPrefersFaces);
         FUNCTIONS.register("border_rotation_from_data", () -> NpcBlockGameTests::borderRotationFromData);
+        // Loads a 1.12.2 quest into the shared registry: the story reload environment runs it alone.
+        NpcStoryGameTests.RELOAD.register("exit_waypoint_border_story", () -> NpcBlockGameTests::exitWaypointBorderStory);
         FUNCTIONS.register("border_data_round_trips", () -> NpcBlockGameTests::borderDataRoundTrips);
     }
 
@@ -1128,5 +1130,111 @@ public final class NpcBlockGameTests {
         h.assertValueEqual("availability.areaNotAvailable", defaults.getStringOr("BorderMessage", ""), "default message");
         h.assertFalse(defaults.getBooleanOr("Bordercreative", true), "default not creative");
         h.succeed();
+    }
+
+    // ---- exit test ----
+
+    private static final int EXIT_QUEST_ID = 9101;
+
+    /** Availability needing quest {@link #EXIT_QUEST_ID} finished (After) and admitting only {@code owner}. */
+    private static CompoundTag exitAvailability(String owner) {
+        CompoundTag c = holder("AvailabilityQuests", entry("ID", EXIT_QUEST_ID, "Availability", 1));
+        ListTag names = new ListTag();
+        names.add(entry("Name", owner, "Availability", 0));
+        c.put("AvailabilityPlayerNames", names);
+        return c;
+    }
+
+    private static void exitWaypointBorderStory(GameTestHelper h) {
+        String category = "GtExitTownQ";
+        var quests = NpcStoryGameTests.quests(h);
+        List<Component> messages = new ArrayList<>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtExitP", messages::add);
+        player.snapTo(h.absoluteVec(new Vec3(16.5d, 2.0d, 16.5d)));
+        BlockPos waypointPos = new BlockPos(22, 1, 16);
+        BlockPos redstonePos = new BlockPos(10, 1, 16);
+        BlockPos lampPos = new BlockPos(9, 1, 16);
+        Runnable cleanup = () -> {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(quests.root().resolve(category));
+            quests.load(h.getLevel().registryAccess());
+        };
+        try {
+            NpcStoryGameTests.copyFixture("quests/Exit Town/9101.json",
+                    quests.root().resolve(category).resolve("9101.json"));
+            quests.load(h.getLevel().registryAccess());
+            Quest q = quests.get(EXIT_QUEST_ID);
+            h.assertTrue(q != null && q.title().equals("Exit Town"), "the 1.12.2 quest file loaded");
+            h.assertValueEqual(EnumQuestTask.LOCATION, q.objectives().get(0).type, "a LOCATION objective");
+            h.assertValueEqual(PlayerQuests.StartResult.STARTED, PlayerQuests.start(player, q, false), "start");
+
+            CompoundTag borderData = new CompoundTag();
+            borderData.put("BorderAvailability", exitAvailability("GtExitP"));
+            border(h, 0, borderData);
+            h.setBlock(lampPos, Blocks.REDSTONE_LAMP);
+            h.setBlock(redstonePos, NpcBlocks.REDSTONE.get().defaultBlockState());
+            ((TileRedstoneBlock) h.getBlockEntity(redstonePos, TileRedstoneBlock.class)).loadWithComponents(
+                    TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(),
+                            exitAvailability("GtExitP")));
+            h.setBlock(waypointPos, NpcBlocks.WAYPOINT.get());
+            CompoundTag waypointData = new CompoundTag();
+            waypointData.putString("LocationName", "GtExitTown");
+            waypointData.putInt("LocationRange", 3);
+            ((TileWaypoint) h.getBlockEntity(waypointPos, TileWaypoint.class)).loadWithComponents(
+                    TagValueInput.create(ProblemReporter.DISCARDING, h.getLevel().registryAccess(), waypointData));
+
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertTrue(at(h, player, 16.5d, 2.0d, 15.5d), "turned back by the border: " + player.position());
+                    h.assertTrue(turnedBack(messages), "the border said so");
+                    h.assertFalse(h.getBlockState(redstonePos).getValue(BlockNpcRedstone.ACTIVE),
+                            "the redstone block stays off before the quest is done");
+                    h.assertFalse(player.getData(NpcAttachments.QUEST_DATA).isFinished(q.id), "quest not finished yet");
+                    player.snapTo(h.absoluteVec(new Vec3(22.5d, 1.0d, 18.5d)));
+                    h.runAfterDelay(30, () -> {
+                        try {
+                            h.assertTrue(player.getData(NpcAttachments.QUEST_DATA).isFinished(q.id),
+                                    "the waypoint finished the Instant quest");
+                            messages.clear();
+                            player.snapTo(h.absoluteVec(new Vec3(16.5d, 2.0d, 16.5d)));
+                            h.runAfterDelay(40, () -> {
+                                try {
+                                    h.assertTrue(at(h, player, 16.5d, 2.0d, 16.5d),
+                                            "the border lets the finished player stay: " + player.position());
+                                    h.assertFalse(turnedBack(messages), "no turn-back message");
+                                    h.assertTrue(h.getBlockState(redstonePos).getValue(BlockNpcRedstone.ACTIVE),
+                                            "the redstone block switched on");
+                                    h.assertTrue(h.getBlockState(lampPos).getValue(RedstoneLampBlock.LIT), "the lamp lit");
+                                    var stone = NpcItemGameTests.legacyStack(h, NpcItemGameTests.STONE_PIG,
+                                            new ArrayList<>());
+                                    var pig = noppes.npcs.items.ItemSoulstoneFilled.release(null, stone, h.getLevel(),
+                                            h.absolutePos(new BlockPos(18, 1, 10)));
+                                    try {
+                                        h.assertTrue(pig instanceof net.minecraft.world.entity.animal.pig.Pig,
+                                                "the 1.12.2 pig soulstone released a pig");
+                                    } finally {
+                                        if (pig != null) {
+                                            pig.discard();
+                                        }
+                                    }
+                                    h.succeed();
+                                } finally {
+                                    cleanup.run();
+                                }
+                            });
+                        } catch (RuntimeException e) {
+                            cleanup.run();
+                            throw e;
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    cleanup.run();
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            cleanup.run();
+            throw e;
+        }
     }
 }

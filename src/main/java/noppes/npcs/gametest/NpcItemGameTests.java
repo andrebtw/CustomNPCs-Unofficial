@@ -885,7 +885,7 @@ public final class NpcItemGameTests {
     // ---- 1.12.2 item tags to components (Task 9)
 
     private static final String LEGACY_FIXTURE = "/data/customnpcs/gametest_fixture/items/";
-    private static final int STONE_PIG = 0;
+    static final int STONE_PIG = 0;
     private static final int STONE_NPC = 1;
     private static final int CLONER = 2;
     private static final int PATHER = 3;
@@ -912,7 +912,7 @@ public final class NpcItemGameTests {
     }
 
     /** Fixture item {@code index} after {@code LegacyItems.fixList} (as every import path runs it), as a stack. */
-    private static ItemStack legacyStack(GameTestHelper h, int index, java.util.List<String> notes) {
+    static ItemStack legacyStack(GameTestHelper h, int index, java.util.List<String> notes) {
         net.minecraft.nbt.ListTag items = legacyFixture("legacy_stones.json").getListOrEmpty("Items");
         new noppes.npcs.util.LegacyItems(h.getLevel().registryAccess()).fixList(items, "gt", notes);
         h.assertValueEqual(8, items.size(), "no fixture item dropped");

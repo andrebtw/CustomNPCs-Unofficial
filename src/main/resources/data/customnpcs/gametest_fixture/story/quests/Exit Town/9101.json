@@ -1,0 +1,77 @@
+{
+	"Id": 9101,
+	"ModRev": 18,
+	"Title": "Exit Town",
+	"Text": "Kill two zombies near the mine.",
+	"CompleteText": "The miners can sleep again.",
+	"NextQuestId": -1,
+	"RewardExp": 0,
+	"QuestCommand": "",
+	"QuestCompletion": 1,
+	"QuestRepeat": 0,
+	"QuestTasksColor": 16777215,
+	"Tasks": [
+		{
+			"Type": 3,
+			"SetPointOnMiniMap": 0b,
+			"CompassData": {
+				"Pos": [I;0,0,0],
+				"Dimension": 0,
+				"RegionID": -1,
+				"Range": 5,
+				"Color": 16777215,
+				"EntityName": "",
+				"EntityClass": ""
+			},
+			"Progress": 1,
+			"TargetName": "GtExitTown",
+			"TargetPart": 0b,
+			"TargetTitle": 0b,
+			"NotShowLogEntity": 0b
+		}
+	],
+	"QuestFactionPoints": {
+		"FactionOptions": [
+		]
+	},
+	"QuestMail": {
+		"Subject": "",
+		"Sender": "",
+		"Message": {
+		},
+		"BeenRead": 0b,
+		"Returned": 0b,
+		"TimeWillCome": 0L,
+		"TimeWhenReceived": 0L,
+		"MailQuest": -1,
+		"MailItems": [
+		],
+		"Money": 0,
+		"Donat": 0,
+		"Ransom": 0
+	},
+	"NextQuestTitle": "",
+	"RewardMoney": 0,
+	"RewardDonat": 0,
+	"QuestIcon": "customnpcs:textures/quest/icon/q_0.png",
+	"RewardType": 0,
+	"QuestLevel": 0,
+	"Cancelable": 1b,
+	"ShowProgressInChat": 1b,
+	"ShowProgressInWindow": 1b,
+	"ShowRewardText": 1b,
+	"ExtraButtonText": "",
+	"ExtraButton": 0,
+	"AddRewardText": "",
+	"Step": 0,
+	"ForgetDialogues": [I;],
+	"ForgetQuests": [I;],
+	"CompleterPosDimension": 0,
+	"CompleterPos": 0L,
+	"CompleterUUIDMost": 5179813591227927050L,
+	"CompleterUUIDLeast": -8414337640519187573L,
+	"CompleterName": "",
+	"CompleterIsStrict": 0b,
+	"CompleterNpc": {
+	}
+}
