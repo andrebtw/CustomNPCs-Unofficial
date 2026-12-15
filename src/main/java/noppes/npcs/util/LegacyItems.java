@@ -243,8 +243,8 @@ public final class LegacyItems {
             return;
         }
         if (!(custom.get("NPCUUIDMost") instanceof NumericTag most && custom.get("NPCUUIDLeast") instanceof NumericTag least)) {
-            // 1.12.2 pointed the pather at the NPC's runtime id, which means nothing after a restart: no target
-            moveWithoutComponent(fixed, custom, "NPCID", "NPCDIM", "NPCUUIDMost", "NPCUUIDLeast");
+            // 1.12.2 always writes the UUID pair with NPCID and NPCDIM, so a missing or malformed pair is damaged data
+            note(notes, where, "pather");
             return;
         }
         // 1.12.2 dimension ids; an absent NPCDIM is the overworld, as 1.12.2 read it
@@ -267,14 +267,5 @@ public final class LegacyItems {
         }
         moveToComponent(fixed, custom, "customnpcs:pather_target", component, "NPCID", "NPCDIM", "NPCUUIDMost",
                 "NPCUUIDLeast");
-    }
-
-    private static void moveWithoutComponent(CompoundTag fixed, CompoundTag custom, String... keys) {
-        for (String key : keys) {
-            custom.remove(key);
-        }
-        if (custom.isEmpty()) {
-            components(fixed).remove(CUSTOM_DATA);
-        }
     }
 }

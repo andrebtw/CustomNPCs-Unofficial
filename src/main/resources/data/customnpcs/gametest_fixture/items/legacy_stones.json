@@ -144,6 +144,15 @@
 				"Entity": "broken",
 				"Name": "entity.Pig.name"
 			}
+		},
+		{
+			"id": "customnpcs:npcmovingpath",
+			"Count": 1b,
+			"Damage": 0s,
+			"tag": {
+				"NPCDIM": 0,
+				"NPCID": 9
+			}
 		}
 	]
 }

@@ -74,6 +74,7 @@ public final class NpcItemGameTests {
         FUNCTIONS.register("legacy_cloner_and_pather_convert", () -> NpcItemGameTests::legacyClonerAndPatherConvert);
         FUNCTIONS.register("legacy_mailbox_type_and_bench_kept", () -> NpcItemGameTests::legacyMailboxTypeAndBenchKept);
         FUNCTIONS.register("unconvertible_tag_keeps_stack", () -> NpcItemGameTests::unconvertibleTagKeepsStack);
+        FUNCTIONS.register("pather_without_uuid_keeps_tag_and_notes", () -> NpcItemGameTests::patherWithoutUuidKeepsTag);
         FUNCTIONS.register("legacy_items_survive_mail_import", () -> NpcItemGameTests::legacyItemsSurviveMailImport);
         FUNCTIONS.register("soulstone_newer_data_version_is_current", () -> NpcItemGameTests::soulstoneNewerDataVersionIsCurrent);
         FUNCTIONS.register("legacy_soulstone_with_unreadable_entity_releases_nothing",
@@ -891,6 +892,7 @@ public final class NpcItemGameTests {
     private static final int MAILBOX = 4;
     private static final int BENCH = 5;
     private static final int STONE_BROKEN = 6;
+    private static final int PATHER_NO_UUID = 7;
 
     private static net.minecraft.nbt.CompoundTag legacyFixture(String name) {
         try (java.io.InputStream in = NpcItemGameTests.class.getResourceAsStream(LEGACY_FIXTURE + name)) {
@@ -913,7 +915,7 @@ public final class NpcItemGameTests {
     private static ItemStack legacyStack(GameTestHelper h, int index, java.util.List<String> notes) {
         net.minecraft.nbt.ListTag items = legacyFixture("legacy_stones.json").getListOrEmpty("Items");
         new noppes.npcs.util.LegacyItems(h.getLevel().registryAccess()).fixList(items, "gt", notes);
-        h.assertValueEqual(7, items.size(), "no fixture item dropped");
+        h.assertValueEqual(8, items.size(), "no fixture item dropped");
         return ItemStack.CODEC.parse(h.getLevel().registryAccess().createSerializationContext(
                 net.minecraft.nbt.NbtOps.INSTANCE), items.getCompoundOrEmpty(index)).getOrThrow();
     }
@@ -1015,8 +1017,21 @@ public final class NpcItemGameTests {
         var custom = stone.get(DataComponents.CUSTOM_DATA);
         h.assertTrue(custom != null && custom.copyTag().getStringOr("Entity", "").equals("broken"),
                 "the tag stays in custom_data");
-        h.assertValueEqual(1, notes.size(), "noted once: " + notes);
-        h.assertTrue(notes.get(0).contains("npcsoulstonefilled") || notes.get(0).contains("soulstone"), "names the item: " + notes);
+        h.assertValueEqual(1L, notes.stream().filter(n -> n.contains("entry " + STONE_BROKEN + ":") && n.contains("soulstone")).count(),
+                "this stone noted once: " + notes);
+        h.succeed();
+    }
+
+    private static void patherWithoutUuidKeepsTag(GameTestHelper h) {
+        var notes = new java.util.ArrayList<String>();
+        ItemStack pather = legacyStack(h, PATHER_NO_UUID, notes);
+        h.assertTrue(pather.is(NpcItems.MOVING_PATH.get()), "the pather survives");
+        h.assertTrue(pather.get(NpcComponents.PATHER_TARGET.get()) == null, "no target");
+        var custom = pather.get(DataComponents.CUSTOM_DATA);
+        h.assertTrue(custom != null && custom.copyTag().getIntOr("NPCID", -1) == 9
+                && custom.copyTag().contains("NPCDIM"), "the 1.12.2 keys stay in custom_data");
+        h.assertValueEqual(1L, notes.stream().filter(n -> n.contains("entry " + PATHER_NO_UUID + ":") && n.contains("pather")).count(),
+                "this pather noted once: " + notes);
         h.succeed();
     }
 
