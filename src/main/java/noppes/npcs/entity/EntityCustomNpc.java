@@ -78,6 +78,7 @@ import java.util.List;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import noppes.npcs.items.ItemNpcMovingPath;
+import noppes.npcs.items.NpcItemRules;
 import noppes.npcs.registry.NpcItems;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
@@ -1024,8 +1025,10 @@ public class EntityCustomNpc extends PathfinderMob {
                     }
                 } else if (tool) {
                     // 1.12.2: the tools take the click; the NPC drops its target and neither stops nor looks.
-                    dropTarget();
-                    setLastHurtMob(null);
+                    if (NpcItemRules.isGamemaster(player)) {
+                        dropTarget();
+                        setLastHurtMob(null);
+                    }
                     if (pather && player instanceof ServerPlayer serverPlayer) {
                         ItemNpcMovingPath.register(this, held, serverPlayer);
                     }

@@ -46,6 +46,10 @@ public final class NpcItemGameTests {
         FUNCTIONS.register("redstone_block_signal_follows_active", () -> NpcItemGameTests::redstoneBlockSignalFollowsActive);
         FUNCTIONS.register("store_animal_gives_filled_stone", () -> NpcItemGameTests::storeAnimalGivesFilledStone);
         FUNCTIONS.register("store_refuses_player_and_npc", () -> NpcItemGameTests::storeRefusesPlayerAndNpc);
+        FUNCTIONS.register("store_refuses_someone_elses_pet", () -> NpcItemGameTests::storeRefusesSomeoneElsesPet);
+        FUNCTIONS.register("tool_click_drops_target_only_for_gamemaster", () -> NpcItemGameTests::toolClickDropsTargetOnlyForGamemaster);
+        FUNCTIONS.register("teleporter_denies_block_use", () -> NpcItemGameTests::teleporterDeniesBlockUse);
+        FUNCTIONS.register("legacy_stone_without_entity_is_noted", () -> NpcItemGameTests::legacyStoneWithoutEntityIsNoted);
         FUNCTIONS.register("store_twice_gives_one_stone", () -> NpcItemGameTests::storeTwiceGivesOneStone);
         FUNCTIONS.register("store_leaves_rider_out", () -> NpcItemGameTests::storeLeavesRiderOut);
         FUNCTIONS.register("store_through_interact_event", () -> NpcItemGameTests::storeThroughInteractEvent);
@@ -265,6 +269,42 @@ public final class NpcItemGameTests {
             npc.discard();
             NpcStoryGameTests.removePlayer(h, other);
             NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void storeRefusesSomeoneElsesPet(GameTestHelper h) {
+        var messages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer other = stoneHolder(h, "GtSoulPetOther", 3, messages);
+        var masterMessages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer master = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtSoulPetMaster", masterMessages::add);
+        master.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(NpcItems.SOULSTONE_EMPTY.get(), 1));
+        var ownerMessages = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer owner = stoneHolder(h, "GtSoulPetOwner", 2, ownerMessages);
+        var wolf = h.spawn(net.minecraft.world.entity.EntityType.WOLF, new BlockPos(20, 1, 6));
+        var cat = h.spawn(net.minecraft.world.entity.EntityType.CAT, new BlockPos(22, 1, 6));
+        try {
+            wolf.tame(owner);
+            cat.tame(owner);
+            for (ServerPlayer thief : new ServerPlayer[] {other, master}) {
+                var m = thief == other ? messages : masterMessages;
+                h.assertFalse(ItemSoulstoneEmpty.store(wolf, thief.getMainHandItem(), thief), "wolf refused for " + thief.getName().getString());
+                h.assertTrue(sent(m, "availability.permission"), "permission message");
+                m.clear();
+                h.assertFalse(ItemSoulstoneEmpty.store(cat, thief.getMainHandItem(), thief), "cat refused for " + thief.getName().getString());
+                h.assertFalse(wolf.isRemoved() || cat.isRemoved(), "the pets are still in the level");
+                h.assertValueEqual(0, count(thief, NpcItems.SOULSTONE_FILLED.get()), "nothing filled");
+            }
+            h.assertValueEqual(3, count(other, NpcItems.SOULSTONE_EMPTY.get()), "stones unchanged");
+            h.assertTrue(ItemSoulstoneEmpty.store(wolf, owner.getMainHandItem(), owner), "the owner stores the wolf");
+            h.assertTrue(ItemSoulstoneEmpty.store(cat, owner.getMainHandItem(), owner), "the owner stores the cat");
+            h.assertValueEqual(2, count(owner, NpcItems.SOULSTONE_FILLED.get()), "two stones");
+        } finally {
+            wolf.discard();
+            cat.discard();
+            NpcStoryGameTests.removePlayer(h, other);
+            NpcStoryGameTests.removePlayer(h, master);
+            NpcStoryGameTests.removePlayer(h, owner);
         }
         h.succeed();
     }
@@ -637,6 +677,30 @@ public final class NpcItemGameTests {
         h.succeed();
     }
 
+    private static void toolClickDropsTargetOnlyForGamemaster(GameTestHelper h) {
+        ServerPlayer plain = NpcCommandGameTests.survivalServerPlayer(h, "GtToolDropPlain");
+        ServerPlayer master = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtToolDropMaster", m -> {});
+        var zombie = h.spawn(net.minecraft.world.entity.EntityType.ZOMBIE, new BlockPos(14, 1, 10));
+        var npc = patherNpc(h, new BlockPos(16, 1, 4), "GtToolDropNpc");
+        try {
+            plain.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(NpcItems.MOB_CLONER.get()));
+            master.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(NpcItems.MOB_CLONER.get()));
+            npc.setTarget(zombie);
+            var result = npc.interact(plain, net.minecraft.world.InteractionHand.MAIN_HAND);
+            h.assertTrue(result.consumesAction(), "the click is still claimed: " + result);
+            h.assertTrue(npc.getTarget() == zombie, "a non-op's click leaves the target");
+            result = npc.interact(master, net.minecraft.world.InteractionHand.MAIN_HAND);
+            h.assertTrue(result.consumesAction(), "claimed for the op: " + result);
+            h.assertTrue(npc.getTarget() == null, "an op's click clears the target");
+        } finally {
+            npc.discard();
+            zombie.discard();
+            NpcStoryGameTests.removePlayer(h, plain);
+            NpcStoryGameTests.removePlayer(h, master);
+        }
+        h.succeed();
+    }
+
     // ---- mob cloner and teleporter ----
 
     private static net.minecraft.nbt.CompoundTag npcData(GameTestHelper h, String name) {
@@ -869,6 +933,27 @@ public final class NpcItemGameTests {
         h.succeed();
     }
 
+    private static void teleporterDeniesBlockUse(GameTestHelper h) {
+        ServerPlayer player = NpcCommandGameTests.gamemasterSurvivalPlayer(h, "GtTeleUseP", m -> {});
+        try {
+            var hit = new net.minecraft.world.phys.BlockHitResult(h.absoluteVec(new net.minecraft.world.phys.Vec3(16.5, 1, 16.5)),
+                    net.minecraft.core.Direction.UP, h.absolutePos(new BlockPos(16, 0, 16)), false);
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(NpcItems.TELEPORTER.get()));
+            var event = new net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock(player,
+                    net.minecraft.world.InteractionHand.MAIN_HAND, hit.getBlockPos(), hit);
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(event);
+            h.assertValueEqual(net.minecraft.util.TriState.FALSE, event.getUseBlock(), "the block is not used");
+            player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(Items.STICK));
+            var other = new net.neoforged.neoforge.event.entity.player.PlayerInteractEvent.RightClickBlock(player,
+                    net.minecraft.world.InteractionHand.MAIN_HAND, hit.getBlockPos(), hit);
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(other);
+            h.assertValueEqual(net.minecraft.util.TriState.DEFAULT, other.getUseBlock(), "any other item leaves it alone");
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
     private static void teleporterNeverBreaksBlocks(GameTestHelper h) {
         ItemStack stack = new ItemStack(NpcItems.TELEPORTER.get());
         BlockPos pos = h.absolutePos(new BlockPos(4, 0, 4));
@@ -926,7 +1011,7 @@ public final class NpcItemGameTests {
         var data = stone.get(NpcComponents.SOULSTONE.get());
         h.assertTrue(data != null, "has the soulstone component");
         h.assertValueEqual(1343, data.dataVersion(), "marked 1.12.2 data");
-        h.assertValueEqual("entity.Pig.name", data.name(), "name");
+        h.assertValueEqual("entity.minecraft.pig", data.name(), "the 1.12.2 name key is the pig's description id");
         h.assertValueEqual(java.util.Optional.of("Porky"), data.displayName(), "display name");
         h.assertValueEqual(java.util.Optional.of("gui.health,:,10"), data.extraText(), "extra text");
         h.assertTrue(stone.get(DataComponents.CUSTOM_DATA) == null, "no custom_data left");
@@ -944,6 +1029,31 @@ public final class NpcItemGameTests {
                 released.discard();
             }
         }
+        h.succeed();
+    }
+
+    private static void legacyStoneWithoutEntityIsNoted(GameTestHelper h) {
+        var tag = new net.minecraft.nbt.CompoundTag();
+        tag.putString("Name", "entity.Pig.name");
+        tag.putString("Extra", "kept");
+        var item = new net.minecraft.nbt.CompoundTag();
+        item.putString("id", "customnpcs:npcsoulstonefilled");
+        item.putByte("Count", (byte) 1);
+        item.putShort("Damage", (short) 0);
+        item.put("tag", tag);
+        var items = new net.minecraft.nbt.ListTag();
+        items.add(item);
+        var notes = new java.util.ArrayList<String>();
+        new noppes.npcs.util.LegacyItems(h.getLevel().registryAccess()).fixList(items, "gt", notes);
+        h.assertValueEqual(1, items.size(), "the stack is kept");
+        ItemStack stone = ItemStack.CODEC.parse(h.getLevel().registryAccess().createSerializationContext(
+                net.minecraft.nbt.NbtOps.INSTANCE), items.getCompoundOrEmpty(0)).getOrThrow();
+        h.assertTrue(stone.is(NpcItems.SOULSTONE_FILLED.get()), "still a filled soulstone");
+        var custom = stone.get(DataComponents.CUSTOM_DATA);
+        h.assertTrue(custom != null && custom.copyTag().getStringOr("Extra", "").equals("kept")
+                && custom.copyTag().contains("Name"), "its keys stay in custom_data");
+        h.assertValueEqual(1L, notes.stream().filter(n -> n.contains("entry 0:") && n.contains("soulstone")).count(),
+                "noted once: " + notes);
         h.succeed();
     }
 

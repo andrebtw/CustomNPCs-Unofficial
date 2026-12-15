@@ -68,12 +68,24 @@ public class BlockNpcRedstone extends Block implements EntityBlock {
     @Override
     protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
         super.onPlace(state, level, pos, oldState, movedByPiston);
-        level.updateNeighborsAt(pos, this, null);
+        updateNeighboursAround(level, pos, this);
+    }
+
+    /**
+     * Tells the block, its neighbours and the blocks around each neighbour that its power changed: it powers its
+     * neighbours strongly, so a solid block beside it passes the power on to the blocks behind it (1.12.2
+     * {@code onBlockAdded} did the same).
+     */
+    public static void updateNeighboursAround(Level level, BlockPos pos, Block block) {
+        level.updateNeighborsAt(pos, block, null);
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values()) {
+            level.updateNeighborsAt(pos.relative(direction), block, null);
+        }
     }
 
     @Override
     protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean movedByPiston) {
         super.affectNeighborsAfterRemoval(state, level, pos, movedByPiston);
-        level.updateNeighborsAt(pos, this, null);
+        updateNeighboursAround(level, pos, this);
     }
 }

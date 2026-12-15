@@ -70,6 +70,12 @@ public class ItemSoulstoneEmpty extends Item {
             player.sendSystemMessage(Component.translatable("availability.permission"));
             return false;
         }
+        if (target instanceof net.minecraft.world.entity.OwnableEntity pet && pet.getOwnerReference() != null
+                && !pet.getOwnerReference().getUUID().equals(player.getUUID()) && !(player.isCreative() && NpcItemRules.isGamemaster(player))) {
+            // A tamed animal belongs to its owner (ruling R11; 1.12.2 let anyone take it).
+            player.sendSystemMessage(Component.translatable("availability.permission"));
+            return false;
+        }
         TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, target.registryAccess());
         String id = target.getEncodeId();
         if (id == null) {

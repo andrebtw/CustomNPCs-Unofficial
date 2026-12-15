@@ -199,7 +199,12 @@ public final class LegacyItems {
     }
 
     private static void upgradeSoulstone(CompoundTag fixed, CompoundTag custom, String where, List<String> notes) {
-        if (custom == null || !custom.contains("Entity")) {
+        if (custom == null) {
+            return;
+        }
+        if (!custom.contains("Entity")) {
+            // a filled stone with nothing in it: the stack and its keys stay as they are
+            note(notes, where, "soulstone");
             return;
         }
         String[] keys = {"Entity", "Name", "DisplayName", "ExtraText", "DataVersion"};
@@ -212,11 +217,40 @@ public final class LegacyItems {
         if (!component.contains("DataVersion")) {
             component.putInt("DataVersion", LEGACY_DATA_VERSION);
         }
+        legacyTypeKey(custom).ifPresent(key -> component.putString("Name", key));
         if (SoulstoneData.CODEC.parse(NbtOps.INSTANCE, component).isError()) {
             note(notes, where, "soulstone");
             return;
         }
         moveToComponent(fixed, custom, "customnpcs:soulstone", component, keys);
+    }
+
+    /**
+     * A 1.12.2 stone's {@code Name} is a 1.12.2 translation key such as {@code entity.Pig.name}, which 1.21 does not
+     * translate: the description id of the entity type the stone's entity upgrades to, when that id resolves.
+     */
+    private static Optional<String> legacyTypeKey(CompoundTag custom) {
+        String name = custom.getStringOr("Name", "");
+        if (!name.startsWith("entity.") || !name.endsWith(".name") || !(custom.get("Entity") instanceof CompoundTag entity)) {
+            return Optional.empty();
+        }
+        String id = entity.getStringOr("id", "");
+        Optional<String> key = describe(id);
+        if (key.isEmpty() && !id.isEmpty()) {
+            // a 1.12.2 id such as "Pig": the fixer renames it
+            Tag renamed = DataFixers.getDataFixer().update(References.ENTITY_NAME,
+                    new Dynamic<>(NbtOps.INSTANCE, (Tag) net.minecraft.nbt.StringTag.valueOf(id)), LEGACY_DATA_VERSION,
+                    SharedConstants.getCurrentVersion().dataVersion().version()).getValue();
+            key = renamed.asString().flatMap(LegacyItems::describe);
+        }
+        return key;
+    }
+
+    private static Optional<String> describe(String id) {
+        net.minecraft.resources.Identifier identifier = net.minecraft.resources.Identifier.tryParse(id);
+        return identifier == null ? Optional.empty()
+                : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getOptional(identifier)
+                        .map(net.minecraft.world.entity.EntityType::getDescriptionId);
     }
 
     private static void upgradeCloner(CompoundTag fixed, CompoundTag custom, String where, List<String> notes) {

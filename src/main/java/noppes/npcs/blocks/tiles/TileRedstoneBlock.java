@@ -34,7 +34,7 @@ public class TileRedstoneBlock extends BlockEntity {
     /** Keys the entity writes itself or the game writes around it: never part of the kept root keys. */
     private static final Set<String> OWN_KEYS = Set.of("BlockOnRange", "BlockOffRange", "BlockIsDetailed",
             "BlockOnRangeX", "BlockOnRangeY", "BlockOnRangeZ", "BlockOffRangeX", "BlockOffRangeY", "BlockOffRangeZ",
-            "BlockActivated", "id", "x", "y", "z", "components", "neoforge:attachments");
+            "BlockActivated", "id", "x", "y", "z", "components", "neoforge:attachments", "NeoForgeData");
 
     private static final MapCodec<CompoundTag> ROOT = MapCodec.assumeMapUnsafe(CompoundTag.CODEC);
 
@@ -100,7 +100,9 @@ public class TileRedstoneBlock extends BlockEntity {
     private void setActive(Level level, BlockPos pos, BlockState state, boolean on) {
         activated = on;
         setChanged();
-        level.setBlock(pos, state.setValue(BlockNpcRedstone.ACTIVE, on), 3);
+        BlockState next = state.setValue(BlockNpcRedstone.ACTIVE, on);
+        level.setBlock(pos, next, 3);
+        BlockNpcRedstone.updateNeighboursAround(level, pos, next.getBlock());
     }
 
     public static void serverTick(Level level, BlockPos pos, BlockState state, TileRedstoneBlock tile) {

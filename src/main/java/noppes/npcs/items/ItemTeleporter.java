@@ -18,6 +18,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.util.TriState;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import noppes.npcs.registry.NpcItems;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
@@ -59,6 +62,16 @@ public class ItemTeleporter extends Item {
     @Override
     public InteractionResult useOn(UseOnContext ctx) {
         return InteractionResult.CONSUME;
+    }
+
+    /**
+     * With the teleporter in the main hand a right-click on a block does not use the block (1.12.2 cancelled it): a
+     * door that opened or a button that was pressed would make the client swing, and a swing jumps. Both sides.
+     */
+    public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
+        if (event.getHand() == InteractionHand.MAIN_HAND && event.getEntity().getMainHandItem().is(NpcItems.TELEPORTER.get())) {
+            event.setUseBlock(TriState.FALSE);
+        }
     }
 
     /** The teleporter never breaks blocks (1.12.2 cancelled {@code LeftClickBlock}). */

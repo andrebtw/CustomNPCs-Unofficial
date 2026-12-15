@@ -39,17 +39,21 @@ final class LegacyEntityData {
      */
     @Nullable
     static CompoundTag upgrade(CompoundTag entity, int version, String name, HolderLookup.Provider registries) {
-        CompoundTag named = entity.copy();
-        // 1.12.2 rewrote the mod's entity ids as "minecraft:customnpcs.customnpc" and "minecraft:customnpcs:customnpc"
-        named.getString("id").filter(id -> id.toLowerCase(Locale.ROOT).startsWith("minecraft:customnpcs"))
-                .ifPresent(id -> named.putString("id", id.substring("minecraft:".length())));
-        if (CloneStore.entityKind(named) != CloneStore.EntityKind.NOT_NPC) {
-            named.putString("id", "customnpcs:customnpc");
-            CompoundTag upgraded = LegacyCloneUpgrader.upgrade(named, name, registries);
-            CloneStore.cleanTags(upgraded);
-            return upgraded;
-        }
         int from = version > 0 ? version : LegacyItems.LEGACY_DATA_VERSION;
+        CompoundTag named = entity.copy();
+        // Only 1.12.2 data is cleaned by the clone upgrader; an NPC this port wrote at a later (older than current)
+        // version goes through the DataFixer from its own version like any other entity.
+        if (from <= LegacyItems.LEGACY_DATA_VERSION) {
+            // 1.12.2 rewrote the mod's entity ids as "minecraft:customnpcs.customnpc" and "minecraft:customnpcs:customnpc"
+            named.getString("id").filter(id -> id.toLowerCase(Locale.ROOT).startsWith("minecraft:customnpcs"))
+                    .ifPresent(id -> named.putString("id", id.substring("minecraft:".length())));
+            if (CloneStore.entityKind(named) != CloneStore.EntityKind.NOT_NPC) {
+                named.putString("id", "customnpcs:customnpc");
+                CompoundTag upgraded = LegacyCloneUpgrader.upgrade(named, name, registries);
+                CloneStore.cleanTags(upgraded);
+                return upgraded;
+            }
+        }
         Tag fixed = DataFixers.getDataFixer()
                 .update(References.ENTITY, new Dynamic<>(NbtOps.INSTANCE, (Tag) named), from, currentVersion())
                 .getValue();

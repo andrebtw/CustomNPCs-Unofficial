@@ -58,6 +58,9 @@ public final class NpcBlockGameTests {
     static {
         FROZEN.register("redstone_off_when_npcs_frozen", () -> NpcBlockGameTests::redstoneOffWhenFrozen);
         FUNCTIONS.register("redstone_turns_on_near_and_off_away", () -> NpcBlockGameTests::redstoneOnNearOffAway);
+        FUNCTIONS.register("redstone_powers_through_a_block", () -> NpcBlockGameTests::redstonePowersThroughABlock);
+        FUNCTIONS.register("redstone_removal_updates_blocks_behind", () -> NpcBlockGameTests::redstoneRemovalUpdatesBehind);
+        FUNCTIONS.register("redstone_neighbour_data_is_its_own_key", () -> NpcBlockGameTests::redstoneNeoForgeDataIsOwnKey);
         FUNCTIONS.register("redstone_hysteresis", () -> NpcBlockGameTests::redstoneHysteresis);
         FUNCTIONS.register("redstone_detailed_ranges", () -> NpcBlockGameTests::redstoneDetailedRanges);
         FUNCTIONS.register("redstone_availability_gates", () -> NpcBlockGameTests::redstoneAvailabilityGates);
@@ -82,6 +85,9 @@ public final class NpcBlockGameTests {
         FUNCTIONS.register("border_spares_creative", () -> NpcBlockGameTests::borderSparesCreative);
         FUNCTIONS.register("border_climbs_to_air", () -> NpcBlockGameTests::borderClimbsToAir);
         FUNCTIONS.register("border_discards_pushed_players_pearl", () -> NpcBlockGameTests::borderDiscardsPearl);
+        FUNCTIONS.register("border_dismounts_riding_player", () -> NpcBlockGameTests::borderDismountsRidingPlayer);
+        FUNCTIONS.register("border_pearl_of_owner_in_other_level_is_only_discarded",
+                () -> NpcBlockGameTests::borderPearlOwnerInOtherLevel);
         FUNCTIONS.register("border_copies_adjacent_settings", () -> NpcBlockGameTests::borderCopiesAdjacent);
         FUNCTIONS.register("border_adjacent_search_prefers_faces", () -> NpcBlockGameTests::borderPrefersFaces);
         FUNCTIONS.register("border_rotation_from_data", () -> NpcBlockGameTests::borderRotationFromData);
@@ -705,6 +711,106 @@ public final class NpcBlockGameTests {
         }
     }
 
+    private static final BlockPos CONDUCTOR_POS = new BlockPos(17, 1, 16);
+    private static final BlockPos FAR_LAMP_POS = new BlockPos(18, 1, 16);
+
+    private static void clearBehind(GameTestHelper h) {
+        h.setBlock(CONDUCTOR_POS, Blocks.AIR);
+        h.setBlock(FAR_LAMP_POS, Blocks.AIR);
+    }
+
+    private static boolean farLit(GameTestHelper h) {
+        return h.getBlockState(FAR_LAMP_POS).getValue(RedstoneLampBlock.LIT);
+    }
+
+    /** Strong power reaches through a solid block: stone beside the block, a lamp behind the stone. */
+    private static void redstonePowersThroughABlock(GameTestHelper h) {
+        ServerPlayer player = redstonePlayer(h, "GtRedFP", 0, 0, 3);
+        try {
+            redstone(h, "GtRedFP", false, null);
+            h.setBlock(CONDUCTOR_POS, Blocks.STONE);
+            h.setBlock(FAR_LAMP_POS, Blocks.REDSTONE_LAMP);
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertTrue(powered(h), "a player 3 blocks away turns it on");
+                    h.assertTrue(farLit(h), "the lamp behind the stone is lit");
+                    movePlayer(h, player, 0, 0, 25);
+                    h.runAfterDelay(30, () -> {
+                        try {
+                            h.assertFalse(powered(h), "a player 25 blocks away turns it off");
+                            h.assertFalse(farLit(h), "the lamp behind the stone goes out");
+                            h.succeed();
+                        } finally {
+                            clearBehind(h);
+                            NpcStoryGameTests.removePlayer(h, player);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    clearBehind(h);
+                    NpcStoryGameTests.removePlayer(h, player);
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            clearBehind(h);
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    /** Removing a powered block lets the lamp behind the stone go out. */
+    private static void redstoneRemovalUpdatesBehind(GameTestHelper h) {
+        ServerPlayer player = redstonePlayer(h, "GtRedGP", 0, 0, 3);
+        Runnable cleanup = () -> {
+            clearBehind(h);
+            NpcStoryGameTests.removePlayer(h, player);
+        };
+        try {
+            redstone(h, "GtRedGP", true, null);
+            h.setBlock(CONDUCTOR_POS, Blocks.STONE);
+            h.setBlock(FAR_LAMP_POS, Blocks.REDSTONE_LAMP);
+            // setBlock does not make the lamp re-check its power: nudge it from the stone (not the code under test)
+            h.getLevel().updateNeighborsAt(h.absolutePos(CONDUCTOR_POS), Blocks.STONE);
+            h.runAfterDelay(5, () -> {
+                try {
+                    h.assertTrue(powered(h), "the block is on (a player is near)");
+                    h.assertTrue(farLit(h), "the lamp behind the stone is lit while the block is on");
+                    h.setBlock(REDSTONE_POS, Blocks.AIR);
+                    h.runAfterDelay(10, () -> {
+                        try {
+                            h.assertFalse(farLit(h), "the lamp goes out once the block is gone");
+                            h.succeed();
+                        } finally {
+                            cleanup.run();
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    cleanup.run();
+                    throw e;
+                }
+            });
+        } catch (RuntimeException e) {
+            cleanup.run();
+            throw e;
+        }
+    }
+
+    /** {@code NeoForgeData} belongs to the block entity: what changes after load is what is saved. */
+    private static void redstoneNeoForgeDataIsOwnKey(GameTestHelper h) {
+        CompoundTag data = new CompoundTag();
+        CompoundTag neo = new CompoundTag();
+        neo.putString("Old", "x");
+        data.put("NeoForgeData", neo);
+        TileRedstoneBlock tile = redstone(h, "GtRedHP", false, data);
+        tile.getPersistentData().remove("Old");
+        tile.getPersistentData().putString("New", "y");
+        CompoundTag saved = tile.saveWithoutMetadata(h.getLevel().registryAccess());
+        CompoundTag savedNeo = saved.getCompoundOrEmpty("NeoForgeData");
+        h.assertValueEqual("y", savedNeo.getStringOr("New", ""), "a key added after load is saved");
+        h.assertFalse(savedNeo.contains("Old"), "a key removed after load stays removed");
+        h.succeed();
+    }
+
     private static void redstoneHysteresis(GameTestHelper h) {
         ServerPlayer player = redstonePlayer(h, "GtRedBP", 0, 0, 15);
         try {
@@ -1006,6 +1112,63 @@ public final class NpcBlockGameTests {
             bad.discard();
             NpcStoryGameTests.removePlayer(h, failing);
             NpcStoryGameTests.removePlayer(h, passing);
+            throw e;
+        }
+    }
+
+    /** A survival player riding a pig in the column is dismounted and put in front of the border. */
+    private static void borderDismountsRidingPlayer(GameTestHelper h) {
+        ServerPlayer player = borderPlayer(h, "GtBordR", new ArrayList<>());
+        var pig = h.spawn(net.minecraft.world.entity.EntityType.PIG, new BlockPos(16, 2, 16));
+        try {
+            pig.setNoAi(true);
+            h.assertTrue(player.startRiding(pig, true, false), "the player rides the pig");
+            border(h, 0, borderExcept("GtBordR"));
+            h.runAfterDelay(5, () -> {
+                try {
+                    h.assertTrue(player.getVehicle() == null, "no longer riding");
+                    h.assertTrue(at(h, player, 16.5d, 2.0d, 15.5d),
+                            "in front of the border: " + player.position());
+                    h.assertFalse(pig.isRemoved(), "the pig stays");
+                    h.succeed();
+                } finally {
+                    pig.discard();
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            });
+        } catch (RuntimeException e) {
+            pig.discard();
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    /** The owner of a pearl is in another level: the pearl goes, the owner is not moved. */
+    private static void borderPearlOwnerInOtherLevel(GameTestHelper h) {
+        ServerPlayer owner = NpcCommandGameTests.survivalServerPlayer(h, "GtBordO");
+        var home = h.getLevel();
+        var nether = home.getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        owner.snapTo(h.absoluteVec(new Vec3(16.5d, 1.0d, 20.5d)));
+        ThrownEnderpearl pearl = pearl(h, owner, 16.5d);
+        Vec3 before = owner.position();
+        try {
+            owner.setServerLevel(nether);
+            border(h, 0, borderExcept("GtBordO"));
+            h.runAfterDelay(5, () -> {
+                try {
+                    h.assertTrue(pearl.isRemoved(), "the pearl is discarded");
+                    h.assertTrue(owner.position().equals(before), "the owner is not moved: " + owner.position());
+                    h.succeed();
+                } finally {
+                    owner.setServerLevel(home);
+                    pearl.discard();
+                    NpcStoryGameTests.removePlayer(h, owner);
+                }
+            });
+        } catch (RuntimeException e) {
+            owner.setServerLevel(home);
+            pearl.discard();
+            NpcStoryGameTests.removePlayer(h, owner);
             throw e;
         }
     }

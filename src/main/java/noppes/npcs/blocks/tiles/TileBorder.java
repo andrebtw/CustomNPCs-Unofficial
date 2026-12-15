@@ -91,11 +91,16 @@ public class TileBorder extends BlockEntity {
         return target;
     }
 
+    private boolean passes(ServerPlayer player) {
+        return player.isCreative() && !creative || availability.isAvailable(player);
+    }
+
     /** Turns the player back when they fail the border; true when they were moved. */
     private boolean checkPlayer(Level level, BlockPos pos, BlockState state, ServerPlayer player, int startY) {
-        if (player.isCreative() && !creative || availability.isAvailable(player)) {
+        if (passes(player)) {
             return false;
         }
+        player.stopRiding();
         BlockPos target = pushTarget(level, pos, state.getValue(BlockBorder.ROTATION), startY, height);
         player.teleportTo(target.getX() + 0.5d, target.getY(), target.getZ() + 0.5d);
         if (!message.isEmpty()) {
@@ -119,9 +124,13 @@ public class TileBorder extends BlockEntity {
             tile.checkPlayer(level, pos, state, player, Mth.floor(player.getY() + 0.5d));
         }
         for (ThrownEnderpearl pearl : level.getEntitiesOfClass(ThrownEnderpearl.class, column)) {
-            if (pearl.getOwner() instanceof ServerPlayer owner
-                    && tile.checkPlayer(level, pos, state, owner, Mth.floor(pearl.getY() + 0.5d))) {
-                pearl.discard();
+            if (pearl.getOwner() instanceof ServerPlayer owner) {
+                // An owner in another level is not moved to coordinates of this one; only the pearl goes.
+                boolean sameLevel = owner.level() == level;
+                if (sameLevel ? tile.checkPlayer(level, pos, state, owner, Mth.floor(pearl.getY() + 0.5d))
+                        : !tile.passes(owner)) {
+                    pearl.discard();
+                }
             }
         }
     }
