@@ -15,13 +15,13 @@ worlds: the same mod id (`customnpcs`), the same `noppes.npcs` packages for scri
 ## Progress
 
 <p align="center">
-  <img src="docs/progress.svg" alt="Port progress: about 19%. Scaffold 100%, server core 55%, networking 0%, GUIs and rendering 2%, scripting 0%." width="840">
+  <img src="docs/progress.svg" alt="Port progress: about 21%. Scaffold 100%, server core 60%, networking 0%, GUIs and rendering 2%, scripting 0%." width="840">
 </p>
 
 | Stage | What it covers | Weight | Done |
 |---|---|---:|---:|
 | 1. Scaffold | Build, mod loading, registries | 2 | 100% |
-| 2. Server core | NPC entity, its data, AI, combat, `/noppes`, world controllers, items, blocks, roles | 30 | 55% |
+| 2. Server core | NPC entity, its data, AI, combat, `/noppes`, world controllers, items, blocks, roles | 30 | 60% |
 | 3. Networking | The ~320 client/server packets | 9 | 0% |
 | 4. GUIs and rendering | Every screen, the widget toolkit, containers, model parts and animation | 44 | 2% |
 | 5. Scripting | The script API, Nashorn engine, wrappers and events | 15 | 0% |
@@ -48,6 +48,10 @@ come in stages 3 and 4.
   rewards in items, XP, faction points, money and mail.
 - **Transport, banks and mail:** transport locations with unlocks and paid travel, banks with cells that open and
   upgrade, a mailbox with delivery delay, ransom, return to sender and offline delivery, player money.
+- **Blocks and tools without screens:** waypoint blocks that complete quest objectives, border blocks that push players
+  back (with availability conditions), redstone blocks that react to players, soulstones that store and release
+  mobs, the cloner, the pather and the teleporter. They are set up with `/data merge block` and `/give`. The mailbox
+  and carpentry bench can be placed but have no screen or model yet.
 
 ### Moving a 1.12.2 world over
 
@@ -66,7 +70,8 @@ named in the server log.
 
 - No screens: no NPC editor, dialog window, quest log, trader, bank or mailbox screens (stages 3 and 4).
 - No NPC roles or jobs yet (trader, follower, companion, transporter, banker, guard...).
-- Most items and blocks besides the wand.
+- The mounter and scripter items do nothing yet; mailbox and bench are placeholders; no crafting recipes (use the
+  creative tab or `/give`); no editors for the waypoint, border, redstone, cloner or pather settings.
 - No scripting (stage 5).
 - Custom body parts and animations (stage 4).
 

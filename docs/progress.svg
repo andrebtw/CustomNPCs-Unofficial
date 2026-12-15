@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="336" viewBox="0 0 840 336" role="img" aria-labelledby="t d">
-  <title id="t">Port progress: about 19%</title>
-  <desc id="d">Estimated progress of the CustomNPCs NeoForge 1.21.11 port, weighted by the size of the 1.12.2 code each stage replaces. Overall about 19 percent. Stage 1 scaffold 100 percent, stage 2 server core 55 percent, stage 3 networking 0 percent, stage 4 GUIs and rendering 2 percent, stage 5 scripting 0 percent.</desc>
+  <title id="t">Port progress: about 21%</title>
+  <desc id="d">Estimated progress of the CustomNPCs NeoForge 1.21.11 port, weighted by the size of the 1.12.2 code each stage replaces. Overall about 21 percent. Stage 1 scaffold 100 percent, stage 2 server core 60 percent, stage 3 networking 0 percent, stage 4 GUIs and rendering 2 percent, stage 5 scripting 0 percent.</desc>
   <defs>
     <linearGradient id="fill" x1="0" x2="1" y1="0" y2="0">
       <stop offset="0" stop-color="#34d399"/>
@@ -22,15 +22,15 @@
 
   <text x="40" y="52" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="700" fill="#e6edf3">Port progress</text>
   <text x="40" y="76" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#8b98a5">1.12.2 Forge → NeoForge 1.21.11 · estimate weighted by the size of the 1.12.2 code each stage replaces</text>
-  <text x="800" y="58" text-anchor="end" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="34" font-weight="800" fill="#4ade80">~19%</text>
+  <text x="800" y="58" text-anchor="end" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="34" font-weight="800" fill="#4ade80">~21%</text>
 
   <!-- overall bar -->
   <rect x="40" y="96" width="760" height="28" rx="14" fill="#1c2733"/>
   <g clip-path="url(#mainClip)">
-    <rect x="40" y="96" width="144" height="28" fill="url(#fill)"/>
-    <rect x="40" y="96" width="144" height="28" fill="url(#stripes)"/>
+    <rect x="40" y="96" width="160" height="28" fill="url(#fill)"/>
+    <rect x="40" y="96" width="160" height="28" fill="url(#stripes)"/>
     <rect x="-60" y="96" width="60" height="28" fill="url(#shine)">
-      <animate attributeName="x" from="-60" to="184" dur="2.6s" repeatCount="indefinite"/>
+      <animate attributeName="x" from="-60" to="200" dur="2.6s" repeatCount="indefinite"/>
     </rect>
   </g>
 
@@ -43,8 +43,8 @@
 
     <text x="40" y="204" fill="#e6edf3">2 · Server core</text>
     <rect x="270" y="193" width="460" height="12" rx="6" fill="#1c2733"/>
-    <rect x="270" y="193" width="253" height="12" rx="6" fill="url(#fill)"/>
-    <text x="800" y="204" text-anchor="end" fill="#4ade80" font-weight="700">55%</text>
+    <rect x="270" y="193" width="276" height="12" rx="6" fill="url(#fill)"/>
+    <text x="800" y="204" text-anchor="end" fill="#4ade80" font-weight="700">60%</text>
 
     <text x="40" y="238" fill="#e6edf3">3 · Networking</text>
     <rect x="270" y="227" width="460" height="12" rx="6" fill="#1c2733"/>

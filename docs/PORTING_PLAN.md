@@ -227,7 +227,15 @@ the target, round trip of a stuck shot).
   with their colours and the `€`/`₱` symbols; the transporter chat lines (`transporter.go.way`,
   `transporter.hover.not.money|not.item`) show translated; a real 1.12.2 world's `customnpcs/` folder copied in shows its locations in
   `/noppes transport list`, its banks in `/noppes bank list`, and a returning player's balance in `/moneynpc get` and
-  mail in `/noppes mail list`; cross-dimension travel passed as a GameTest, so it needs no manual check).
+  mail in `/noppes mail list`; cross-dimension travel passed as a GameTest, so it needs no manual check); 2d-5 (the
+  waypoint, border, redstone (on and off textures), mailbox (three types, rotation) and carpentry bench render and
+  drop correctly, the mailbox and bench models being placeholders; soulstone and tool icons and tooltips show (a filled
+  stone shows the entity name, the cloner its clone name); `/data merge block <pos> {LocationName:"Town",LocationRange:5}`
+  and `{BorderAvailability:{OnlyGM:1b}}` work from chat; the border's action-bar message shows translated; the
+  teleporter jump feels right and never breaks blocks in survival; the teleporter's right-click does not swing or jump
+  (R10); the pather's chat lines show translated; the pather's cross-level case (Task 7 dropped its GameTest, a nether
+  entity never ticks in a GameTest server); the empty soulstone does not trigger vanilla interaction (villager trade,
+  animal feeding) on the client; tool clicks on an attacking NPC are claimed (R9)).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -773,11 +781,122 @@ Tests: JUnit 197 → 235, GameTests 393 → 454 (452 before the final-review fix
 failing at tick 2, untouched by 2d-4 and green on the re-run). Known flakes seen while building 2d-4 (green on re-run):
 `wanderer_outside_range_walks_home` (a mutation run), `day_shelter_seeker_finds_shade` (a mutation run) and
 `no_burn_under_roof` (new, final gate run 3).
+**2d-5 ✅ (plan `docs/superpowers/plans/2026-12-13-stage-2d5-items-blocks.md`, design
+`docs/superpowers/specs/2026-12-13-stage-2d5-items-blocks-design.md`):** items and blocks that need no screen.
+`noppes.npcs.availability.Availability` (a lossless evaluator with the 1.12.2 keys and old forms: day time, dialogs,
+quests, factions, scoreboard, player names, level, money, items, health, regions as "outside every region", stored data
+as an empty store), the blocks `npcwaypoint` (`TileWaypoint`: every 10 ticks players in the range box whose name
+matches mark the quest objective, chat line only with `ShowProgressInChat`), `npcborder` (`TileBorder`: the 1.12.2
+push, action-bar message, pearls discarded with their thrower, adjacent settings copied on placement),
+`npcredstoneblock` (`TileRedstoneBlock`: on/off ranges, 15 strong and weak power, off while NPCs are frozen), and the
+placeholders `npcmailbox` (types 0..2) and `npccarpentybench` (rotation only); the items soulstone (empty and filled,
+`soulstone` component), cloner (`cloner_settings`), pather (`pather_target`: NPC UUID plus level key), teleporter
+(swing jump), and mounter and scripter registered without behaviour; `LegacyItems.fix` converts the 1.12.2 item tags on
+every import path and `LegacyEntityData` upgrades a stone's or cloner's stored entity only when released or summoned.
+The 1.12.2 ids stay (`npcwaypoint`, `npcborder`, `npcredstoneblock`, `npcmailbox`, `npccarpentybench`, `npcwand`,
+`npcmobcloner`, ...). No new commands: block settings are `/data merge block` on the 1.12.2 keys, item state is `/give`
+components.
+User rulings (2026-12-13, all fourteen approved): (1) scope: waypoint, border, redstone, soulstones, pather clicks,
+cloner sneak-summon, teleporter swing, `Availability`, the three components and the legacy item upgrade; mailbox,
+bench, mounter and scripter registered without behaviour; every screen, packet, the mounter's mounting, recipes and
+roles out; (2) the 1.12.2 ids kept for all twelve; (3) mailbox and bench as plain placeable blocks, so imported stacks
+survive; (4) one data component per item, synced, the pather storing UUID and level key; (5) item tags converted in
+`LegacyItems.fix`, entity data upgraded at release or summon (`DataVersion` 1343), an unconvertible tag stays in
+`custom_data` and is logged; (6) `Availability` ported now, not wired into dialogs or quest drops, three 1.12.2 load
+bugs fixed; (7) waypoint rules above; (8) border rules above, the block state's `rotation` the source of truth; (9)
+redstone block rules above, availability keys at the root of the block entity compound; (10) soulstones usable by
+anyone, animals yes and NPCs no (constants), stored without passengers, a new UUID per release, the stone used only
+after a successful spawn; (11) tools gamemaster-only, the cloner keeps its settings on a failed summon, the teleporter
+never breaks blocks, wand, cloner, mounter and scripter claim NPC clicks; (12) no new commands; (13) of the 2d-4
+minors only the stale `payMoney` javadoc is taken; (14) progress card server core 55% → 60%, overall ~19% → ~21%.
+Controller rulings (execution): (P1) tasks 6 and 8 release or summon only current data, and Task 9 added the legacy
+upgrade to `ItemSoulstoneFilled.release` and `ItemNpcCloner.summon`; (P2) redstone, border and waypoint GameTests that
+depend on which players are near gate the block on their own player's name (or unique waypoint names), since parallel
+tests share one level; (R1) the block entities are `blocks/tiles/{TileWaypoint,TileBorder,TileRedstoneBlock}`, the
+1.12.2 names; (R2) the old `AvailabilityDayTime` int follows the 1.12.2 enum order (1 = Night [18,6], 2 = Day [6,18]);
+(R3) day-time GameTests use the noon and midnight environments, the hour-7 case in JUnit; (R4) the money condition's
+kind is read from `Type` (the key 1.12.2 saved), the comparison from `EqualsType`; (R5) `AvailabilityRegions[{ID,
+Availability}]` is a new key (1.12.2 never saved regions), InSide fails and OutSide passes until regions exist; (R6) the
+frozen redstone test has its own `frozen_redstone` environment, since sharing `frozen` broke
+`freeze_stops_ai_and_damage`; (R7) a border never pushes spectators (1.12.2 did); (R8) missing border keys load as the
+spec defaults (height 10, `availability.areaNotAvailable`); (R9) tool clicks (wand, cloner, mounter, scripter, pather)
+are claimed client-side even while the NPC is attacking (1.12.2 returned `!isAttacking()` for every click); (R10) the
+teleporter's `use` and `useOn` return `CONSUME` so a right-click does not swing (a swing is a jump); its dimension list
+is stage 4.
+Fixed 1.12.2 bugs: the pather crashed on an NPC with an empty path (`list.get(list.size() - 1)` before the empty
+check); a soulstone stored its entity's riders and left them in the world, so releasing duplicated them; a failed
+cloner summon deleted the cloner's settings and an embedded clone with them; `Availability.load` read every player
+name's type from the root `Availability` key (every `Except` loaded as `Only`), loaded the old quest keys
+(`AvailabilityQuestId`...) into the dialog conditions and let an out-of-range faction type change the stance; the
+money condition's kind was read from `EqualsType` instead of `Type` (R4, found by the controller); a creative player's
+filled soulstone released entities with the same UUID each time (a new UUID per release now).
+Where the DataFixer leaves a 1.12.2 mod item (Task 9): the item `tag` moves verbatim to
+`components."minecraft:custom_data"` (every key, nested compounds untouched, e.g. `.Entity`, `.Settings.Name`,
+`.NPCUUIDMost`), and `Damage` is kept nowhere (a mailbox `Damage:2s` fixes to `{count:1,id:"customnpcs:npcmailbox"}`),
+so `LegacyItems.fix` reads the raw `Damage` before running the fixer; `Count` becomes the int `count`.
+`upgradeTags` then moves the soulstone, cloner and pather keys into their components (validated with the component's
+own codec first) and the mailbox `Damage` 1..2 into `block_state {type}`.
+Review fixes (2d-5): (T6) the client claims the soulstone's entity click (`EntityInteract` was cancelled on the server
+only, so the empty stone still ran the vanilla villager trade or animal feeding on the client); (T7) the pather's
+missing-NPC and permission guards were mutation-checked (removing the `npc == null` return fails
+`pather_with_missing_npc_does_nothing`, skipping `isGamemaster` fails `pather_needs_gamemaster`; no code change);
+(T9) a malformed pather tag (no UUID pair, which every real 1.12.2 pather carries from `ItemNpcMovingPath.register`) is
+kept in `custom_data` with a note instead of silently deleted (`pather_without_uuid_keeps_tag_and_notes`); the
+implementer's claim that real pathers have no UUID was wrong and withdrawn; (T4) the day-time test drift fix:
+`availability_daytime_by_day` asserted hour 12 at noon but the batch clock can reach 13, so the exact-hour asserts
+became 11..13 and 23..1 (window asserts kept).
+Mutation checks: (T2) reading the player-name type from the root key fails two `AvailabilityTest`s; (T3) stopping at
+step 1 fails two waypoint tests; (T4) the hysteresis and the availability gate fail their redstone tests; (T5) ignoring
+creative fails `border_spares_creative`; (T6) switching to `getEncodeId` plus `saveWithoutId` makes
+`store_twice_gives_one_stone` fail the removed/dead check; (T7) first-versus-last point fails `pather_appends_points`,
+and the two guards above; (T8) seven mutations, six of them guards, each caught; (T9) skipping the entity upgrade at
+release fails `legacy_npc_soulstone_releases_upgraded_npc` and `legacy_soulstone_becomes_component`, mailbox `Damage`
+handling off fails `legacy_mailbox_type_and_bench_kept`, a pather `NPCDIM` -1 read as overworld fails
+`legacy_cloner_and_pather_convert`, and `isCurrent` `>=` to `==` fails the JUnit
+`LegacyEntityDataTest.currentAndLaterVersionsAreCurrent` (the GameTest of the same case does not catch it); (T10)
+`isAvailable` returning `true` fails the exit test and five border tests.
+Exit test `exit_waypoint_border_story` (Task 10, in the `story_reload` environment since it loads a 1.12.2 quest file
+into the shared registry; fixture `story/quests/Exit Town/9101.json`, a LOCATION quest on `GtExitTown`): a survival
+player with the quest started is turned back by a border gated on quest 9101 (position and message asserted) while a
+redstone block with the same availability stays off; standing in the waypoint's range finishes the quest; the player
+then stays in the border's column unpushed, the redstone block turns on and its lamp lights; a legacy 1.12.2 pig
+soulstone releases a pig.
+Deferred minors from 2d-5: (T1) an unused AT constant in `NpcItemGameTests`; no `STREAM_CODEC` round-trip test;
+rotation code duplicated in three blocks; the pather tooltip lines .3-.6 describe an unported sphere display;
+`NpcItemRules` unused until tasks 6-9; placeholder mailbox and bench models. (T2) an undecodable stack condition is
+silently empty and re-decoded per call; the faction read stores a default (1.12.2 and 2d-3 behaviour); the 10-cap
+counts non-compound entries; the old-key loops are duplicated; test gaps for old keys 2-4, `MiscInv` flags, health
+wrap and slots other than 0. (T3) try/finally boilerplate in waypoint tests; `findLocation("")` guard untested;
+range floor and other-name not mutation-checked; import order; tests set data with `loadWithComponents`, not `/data
+merge`. (T4) availability written back from the raw compound; the hysteresis test passes if never ticked;
+`BlockActivated` only presence-asserted; removal neighbour updates and the 20-tick cadence untested. (T5) a failing
+player and their own pearl in one column give two pushes and two messages in a tick (as 1.12.2); rotations 1 and 3
+untested; mutation evidence only for creative; riding players teleported without their vehicle. (T6) the leash is
+neither stripped nor dropped (untested); a silent `false` when `getEncodeId` is null; test gaps (full-inventory drop,
+creative `useOn`, off-hand, refused-target claim). (T7) the pather is missing from the `tools_claim_npc_click` loop;
+`setLastHurtMob(null)` unasserted; a double discard in a test. (T8) a fractional `groundOffset` is dropped (slabs, snow,
+carpet and fences spawn one level high); a sneak-click with no settings shows the failure message (1.12.2 silent); no
+permission message on a non-gamemaster right-click; the `teleportTo`-false branch untested. (T9) the NPC legacy branch
+always runs `LegacyCloneUpgrader` regardless of `dataVersion` (latent until a Minecraft bump); kept-stack notes are
+logged by every caller under a "dropped" or "removed" prefix (misleading wording on all import paths); a filled stone
+without `Entity` is left silently; a mailbox `Damage` outside 0..2 becomes type 0 silently; the 3-arg `upgradeTags`
+overload is unused; the fixture is re-parsed per call in tests. (T10) the player is untagged; the fixture `Text` is
+copied from a kill quest; registration sits mid-list; inline fully-qualified names; a nested try/catch; only the border
+mutation was checked. Import order in several test files. Still open from 2d-4: the outbox crash-window duplicate (mail
+delivered twice if the server crashes between a login and the next autosave) and outbox entries never expiring.
+Follow-ups: the border regions (`BorderController`) and their commands; wiring `Availability` into dialogs, dialog
+options and quest drops; crafting recipes (the 1.12.2 ones were carpentry "global" recipes); the editors, mailbox and
+bench screens, mounter mounting and the scripter (stages 3/4 and 5); roles' soulstone rules.
+Tests: JUnit 235 → 257, GameTests 454 → 523 (before the final review; the controller updates both after it). Known
+flakes seen while building 2d-5 (green on re-run): `pausing_wanderer_starts_at_1122_pace` (Task 4 gate),
+`exit_kill_loot_xp_respawn` (Task 8) and `availability_daytime_by_day` (fixed, see above).
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
 and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; ~~**2d-4**
 transport, bank and mail (money, import of the 1.12.2 `.dat` files and player sections, `/moneynpc`, `/noppes
-transport|bank|mail`)~~ ✅. Items and blocks that only open a GUI move to stages 3/4; the pather's block click, the
-soulstones and the mounter may join a 2d slice.
+transport|bank|mail`)~~ ✅; ~~**2d-5** items and blocks without screens (waypoint, border, redstone, soulstones,
+cloner, pather, teleporter, `Availability`)~~ ✅. Next: roles and jobs (trader, follower, companion, transporter,
+banker, guard...), the border regions and a config slice (currencies, mail timings, commission); items and blocks that
+only open a GUI, and the mounter, scripter, recipes and mailbox/bench screens, move to stages 3/4 and 5.
 **Stage 2 exit criterion met** (wand placement, save/load, fighting, AI settings by command and by NBT); stage 2d
 continues with the slices above.
 
@@ -787,8 +906,12 @@ continues with the slices above.
    save/load. Copy the save format so old clone/NBT exports can be read.
 3. ✅ Port `ai/**` goals.
 4. ✅ Minimal renderer: humanoid model + skin texture from `DataDisplay` (no custom parts yet).
-5. Items: NPC wand, mob cloner, scripter, mounter, teleporter. Data components for their state.
-6. Blocks: the simple ones first (border, waypoint, redstone, mailbox, carpentry bench).
+5. ✅ (as far as it goes) Items: NPC wand, mob cloner, scripter, mounter, teleporter. Data components for their state.
+   Wand, cloner, teleporter, pather and soulstones done in 2d-5; the mounter and scripter are registered without
+   behaviour (mounting in stage 3/4, scripter in stage 5), recipes and the cloner's picker in stage 4.
+6. ✅ (as far as it goes) Blocks: the simple ones first (border, waypoint, redstone, mailbox, carpentry bench).
+   Border, waypoint and redstone done in 2d-5; mailbox and carpentry bench are placeholder blocks until their screens
+   (stage 4); the editors opened by placement are stage 4.
 7. ✅ Brigadier `/noppes` command skeleton, enough to spawn/inspect NPCs (2d-1).
 8. ✅ Server-side controllers in dependency order: Factions → Dialogs → Quests → Transport/Bank/Mail.
    `SavedData` + JSON import of the 1.12.2 `customnpcs/` world folder (dialogs and quests ✅ in 2d-3, kept in their
