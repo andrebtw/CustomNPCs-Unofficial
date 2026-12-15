@@ -890,27 +890,33 @@ counts non-compound entries; the old-key loops are duplicated; test gaps for old
 wrap and slots other than 0. (T3) try/finally boilerplate in waypoint tests; `findLocation("")` guard untested;
 range floor and other-name not mutation-checked; import order; tests set data with `loadWithComponents`, not `/data
 merge`. (T4) availability written back from the raw compound; the hysteresis test passes if never ticked;
-`BlockActivated` only presence-asserted; removal neighbour updates and the 20-tick cadence untested. (T5) a failing
+`BlockActivated` only presence-asserted; the 20-tick cadence untested. (T5) a failing
 player and their own pearl in one column give two pushes and two messages in a tick (as 1.12.2); rotations 1 and 3
-untested; mutation evidence only for creative; riding players teleported without their vehicle. (T6) the leash is
+untested; mutation evidence only for creative. (T6) the leash is
 neither stripped nor dropped (untested); a silent `false` when `getEncodeId` is null; test gaps (full-inventory drop,
 creative `useOn`, off-hand, refused-target claim). (T7) the pather is missing from the `tools_claim_npc_click` loop;
 `setLastHurtMob(null)` unasserted; a double discard in a test. (T8) a fractional `groundOffset` is dropped (slabs, snow,
 carpet and fences spawn one level high); a sneak-click with no settings shows the failure message (1.12.2 silent); no
-permission message on a non-gamemaster right-click; the `teleportTo`-false branch untested. (T9) the NPC legacy branch
-always runs `LegacyCloneUpgrader` regardless of `dataVersion` (latent until a Minecraft bump); kept-stack notes are
-logged by every caller under a "dropped" or "removed" prefix (misleading wording on all import paths); a filled stone
-without `Entity` is left silently; a mailbox `Damage` outside 0..2 becomes type 0 silently; the 3-arg `upgradeTags`
+permission message on a non-gamemaster right-click; the `teleportTo`-false branch untested. (T9) kept-stack notes are
+logged by every caller under a "dropped" or "removed" prefix (misleading wording on all import paths); a filled stone with
+no tag at all is not noted (it holds nothing); a mailbox `Damage` outside 0..2 becomes type 0 silently; the 3-arg `upgradeTags`
 overload is unused; the fixture is re-parsed per call in tests. (T10) the player is untagged; the fixture `Text` is
 copied from a kill quest; registration sits mid-list; inline fully-qualified names; a nested try/catch; only the border
-mutation was checked. Import order in several test files. Still open from 2d-4: the outbox crash-window duplicate (mail
+mutation was checked. Import order in several test files. From the final review: the border keeps resistance 10 (spec goal 1, 1.12.2), so
+TNT can remove it (user call, follow-up); 1.12.2 stacks inside container items (a shulker box in a bank) are not
+converted or noted; type-0 mailboxes from the tab and from `/give` do not stack; the teleporter can still jump on the
+client swing after an entity interaction (talking to an NPC); a pearl owner far away in the same level is still pulled
+to the border; the creative-gamemaster soulstone pass on another player's pet is untested; test realism (a redstone
+test moves its player outside its structure). Still open from 2d-4: the outbox crash-window duplicate (mail
 delivered twice if the server crashes between a login and the next autosave) and outbox entries never expiring.
 Follow-ups: the border regions (`BorderController`) and their commands; wiring `Availability` into dialogs, dialog
 options and quest drops; crafting recipes (the 1.12.2 ones were carpentry "global" recipes); the editors, mailbox and
 bench screens, mounter mounting and the scripter (stages 3/4 and 5); roles' soulstone rules.
-Tests: JUnit 235 → 258, GameTests 454 → 532 (257 and 523 before the final-review fixes; the controller adds the three final gate runs). Known
+Tests: JUnit 235 → 258, GameTests 454 → 532 (257 and 523 before the final-review fixes; three final gate runs after them: JUnit 258/0 each, GameTests 532/532
+twice, and once 531/532 with `wanderer_outside_range_walks_home` failing on tick 402, untouched by 2d-5 and green in the
+other two runs). Known
 flakes seen while building 2d-5 (green on re-run): `pausing_wanderer_starts_at_1122_pace` (Task 4 gate),
-`exit_kill_loot_xp_respawn` (Task 8) and `availability_daytime_by_day` (fixed, see above).
+`exit_kill_loot_xp_respawn` (Task 8), `wanderer_outside_range_walks_home` (final gate run 2) and `availability_daytime_by_day` (fixed, see above).
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
 and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; ~~**2d-4**
 transport, bank and mail (money, import of the 1.12.2 `.dat` files and player sections, `/moneynpc`, `/noppes
