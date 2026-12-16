@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.server.level.ServerPlayer;
@@ -38,8 +39,12 @@ import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.roles.JobFollower;
 import noppes.npcs.roles.JobGuard;
 import noppes.npcs.roles.JobHealer;
+import noppes.npcs.registry.NpcAttachments;
+import noppes.npcs.roles.JobConversation;
 import noppes.npcs.roles.JobInterface;
 import noppes.npcs.roles.JobType;
+import noppes.npcs.constants.EnumQuestCompletion;
+import noppes.npcs.constants.EnumQuestTask;
 import noppes.npcs.util.LegacyEntityNames;
 import noppes.npcs.util.NpcLines;
 
@@ -83,6 +88,15 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("follower_does_not_walk_home_while_following",
                 () -> NpcJobGameTests::followerDoesNotWalkHomeWhileFollowing);
         FUNCTIONS.register("follower_keys_round_trip", () -> NpcJobGameTests::followerKeysRoundTrip);
+        FUNCTIONS.register("conversation_lines_in_order", () -> NpcJobGameTests::conversationLinesInOrder);
+        FUNCTIONS.register("conversation_waits_for_all_speakers", () -> NpcJobGameTests::conversationWaitsForAllSpeakers);
+        FUNCTIONS.register("conversation_mode_waits_for_player", () -> NpcJobGameTests::conversationModeWaitsForPlayer);
+        FUNCTIONS.register("conversation_availability_filters_listeners",
+                () -> NpcJobGameTests::conversationAvailabilityFiltersListeners);
+        FUNCTIONS.register("conversation_starts_quest_at_end", () -> NpcJobGameTests::conversationStartsQuestAtEnd);
+        FUNCTIONS.register("conversation_stops_when_speaker_fights",
+                () -> NpcJobGameTests::conversationStopsWhenSpeakerFights);
+        FUNCTIONS.register("conversation_old_mode_int_loads", () -> NpcJobGameTests::conversationOldModeIntLoads);
     }
 
     private NpcJobGameTests() {}
@@ -184,7 +198,6 @@ public final class NpcJobGameTests {
     /** Ruling P1: until its own task, each job keeps its 1.12.2 keys as they were read (guard and healer are ported). */
     private static void unportedJobKeysKept(GameTestHelper h) {
         String[] patches = {
-                "{NpcJob:7, ConversationDelay:400, ConversationRange:20, ConversationLines:[{Slot:0, Line:\"hi\", Npc:\"a\", Sound:\"\", Delay:40}]}",
                 "{NpcJob:11, JobChestMode:2, Range:20}",
         };
         for (int i = 0; i < patches.length; i++) {
@@ -730,6 +743,168 @@ public final class NpcJobGameTests {
         CompoundTag saved = NpcGameTests.saveNpc(h, npc);
         h.assertValueEqual("GtLeadG", saved.getStringOr("FollowingEntityName", "?"), "name kept");
         h.assertValueEqual(5, saved.getIntOr("NpcJob", -1), "job id");
+        h.succeed();
+    }
+
+    // ---- conversation ----
+
+    private static String line(int slot, String text, String npc, int delay) {
+        return "{Slot:" + slot + ", Line:\"" + text + "\", Npc:\"" + npc + "\", Sound:\"\", Delay:" + delay + "}";
+    }
+
+    private static EntityCustomNpc speaker(GameTestHelper h, String name, double dx, double dz) {
+        var npc = NpcCombatGameTests.npc(h, dx, dz);
+        npc.display.setName(name);
+        return npc;
+    }
+
+    /** Turns {@code host} into a conversation with a 20 tick delay and {@code extra} keys. */
+    private static void conversation(GameTestHelper h, EntityCustomNpc host, String lines, String extra) {
+        merge(h, host, "{NpcJob:7, ConversationDelay:20, ConversationRange:20, ConversationLines:[" + lines + "]" + extra + "}");
+        h.assertValueEqual(JobType.CONVERSATION, host.job().type(), "conversation job");
+    }
+
+    private static ServerPlayer listener(GameTestHelper h, String name, double dx, double dz, List<String> messages) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name, c -> {
+            if (isConversationLine(c.getString())) {
+                messages.add(c.getString());
+            }
+        });
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(dx, dz)));
+        return player;
+    }
+
+    /** A chat line from a conversation test NPC; chat broadcasts of other tests reach every player too. */
+    private static boolean isConversationLine(String message) {
+        return message.matches("GtConv[A-J]: .*");
+    }
+
+
+    private static void conversationLinesInOrder(GameTestHelper h) {
+        var a = speaker(h, "GtConvA", 0, 0);
+        speaker(h, "GtConvB", 3, 0);
+        conversation(h, a, line(0, "one", "GtConvA", 0) + "," + line(1, "two", "GtConvB", 10) + ","
+                + line(2, "three", "GtConvA", 15), "");
+        List<String> messages = new ArrayList<>();
+        List<Long> times = new ArrayList<>();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtConvP1", c -> {
+            if (isConversationLine(c.getString())) {
+                messages.add(c.getString());
+                times.add(h.getLevel().getGameTime());
+            }
+        });
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(6, 0)));
+        h.succeedWhen(() -> {
+            h.assertTrue(messages.size() >= 3, "three lines said: " + messages);
+            h.assertValueEqual(List.of("GtConvA: one", "GtConvB: two", "GtConvA: three"), messages.subList(0, 3), "order");
+            h.assertTrue(times.get(1) - times.get(0) >= 8, "line two waits its delay: " + times);
+            h.assertTrue(times.get(2) - times.get(1) >= 12, "line three waits its delay: " + times);
+            NpcStoryGameTests.removePlayer(h, player);
+        });
+    }
+
+    private static void conversationWaitsForAllSpeakers(GameTestHelper h) {
+        var a = speaker(h, "GtConvC", 0, 0);
+        conversation(h, a, line(0, "one", "GtConvC", 0) + "," + line(1, "two", "GtConvD", 10), "");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = listener(h, "GtConvP2", 4, 0, messages);
+        h.runAfterDelay(80, () -> {
+            h.assertTrue(messages.isEmpty(), "no line while a speaker is absent: " + messages);
+            speaker(h, "GtConvD", 3, 0);
+            h.succeedWhen(() -> {
+                h.assertTrue(messages.contains("GtConvC: one") && messages.contains("GtConvD: two"),
+                        "the conversation starts once everyone is there: " + messages);
+                NpcStoryGameTests.removePlayer(h, player);
+            });
+        });
+    }
+
+    private static void conversationModeWaitsForPlayer(GameTestHelper h) {
+        var a = speaker(h, "GtConvE", 0, 0);
+        conversation(h, a, line(0, "hello", "GtConvE", 0), ", ConversationMode:1b");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = listener(h, "GtConvP3", 30, 0, messages);
+        h.runAfterDelay(80, () -> {
+            h.assertFalse(((JobConversation) a.job()).isWorking(), "not started without a player in range");
+            h.assertTrue(messages.isEmpty(), "nothing said: " + messages);
+            player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(4, 0)));
+            h.succeedWhen(() -> {
+                h.assertTrue(messages.contains("GtConvE: hello"), "starts when a player arrives: " + messages);
+                NpcStoryGameTests.removePlayer(h, player);
+            });
+        });
+    }
+
+    private static void conversationAvailabilityFiltersListeners(GameTestHelper h) {
+        var a = speaker(h, "GtConvF", 0, 0);
+        conversation(h, a, line(0, "hello", "GtConvF", 0),
+                ", ConversationAvailability:{AvailabilityPlayerNames:[{Name:\"GtConvP4\", Availability:0}]}");
+        List<String> first = new ArrayList<>();
+        List<String> second = new ArrayList<>();
+        ServerPlayer p1 = listener(h, "GtConvP4", 4, 0, first);
+        ServerPlayer p2 = listener(h, "GtConvP5", 4, 2, second);
+        h.succeedWhen(() -> {
+            h.assertTrue(first.contains("GtConvF: hello"), "the named player hears it: " + first);
+            h.assertTrue(second.isEmpty(), "the other player does not: " + second);
+            NpcStoryGameTests.removePlayer(h, p1);
+            NpcStoryGameTests.removePlayer(h, p2);
+        });
+    }
+
+    private static void conversationStartsQuestAtEnd(GameTestHelper h) {
+        String category = "GtConvQuest";
+        var a = speaker(h, "GtConvG", 0, 0);
+        List<String> messages = new ArrayList<>();
+        ServerPlayer fresh = listener(h, "GtConvP6", 4, 0, messages);
+        ServerPlayer done = listener(h, "GtConvP7", 4, 2, new ArrayList<>());
+        var quests = NpcStoryGameTests.quests(h);
+        var quest = quests.save(category, NpcStoryGameTests.newQuest("GtConvQ", EnumQuestCompletion.Instant,
+                NpcStoryGameTests.objective(EnumQuestTask.MANUAL, "GtConvQ", 1)));
+        done.getData(NpcAttachments.QUEST_DATA).markFinished(quest.id, 0L);
+        conversation(h, a, line(0, "one", "GtConvG", 0) + "," + line(1, "two", "GtConvG", 10),
+                ", ConversationQuest:" + quest.id);
+        h.succeedWhen(() -> {
+            h.assertTrue(messages.contains("GtConvG: two"), "the last line is said: " + messages);
+            h.assertTrue(fresh.getData(NpcAttachments.QUEST_DATA).active().containsKey(quest.id),
+                    "the quest starts after the last line");
+            h.assertFalse(done.getData(NpcAttachments.QUEST_DATA).active().containsKey(quest.id),
+                    "a player who finished it does not get it again");
+            NpcStoryGameTests.removePlayer(h, fresh);
+            NpcStoryGameTests.removePlayer(h, done);
+            quests.deleteCategory(category);
+        });
+    }
+
+    private static void conversationStopsWhenSpeakerFights(GameTestHelper h) {
+        var a = speaker(h, "GtConvH", 0, 0);
+        var b = speaker(h, "GtConvI", 3, 0);
+        conversation(h, a, line(0, "one", "GtConvH", 0) + "," + line(1, "two", "GtConvI", 20) + ","
+                + line(2, "three", "GtConvH", 10), "");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = listener(h, "GtConvP8", 6, 0, messages);
+        long[] attackedAt = {-1};
+        h.succeedWhen(() -> {
+            long now = h.getLevel().getGameTime();
+            if (attackedAt[0] < 0) {
+                h.assertTrue(messages.contains("GtConvH: one"), "waiting for the first line: " + messages);
+                b.setAttacking(true);
+                attackedAt[0] = now;
+            }
+            // longer than the line delay, shorter than the 40 ticks after which the combat handler drops the fight
+            h.assertTrue(now - attackedAt[0] >= 30, "waiting after the attack");
+            h.assertFalse(messages.contains("GtConvI: two") || messages.contains("GtConvH: three"),
+                    "the rest is not said: " + messages);
+            NpcStoryGameTests.removePlayer(h, player);
+        });
+    }
+
+    private static void conversationOldModeIntLoads(GameTestHelper h) {
+        var npc = speaker(h, "GtConvJ", 0, 0);
+        conversation(h, npc, line(0, "hi", "GtConvJ", 0), ", ConversationMode:1");
+        CompoundTag saved = NpcGameTests.saveNpc(h, npc);
+        h.assertTrue(saved.get("ConversationMode") instanceof ByteTag, "saved as a boolean: " + saved.get("ConversationMode"));
+        h.assertTrue(saved.getBooleanOr("ConversationMode", false), "an old int 1 is mode on");
+        h.assertValueEqual(20, saved.getIntOr("ConversationDelay", -1), "delay kept");
         h.succeed();
     }
 }

@@ -53,6 +53,7 @@ public enum JobType {
             case HEALER -> new JobHealer(npc);
             case GUARD -> new JobGuard(npc);
             case FOLLOWER -> new JobFollower(npc);
+            case CONVERSATION -> new JobConversation(npc);
             default -> new JobKept(npc, this);
         };
     }
