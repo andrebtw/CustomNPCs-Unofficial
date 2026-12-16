@@ -7,10 +7,11 @@ import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.entity.data.DataAI;
 import noppes.npcs.faction.Faction;
 import noppes.npcs.faction.FactionChecks;
+import noppes.npcs.roles.JobGuard;
 
 /**
- * Who an NPC goes after on its own, from 1.12.2 {@code NPCAttackSelector}. Guard/companion jobs are
- * not ported (roles stage). Players are matched as {@link Player}: on a server every real player is a
+ * Who an NPC goes after on its own, from 1.12.2 {@code NPCAttackSelector}. A guard job's listed entities come
+ * first; the companion guard is not ported (roles stage). Players are matched as {@link Player}: on a server every real player is a
  * ServerPlayer (1.12.2 checked EntityPlayerMP).
  */
 public final class NpcAttackSelector implements Predicate<LivingEntity> {
@@ -54,6 +55,10 @@ public final class NpcAttackSelector implements Predicate<LivingEntity> {
     }
 
     private boolean wanted(LivingEntity entity) {
+        // 1.12.2 order: a guard's listed entity is wanted before the faction check.
+        if (npc.job() instanceof JobGuard guard && guard.matches(entity)) {
+            return true;
+        }
         Faction faction = npc.getFaction();
         if (faction == null) {
             return false;

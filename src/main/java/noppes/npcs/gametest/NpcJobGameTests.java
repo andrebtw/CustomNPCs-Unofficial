@@ -17,7 +17,12 @@ import net.minecraft.nbt.TagParser;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.ValueInput;
@@ -30,8 +35,11 @@ import noppes.npcs.ai.NpcJobGoal;
 import noppes.npcs.clone.CloneStore;
 import noppes.npcs.clone.LegacyCloneUpgrader;
 import noppes.npcs.entity.EntityCustomNpc;
+import noppes.npcs.roles.JobGuard;
+import noppes.npcs.roles.JobHealer;
 import noppes.npcs.roles.JobInterface;
 import noppes.npcs.roles.JobType;
+import noppes.npcs.util.LegacyEntityNames;
 import noppes.npcs.util.NpcLines;
 
 /** Stage 2d-6: the job framework, NPC lines and the jobs' kept 1.12.2 data. Run in the 33x33 arena. */
@@ -54,6 +62,19 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("legacy_clone_job_items_upgraded", () -> NpcJobGameTests::legacyCloneJobItemsUpgraded);
         FUNCTIONS.register("legacy_job_holding_and_spawner_entries_upgraded",
                 () -> NpcJobGameTests::legacyJobHoldingAndSpawnerEntriesUpgraded);
+        FUNCTIONS.register("legacy_entity_names_all_resolve", () -> NpcJobGameTests::legacyEntityNamesAllResolve);
+        FUNCTIONS.register("guard_attacks_listed_zombie", () -> NpcJobGameTests::guardAttacksListedZombie);
+        FUNCTIONS.register("guard_accepts_entity_ids", () -> NpcJobGameTests::guardAcceptsEntityIds);
+        FUNCTIONS.register("guard_ignores_unlisted", () -> NpcJobGameTests::guardIgnoresUnlisted);
+        FUNCTIONS.register("guard_never_targets_players_or_npcs", () -> NpcJobGameTests::guardNeverTargetsPlayersOrNpcs);
+        FUNCTIONS.register("guard_old_flags_become_entries", () -> NpcJobGameTests::guardOldFlagsBecomeEntries);
+        FUNCTIONS.register("guard_keys_round_trip", () -> NpcJobGameTests::guardKeysRoundTrip);
+        FUNCTIONS.register("healer_gives_regeneration_to_friend", () -> NpcJobGameTests::healerGivesRegenerationToFriend);
+        FUNCTIONS.register("healer_type_decides_side", () -> NpcJobGameTests::healerTypeDecidesSide);
+        FUNCTIONS.register("healer_not_on_itself_unless_set", () -> NpcJobGameTests::healerNotOnItselfUnlessSet);
+        FUNCTIONS.register("healer_skips_mobs_when_massive_and_not_possible",
+                () -> NpcJobGameTests::healerSkipsMobsWhenMassiveAndNotPossible);
+        FUNCTIONS.register("healer_keys_round_trip", () -> NpcJobGameTests::healerKeysRoundTrip);
     }
 
     private NpcJobGameTests() {}
@@ -152,10 +173,9 @@ public final class NpcJobGameTests {
         h.succeed();
     }
 
-    /** Ruling P1: until its own task, each job keeps its 1.12.2 keys as they were read. */
+    /** Ruling P1: until its own task, each job keeps its 1.12.2 keys as they were read (guard and healer are ported). */
     private static void unportedJobKeysKept(GameTestHelper h) {
         String[] patches = {
-                "{NpcJob:3, GuardTargets:[\"entity.Zombie.name\", \"minecraft:skeleton\"]}",
                 "{NpcJob:5, FollowingEntityName:\"GtLeader\"}",
                 "{NpcJob:7, ConversationDelay:400, ConversationRange:20, ConversationLines:[{Slot:0, Line:\"hi\", Npc:\"a\", Sound:\"\", Delay:40}]}",
                 "{NpcJob:11, JobChestMode:2, Range:20}",
@@ -374,5 +394,227 @@ public final class NpcJobGameTests {
                 h.getLevel().registryAccess()).tag();
         h.assertFalse(air.contains("JobHolding"), "an empty 1.12.2 stack is removed");
         h.succeed();
+    }
+
+    // ---- guard ----
+
+    /** A zombie that does not move, fight or burn in the sun (a helmet), so only the NPC can kill it. */
+    private static <T extends LivingEntity> T still(T entity) {
+        if (entity instanceof net.minecraft.world.entity.Mob mob) {
+            mob.setNoAi(true);
+            mob.setPersistenceRequired();
+        }
+        entity.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.STONE_BUTTON));
+        return entity;
+    }
+
+    private static EntityCustomNpc guard(GameTestHelper h, double dx, double dz, String targets) {
+        var npc = NpcCombatGameTests.npc(h, dx, dz);
+        merge(h, npc, "{NpcJob:3, " + targets + "}");
+        h.assertValueEqual(JobType.GUARD, npc.job().type(), "guard job");
+        return npc;
+    }
+
+    private static void legacyEntityNamesAllResolve(GameTestHelper h) {
+        for (String name : LegacyEntityNames.names()) {
+            var id = LegacyEntityNames.idFor(name).orElseThrow();
+            h.assertTrue(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.containsKey(id),
+                    "1.12.2 name " + name + " -> " + id + " is not an entity type");
+        }
+        h.succeed();
+    }
+
+    private static void guardAttacksListedZombie(GameTestHelper h) {
+        var npc = guard(h, 0, 0, "GuardTargets:[{Line:\"entity.Zombie.name\"}]");
+        var zombie = still(h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(5, 0)));
+        h.succeedWhen(() -> {
+            h.assertFalse(zombie.isAlive(), "the guard kills the listed zombie");
+            h.assertTrue(zombie.getLastHurtByMob() == npc || zombie.getKillCredit() == npc,
+                    "killed by the guard: " + zombie.getLastHurtByMob());
+        });
+    }
+
+    private static void guardAcceptsEntityIds(GameTestHelper h) {
+        var npc = guard(h, 0, 0, "GuardTargets:[{Line:\"minecraft:husk\"}]");
+        var husk = still(h.spawn(EntityType.HUSK, NpcCombatGameTests.offset(5, 0)));
+        h.succeedWhen(() -> {
+            h.assertFalse(husk.isAlive(), "the guard kills the husk listed by id");
+        });
+    }
+
+    private static void guardIgnoresUnlisted(GameTestHelper h) {
+        var npc = guard(h, 0, 0, "GuardTargets:[{Line:\"entity.Zombie.name\"}]");
+        var skeleton = still(h.spawn(EntityType.SKELETON, NpcCombatGameTests.offset(5, 0)));
+        h.runAfterDelay(60, () -> {
+            h.assertTrue(npc.getTarget() != skeleton, "an unlisted skeleton is not targeted");
+            h.assertTrue(skeleton.isAlive() && skeleton.getHealth() >= skeleton.getMaxHealth(), "skeleton untouched");
+            skeleton.discard();
+            h.succeed();
+        });
+    }
+
+    private static void guardNeverTargetsPlayersOrNpcs(GameTestHelper h) {
+        var npc = guard(h, 0, 0, "GuardTargets:[{Line:\"entity.Player.name\"}, {Line:\"minecraft:player\"},"
+                + " {Line:\"GtGuardOther\"}, {Line:\"customnpcs:customnpc\"}]");
+        var other = NpcCombatGameTests.npc(h, 4, 0);
+        other.display.setName("GtGuardOther");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtGuardPlayer");
+        try {
+            player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(3, 3)));
+            JobGuard job = (JobGuard) npc.job();
+            h.assertFalse(job.matches(player), "players never match");
+            h.assertFalse(job.matches(other), "NPCs never match");
+            h.runAfterDelay(60, () -> {
+                try {
+                    h.assertTrue(npc.getTarget() == null, "no target: " + npc.getTarget());
+                    h.assertTrue(player.getHealth() >= player.getMaxHealth(), "player untouched");
+                } finally {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+                h.succeed();
+            });
+        } catch (RuntimeException | Error e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void guardOldFlagsBecomeEntries(GameTestHelper h) {
+        var mobs = guard(h, -4, 0, "GuardAttackMobs:1b");
+        var creepers = guard(h, 0, 0, "GuardAttackCreepers:1b");
+        var animals = guard(h, 4, 0, "GuardAttackAnimals:1b");
+        List<String> mobList = ((JobGuard) mobs.job()).targets();
+        List<String> creeperList = ((JobGuard) creepers.job()).targets();
+        List<String> animalList = ((JobGuard) animals.job()).targets();
+        h.assertTrue(mobList.contains("minecraft:zombie"), "mobs: zombie listed: " + mobList);
+        h.assertFalse(mobList.contains("minecraft:creeper"), "mobs flag leaves the creeper out");
+        h.assertTrue(creeperList.contains("minecraft:creeper"), "creepers flag lists the creeper: " + creeperList);
+        h.assertFalse(creeperList.contains("minecraft:zombie"), "creepers flag does not list the zombie");
+        h.assertTrue(animalList.contains("minecraft:cow") && animalList.contains("minecraft:pig"), "animals listed: " + animalList);
+        h.assertFalse(animalList.contains("minecraft:zombie"), "animals flag does not list the zombie");
+        h.assertFalse(mobList.contains("customnpcs:customnpc"), "the NPC type is never listed");
+        CompoundTag saved = NpcGameTests.saveNpc(h, mobs);
+        h.assertFalse(saved.contains("GuardAttackMobs"), "the old flag is not written back: " + saved.keySet());
+        h.assertTrue(saved.getListOrEmpty("GuardTargets").size() == mobList.size(), "entries are written as GuardTargets");
+        h.succeed();
+    }
+
+    private static void guardKeysRoundTrip(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 0, 0);
+        // The 1.12.2 form: a list of {Line} compounds (NBTTags.nbtStringList); plain strings are read too.
+        merge(h, npc, "{NpcJob:3, GuardTargets:[{Line:\"entity.Zombie.name\"}, {Line:\"minecraft:skeleton\"}, {Line:\"entity.NoSuch.name\"}]}");
+        h.assertValueEqual(List.of("entity.Zombie.name", "minecraft:skeleton", "entity.NoSuch.name"),
+                ((JobGuard) npc.job()).targets(), "targets as written");
+        CompoundTag saved = NpcGameTests.saveNpc(h, npc);
+        h.assertValueEqual(snbt("{GuardTargets:[{Line:\"entity.Zombie.name\"}, {Line:\"minecraft:skeleton\"}, {Line:\"entity.NoSuch.name\"}]}")
+                .get("GuardTargets"), saved.get("GuardTargets"), "saved GuardTargets");
+        var plain = NpcCombatGameTests.npc(h, 3, 0);
+        merge(h, plain, "{NpcJob:3, GuardTargets:[\"entity.Zombie.name\"]}");
+        h.assertValueEqual(List.of("entity.Zombie.name"), ((JobGuard) plain.job()).targets(), "plain strings are read");
+        h.succeed();
+    }
+
+    // ---- healer ----
+
+    private static String heal(int potion, int distance, int speed, int type, boolean massive, boolean mobs, boolean self) {
+        return "{PotionID:" + potion + ", Distance:" + distance + ", Speed:" + speed + ", Time:600, Amplifier:0, Type:" + type
+                + "b, OnHimself:" + (self ? 1 : 0) + "b, PossibleOnMobs:" + (mobs ? 1 : 0) + "b, IsMassive:" + (massive ? 1 : 0) + "b}";
+    }
+
+    private static EntityCustomNpc healer(GameTestHelper h, double dx, double dz, String... effects) {
+        var npc = NpcCombatGameTests.npc(h, dx, dz);
+        merge(h, npc, "{NpcJob:2, HealerData:[" + String.join(", ", effects) + "]}");
+        h.assertValueEqual(JobType.HEALER, npc.job().type(), "healer job");
+        return npc;
+    }
+
+    private static void healerKeysRoundTrip(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 0, 0);
+        String effect = heal(19, 12, 40, 1, true, false, true);
+        merge(h, npc, "{NpcJob:2, HealerData:[" + effect + ", {PotionID:99, Distance:1, Speed:5}]}");
+        var list = NpcGameTests.saveNpc(h, npc).getListOrEmpty("HealerData");
+        h.assertValueEqual(2, list.size(), "an unknown potion id is skipped at work but kept: " + list);
+        h.assertValueEqual(snbt(effect), list.getCompoundOrEmpty(0), "effect saved as read");
+        h.assertValueEqual(99, list.getCompoundOrEmpty(1).getIntOr("PotionID", 0), "unknown id kept");
+        // the old form is read and written as HealerData
+        var old = NpcCombatGameTests.npc(h, 3, 0);
+        merge(h, old, "{NpcJob:2, HealerRange:6, HealerSpeed:4, HealerType:1b, BeaconEffects:[{Slot:10, Integer:1}]}");
+        CompoundTag saved = NpcGameTests.saveNpc(h, old);
+        h.assertFalse(saved.contains("HealerRange"), "old keys are not written back");
+        var first = saved.getListOrEmpty("HealerData").getCompoundOrEmpty(0);
+        h.assertValueEqual(10, first.getIntOr("PotionID", 0), "old form: regeneration");
+        h.assertValueEqual(10, first.getIntOr("Speed", 0), "old form: speed floor");
+        h.assertValueEqual(1, first.getIntOr("Amplifier", 0), "old form: amplifier");
+        h.succeed();
+    }
+
+    private static void healerGivesRegenerationToFriend(GameTestHelper h) {
+        var npc = healer(h, 0, 0, heal(10, 6, 20, 0, false, true, false));
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtHealFriend");
+        try {
+            player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(3, 0)));
+            h.assertFalse(npc.getFaction() == null, "faction");
+            h.succeedWhen(() -> {
+                try {
+                    h.assertTrue(player.hasEffect(MobEffects.REGENERATION), "the friendly player is healed");
+                } finally {
+                    if (player.hasEffect(MobEffects.REGENERATION)) {
+                        NpcStoryGameTests.removePlayer(h, player);
+                    }
+                }
+            });
+        } catch (RuntimeException | Error e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void healerTypeDecidesSide(GameTestHelper h) {
+        // Three healers, one potion each: regeneration for type 0, speed for 1, jump boost for 2.
+        healer(h, -4, 0, heal(10, 12, 20, 0, true, true, false));
+        healer(h, -4, 2, heal(1, 12, 20, 1, true, true, false));
+        healer(h, -4, -2, heal(8, 12, 20, 2, true, true, false));
+        var zombie = still(h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0)));
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtHealSides");
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(2, 2)));
+        h.succeedWhen(() -> {
+            h.assertTrue(player.hasEffect(MobEffects.REGENERATION), "type 0 heals the friend");
+            h.assertTrue(zombie.hasEffect(MobEffects.SPEED), "type 1 heals the enemy");
+            h.assertTrue(player.hasEffect(MobEffects.JUMP_BOOST) && zombie.hasEffect(MobEffects.JUMP_BOOST), "type 2 heals both");
+            h.assertFalse(zombie.hasEffect(MobEffects.REGENERATION), "type 0 leaves the zombie");
+            h.assertFalse(player.hasEffect(MobEffects.SPEED), "type 1 leaves the friend");
+            NpcStoryGameTests.removePlayer(h, player);
+            zombie.discard();
+        });
+    }
+
+    private static void healerNotOnItselfUnlessSet(GameTestHelper h) {
+        var plain = healer(h, -2, 0, heal(10, 8, 20, 2, true, true, false));
+        var selfish = healer(h, 2, 0, heal(11, 8, 20, 2, true, true, true));
+        h.succeedWhen(() -> {
+            h.assertTrue(selfish.hasEffect(MobEffects.REGENERATION), "the other healer reaches its neighbour");
+            h.assertTrue(selfish.hasEffect(MobEffects.RESISTANCE), "OnHimself heals itself");
+            h.assertFalse(plain.hasEffect(MobEffects.REGENERATION), "no OnHimself: not itself");
+        });
+    }
+
+    private static void healerSkipsMobsWhenMassiveAndNotPossible(GameTestHelper h) {
+        healer(h, -4, 0, heal(10, 12, 20, 2, true, false, false), heal(1, 12, 20, 2, true, false, false));
+        healer(h, -4, 3, heal(11, 12, 20, 2, true, true, false));
+        var zombie = still(h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(2, 0)));
+        var pig = still(h.spawn(EntityType.PIG, NpcCombatGameTests.offset(2, 2)));
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtHealMobs");
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(2, -2)));
+        h.succeedWhen(() -> {
+            h.assertTrue(player.hasEffect(MobEffects.REGENERATION), "the player is healed");
+            h.assertTrue(zombie.hasEffect(MobEffects.RESISTANCE) && pig.hasEffect(MobEffects.RESISTANCE),
+                    "PossibleOnMobs heals the mobs");
+            h.assertFalse(zombie.hasEffect(MobEffects.REGENERATION) || pig.hasEffect(MobEffects.REGENERATION),
+                    "massive without PossibleOnMobs skips monsters and animals");
+            h.assertFalse(zombie.hasEffect(MobEffects.SPEED) || pig.hasEffect(MobEffects.SPEED), "also for a second effect");
+            NpcStoryGameTests.removePlayer(h, player);
+            zombie.discard();
+            pig.discard();
+        });
     }
 }

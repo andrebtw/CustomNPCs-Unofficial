@@ -50,6 +50,8 @@ public enum JobType {
         return switch (this) {
             case NONE -> JobInterface.NONE;
             case BARD -> new JobBard(npc);
+            case HEALER -> new JobHealer(npc);
+            case GUARD -> new JobGuard(npc);
             default -> new JobKept(npc, this);
         };
     }
