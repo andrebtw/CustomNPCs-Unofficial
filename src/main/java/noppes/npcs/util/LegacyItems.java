@@ -86,7 +86,7 @@ public final class LegacyItems {
     }
 
     /** 1.12.2 writes an empty stack as {@code minecraft:air} with count 0. */
-    private static boolean isEmptyStack(CompoundTag item) {
+    public static boolean isEmptyStack(CompoundTag item) {
         String id = item.getStringOr("id", "");
         return id.isEmpty() || id.equals("minecraft:air") || item.getByteOr("Count", (byte) 1) <= 0;
     }

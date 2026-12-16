@@ -133,6 +133,7 @@ public final class NpcGameTests {
         NpcEconomyGameTests.FUNCTIONS.register(modBus);
         NpcEconomyGameTests.IMPORT.register(modBus);
         NpcEconomyGameTests.EXIT.register(modBus);
+        NpcJobGameTests.FUNCTIONS.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
     }
 
@@ -192,6 +193,7 @@ public final class NpcGameTests {
         registerAll(event, NpcEconomyGameTests.FUNCTIONS, arena);
         registerAll(event, NpcItemGameTests.FUNCTIONS, arena);
         registerAll(event, NpcBlockGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcJobGameTests.FUNCTIONS, arena);
         registerAll(event, NpcBlockGameTests.NOON, noon);
         registerAll(event, NpcBlockGameTests.MIDNIGHT, midnight);
         // Replacing the server's transport registry is server-wide: its own environment, run alone.

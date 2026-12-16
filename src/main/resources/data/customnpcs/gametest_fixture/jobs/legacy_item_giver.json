@@ -1,0 +1,46 @@
+{
+	"id": "customnpcs:customnpc",
+	"Pos": [
+		10.5d,
+		64.0d,
+		-4.5d
+	],
+	"Rotation": [
+		0.0f,
+		0.0f
+	],
+	"Dimension": 0,
+	"UUIDMost": -6085463410524437100L,
+	"UUIDLeast": -5446476452446215200L,
+	"Health": 20.0f,
+	"ModRev": 18,
+	"Name": "GtJobLegacyGiver",
+	"Title": "",
+	"Texture": "customnpcs:textures/entity/humanmale/steve.png",
+	"MaxHealth": 20.0d,
+	"AggroRange": 16,
+	"Role": 0,
+	"NpcJob": 4,
+	"Type": 4,
+	"igCooldownType": 1,
+	"igGivingMethod": 1,
+	"igCooldown": 10,
+	"ItemGiverId": 7,
+	"igLines": [
+		{
+			"Line": "Have these items {player}"
+		}
+	],
+	"igJobInventory": {
+		"NpcMiscInv": [
+			{
+				"Slot": 0,
+				"id": "minecraft:red_flower",
+				"Count": 1b,
+				"Damage": 0s
+			}
+		],
+		"NpcMiscInvSize": 9
+	},
+	"igAvailability": {}
+}

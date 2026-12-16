@@ -85,6 +85,9 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import noppes.npcs.ai.CombatHandler;
+import noppes.npcs.ai.NpcJobGoal;
+import noppes.npcs.roles.JobInterface;
+import noppes.npcs.roles.JobType;
 import noppes.npcs.ai.NpcMath;
 import noppes.npcs.ai.NpcSight;
 import noppes.npcs.ai.selector.NpcAttackSelector;
@@ -177,6 +180,8 @@ public class EntityCustomNpc extends PathfinderMob {
     public final DataInventory inventory = new DataInventory(this::applyInventory);
     public final DataAdvanced advanced = new DataAdvanced(this::applyAdvanced);
     public final CombatHandler combat = new CombatHandler(this);
+    /** The job (1.12.2 {@code job}), selected by {@code NpcJob}; its keys live on the root compound. */
+    private JobInterface job = JobInterface.NONE;
 
     /** The attack tactic goal (1.12.2 {@code aiAttackTarget}); null when the NPC has none. */
     @Nullable
@@ -294,6 +299,10 @@ public class EntityCustomNpc extends PathfinderMob {
         }
         lookGoal = new NpcLookGoal(this);
         goalSelector.addGoal(4, lookGoal);
+        // 1.12.2 addRegularEntries: the job right after look (world lines are not ported), unless AIDisabled.
+        if (!ai.isAiDisabled() && job.type() != JobType.NONE) {
+            goalSelector.addGoal(4, new NpcJobGoal(this));
+        }
         addDoorGoal();
         addShelterGoals();
         // Owner goals (1.12.2 EntityAIOwnerHurtByTarget/OwnerHurtTarget) come with roles.
@@ -477,6 +486,28 @@ public class EntityCustomNpc extends PathfinderMob {
 
     private void markGoalsDirty() {
         goalsDirty = true;
+    }
+
+    /** The NPC's job; {@link JobInterface#NONE} when it has none. */
+    public JobInterface job() {
+        return job;
+    }
+
+    /** 1.12.2 {@code DataAdvanced.setJob}: a new job of type {@code id} (unknown ids: none), see {@link #setJob}. */
+    public void setJobType(int id) {
+        setJob(JobType.byId(id).create(this));
+    }
+
+    /**
+     * Replaces the job with {@code newJob} (made for this NPC), reset on the server, and rebuilds the goals. The old
+     * job's keys are not written again (1.12.2).
+     */
+    public void setJob(JobInterface newJob) {
+        job = newJob;
+        if (!level().isClientSide()) {
+            job.reset();
+        }
+        markGoalsDirty();
     }
 
     /** Pushes display fields into synced data, the custom name and the SCALE attribute. */
@@ -799,6 +830,15 @@ public class EntityCustomNpc extends PathfinderMob {
         return projectile;
     }
 
+    /** 1.12.2 {@code delete}: an NPC removed for good (not unloaded or moved to another dimension) deletes its job. */
+    @Override
+    public void remove(RemovalReason reason) {
+        if (!level().isClientSide() && !isRemoved() && reason.shouldDestroy()) {
+            job.delete();
+        }
+        super.remove(reason);
+    }
+
     /** 1.12.2 {@code isKilled}: dead and lying (or hidden) until {@link #reset()}. Both sides. */
     public boolean isKilled() {
         return entityData.get(DATA_KILLED);
@@ -816,6 +856,7 @@ public class EntityCustomNpc extends PathfinderMob {
             getNavigation().stop();
             clearFire();
             removeAllEffects();
+            job.aiDeathExecute(source.getEntity());
         }
         super.die(source);
     }
@@ -1129,6 +1170,9 @@ public class EntityCustomNpc extends PathfinderMob {
         ai.setMovingPos(0);
         setPose(Pose.STANDING);
         refreshDimensions();
+        if (!level().isClientSide()) {
+            job.reset();
+        }
         markGoalsDirty();
         // Last: a dimension change copies this NPC, and the copy must carry the reset state.
         if (ai.isReturnToStart() && getOwner() == null && !isPassenger() && level() instanceof ServerLevel) {
@@ -1297,6 +1341,12 @@ public class EntityCustomNpc extends PathfinderMob {
                 stopRiding();
                 entityData.set(DATA_KILLED, true);
                 markGoalsDirty();
+                // 1.12.2 setDead: the job learns of it unless AIDisabled; SpawnCycle 3 and 4 are removed instead
+                // (their removal deletes the job).
+                int cycle = stats.getSpawnCycle();
+                if (!ai.isAiDisabled() && cycle != 3 && cycle != 4) {
+                    job.killed();
+                }
             } else if (getHealth() > 0.0f && isKilled()) {
                 reset();
             }
@@ -1883,6 +1933,8 @@ public class EntityCustomNpc extends PathfinderMob {
         ai.save(out);
         inventory.save(out);
         advanced.save(out);
+        out.putInt("NpcJob", job.type().id());
+        job.save(out);
         out.putLong("KilledTime", killedTime);
         if (homeDimension != null) {
             out.putString("HomeDimension", homeDimension);
@@ -1904,6 +1956,12 @@ public class EntityCustomNpc extends PathfinderMob {
         ai.load(in);
         inventory.load(in);
         advanced.load(in);
+        // 1.12.2 DataAdvanced: NpcJob picks the job (a change replaces and resets it), which then reads its keys.
+        int jobId = in.getIntOr("NpcJob", 0);
+        if (JobType.byId(jobId) != job.type()) {
+            setJobType(jobId);
+        }
+        job.load(in);
         killedTime = in.getLongOr("KilledTime", killedTime);
         // User ruling: the string key wins; the 1.12.2 int only names the vanilla dimensions.
         in.getString("HomeDimension").or(() -> in.getInt("HomeDimensionId").flatMap(NpcHome::dimensionForLegacyId))
