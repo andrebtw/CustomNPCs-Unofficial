@@ -10,6 +10,7 @@ import noppes.npcs.mail.PlayerMailData;
 import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.quest.LegacyImportRecord;
 import noppes.npcs.quest.PlayerQuestData;
+import noppes.npcs.roles.data.PlayerItemGiverData;
 import noppes.npcs.transport.PlayerTransportData;
 
 /** Data attachments (replace the 1.12.2 PlayerData capability, piece by piece). */
@@ -61,6 +62,14 @@ public final class NpcAttachments {
             NpcRegistries.ATTACHMENT_TYPES.register("mail_data", () -> AttachmentType
                     .builder(PlayerMailData::new)
                     .serialize(PlayerMailData.CODEC)
+                    .copyOnDeath()
+                    .build());
+
+    /** What the player got from item givers (1.12.2 {@code PlayerItemGiverData}): gift times and chained indexes. */
+    public static final Supplier<AttachmentType<PlayerItemGiverData>> ITEM_GIVER_DATA =
+            NpcRegistries.ATTACHMENT_TYPES.register("item_giver_data", () -> AttachmentType
+                    .builder(PlayerItemGiverData::new)
+                    .serialize(PlayerItemGiverData.CODEC)
                     .copyOnDeath()
                     .build());
 

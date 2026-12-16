@@ -52,6 +52,7 @@ public enum JobType {
             case BARD -> new JobBard(npc);
             case HEALER -> new JobHealer(npc);
             case GUARD -> new JobGuard(npc);
+            case ITEM_GIVER -> new JobItemGiver(npc);
             case FOLLOWER -> new JobFollower(npc);
             case CONVERSATION -> new JobConversation(npc);
             default -> new JobKept(npc, this);

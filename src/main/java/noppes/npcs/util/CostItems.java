@@ -29,6 +29,15 @@ public final class CostItems {
         return have;
     }
 
+    /** How many of the main slots are empty. */
+    public static int freeSlots(Inventory inventory) {
+        int free = 0;
+        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
+            if (inventory.getItem(i).isEmpty()) { free++; }
+        }
+        return free;
+    }
+
     /** Takes up to {@code amount} of the item from the main slots, first slot first. */
     public static void take(Inventory inventory, Item item, long amount) {
         long left = amount;

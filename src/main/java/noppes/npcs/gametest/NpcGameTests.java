@@ -101,6 +101,7 @@ public final class NpcGameTests {
     public static void register(IEventBus modBus) {
         FUNCTIONS.register(modBus);
         FreezeResetEnvironment.TYPES.register(modBus);
+        GlobalDataEnvironment.TYPES.register(modBus);
         NpcCombatGameTests.FUNCTIONS.register(modBus);
         NpcCommandGameTests.FUNCTIONS.register(modBus);
         NpcCloneGameTests.FUNCTIONS.register(modBus);
@@ -134,6 +135,7 @@ public final class NpcGameTests {
         NpcEconomyGameTests.IMPORT.register(modBus);
         NpcEconomyGameTests.EXIT.register(modBus);
         NpcJobGameTests.FUNCTIONS.register(modBus);
+        NpcJobGameTests.GLOBAL.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
     }
 
@@ -216,6 +218,11 @@ public final class NpcGameTests {
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "no_command_blocks"),
                         new TestEnvironmentDefinition.SetGameRules(new GameRuleMap.Builder()
                                 .set(GameRules.COMMAND_BLOCKS_WORK, false).build())),
+                NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
+        // Replacing customnpcs_global (the item giver id counter) is server-wide: its own environment, run alone.
+        registerAll(event, NpcJobGameTests.GLOBAL, new TestData<>(
+                event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "fresh_global_data"),
+                        new GlobalDataEnvironment()),
                 NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
     }
 

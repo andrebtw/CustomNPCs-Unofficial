@@ -14,6 +14,7 @@ import noppes.npcs.CustomNpcs;
 import noppes.npcs.bank.BankRegistry;
 import noppes.npcs.transport.TransportLocation;
 import noppes.npcs.transport.TransportRegistry;
+import noppes.npcs.world.GlobalData;
 
 /**
  * One-time import of 1.12.2 world files from {@code <world>/customnpcs/} at server start. Never writes a 1.12.2 file.
@@ -22,6 +23,7 @@ public final class LegacyWorldImport {
 
     private static final String TRANSPORT_FILE = "transport.dat";
     private static final String BANK_FILE = "bank.dat";
+    private static final String GLOBAL_FILE = "global.dat";
 
     private LegacyWorldImport() {}
 
@@ -41,6 +43,27 @@ public final class LegacyWorldImport {
         } catch (RuntimeException e) {
             CustomNpcs.LOGGER.error("The 1.12.2 bank import from {} failed", root.resolve(BANK_FILE), e);
         }
+        try {
+            importGlobal(GlobalData.get(server), root);
+        } catch (RuntimeException e) {
+            CustomNpcs.LOGGER.error("The 1.12.2 global data import from {} failed", root.resolve(GLOBAL_FILE), e);
+        }
+    }
+
+    /**
+     * Raises the item giver id counter to the {@code itemGiverId} of {@code global.dat} (or {@code global.dat_old}),
+     * so new item givers never take an id a 1.12.2 giver has. Raising is idempotent, so it runs at every start; an
+     * unreadable file is logged and skipped.
+     *
+     * @return true when the file was read
+     */
+    public static boolean importGlobal(GlobalData target, Path customnpcsRoot) {
+        Optional<CompoundTag> read = NpcFiles.child(customnpcsRoot, GLOBAL_FILE).flatMap(NpcFiles::readLegacyDat);
+        if (read.isEmpty()) {
+            return false;
+        }
+        target.raiseTo(read.get().getIntOr("itemGiverId", 0));
+        return true;
     }
 
     /**

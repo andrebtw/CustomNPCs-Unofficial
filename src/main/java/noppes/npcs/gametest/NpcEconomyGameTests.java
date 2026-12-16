@@ -30,6 +30,7 @@ import noppes.npcs.bank.CellSettings;
 import noppes.npcs.transport.Transports;
 import noppes.npcs.transport.TransportLocation;
 import noppes.npcs.transport.TransportRegistry;
+import noppes.npcs.util.CostItems;
 import noppes.npcs.util.LegacyItems;
 import noppes.npcs.util.LegacyWorldImport;
 import net.minecraft.core.registries.Registries;
@@ -51,6 +52,8 @@ import noppes.npcs.mail.PlayerMail;
 import noppes.npcs.mail.PlayerMailData;
 import noppes.npcs.registry.NpcAttachments;
 import noppes.npcs.quest.LegacyImportRecord;
+import noppes.npcs.roles.JobItemGiver;
+import noppes.npcs.roles.data.PlayerItemGiverData;
 import noppes.npcs.quest.LegacyPlayerImport;
 import net.minecraft.nbt.NbtOps;
 import java.util.Set;
@@ -137,6 +140,9 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("banks_import_without_json", () -> NpcEconomyGameTests::banksImportWithoutJson);
         FUNCTIONS.register("imported_old_mail_survives_expiry_check", () -> NpcEconomyGameTests::importedOldMailSurvives);
         FUNCTIONS.register("unreadable_bank_file_retries_only_banks", () -> NpcEconomyGameTests::unreadableBankFileRetries);
+        FUNCTIONS.register("item_giver_import_section", () -> NpcEconomyGameTests::itemGiverImportSection);
+        FUNCTIONS.register("item_giver_import_skips_unreadable_file_section_only",
+                () -> NpcEconomyGameTests::itemGiverImportSkipsUnreadableFile);
         FUNCTIONS.register("money_get_set_add", () -> NpcEconomyGameTests::moneyGetSetAdd);
         FUNCTIONS.register("money_pay_takes_commission", () -> NpcEconomyGameTests::moneyPayTakesCommission);
         FUNCTIONS.register("money_pay_short_is_an_error", () -> NpcEconomyGameTests::moneyPayShort);
@@ -1532,7 +1538,9 @@ public final class NpcEconomyGameTests {
     /** An older {@code <uuid>.json} with the original CustomNPCs {@code BankData} list. */
     private static final String LEGACY_OLD_BANKER = "playerdata/5e8c2f1a-9b7d-4c3e-8a2f-6d1e0b9c7a43.json";
     private static final Set<String> ALL_SECTIONS =
-            Set.of("dialogs", "quests", "factions", "money", "transport", "mail", "banks");
+            Set.of("dialogs", "quests", "factions", "money", "transport", "mail", "itemgivers", "banks");
+    /** A 1.12.2 player file with item giver records only: a timer time (2017), a daily day and a chained index. */
+    private static final String LEGACY_GIVER = "playerdata/GtLegacyGiver.json";
 
     /** Copies {@code economy/<fixture>} to {@code target}, creating its folders. */
     private static void copyEconomyFixture(String fixture, Path target) {
@@ -1770,6 +1778,77 @@ public final class NpcEconomyGameTests {
                     firstItem(player.getData(NpcAttachments.BANK_DATA).get(0).items(0)), "bank 0 cell 0 imported");
             h.assertValueEqual(1L, countSubject(player, "GtLegacyLetter"), "mail not added twice");
             h.assertValueEqual(ALL_SECTIONS, importedSections(player), "every section recorded");
+            h.succeed();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    /**
+     * The {@code itemgivers} section: every imported time counts from the import, so a timer giver refuses at once
+     * and an imported daily entry becomes today; the chained index is kept. Imported once.
+     */
+    private static void itemGiverImportSection(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "item_giver_import_section");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyGiverA");
+        try {
+            Path playerdata = root.resolve("playerdata");
+            copyEconomyFixture(LEGACY_GIVER, playerdata.resolve(player.getUUID() + ".json"));
+
+            long before = System.currentTimeMillis();
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, playerdata), "imported");
+            long after = System.currentTimeMillis();
+
+            PlayerItemGiverData data = player.getData(NpcAttachments.ITEM_GIVER_DATA);
+            long time = data.time(900101).orElse(-1L);
+            h.assertTrue(time >= before && time <= after, "the 2017 time counts from the import: " + time);
+            h.assertTrue(data.isImported(900101) && data.isImported(900102), "the entries are marked imported");
+            h.assertValueEqual(2, data.index(900103), "the chained index is kept");
+            h.assertTrue(importedSections(player).contains("itemgivers"), "itemgivers recorded: " + importedSections(player));
+            h.assertFalse(LegacyPlayerImport.importIfNew(player, playerdata), "imported once");
+
+            var timer = NpcCombatGameTests.npc(h, 0, 0);
+            NpcJobGameTests.merge(h, timer, "{NpcJob:4, ItemGiverId:900101, igCooldownType:0, igGivingMethod:1,"
+                    + " igCooldown:600, igJobInventory:{NpcMiscInv:[{Slot:0, id:\"minecraft:apple\", count:1}]}}");
+            h.assertFalse(((JobItemGiver) timer.job()).offer(player), "a timer giver counts its cooldown from the import");
+
+            var daily = NpcCombatGameTests.npc(h, 3, 0);
+            NpcJobGameTests.merge(h, daily, "{NpcJob:4, ItemGiverId:900102, igCooldownType:2, igGivingMethod:1,"
+                    + " igJobInventory:{NpcMiscInv:[{Slot:0, id:\"minecraft:apple\", count:1}]}}");
+            h.assertFalse(((JobItemGiver) daily.job()).offer(player), "an imported daily entry is today");
+            h.assertValueEqual(h.getLevel().getGameTime() / 24000L, data.time(900102).orElse(-1L), "made the current day");
+            h.assertFalse(data.isImported(900102), "the mark is cleared");
+            h.assertValueEqual(0L, CostItems.count(player.getInventory(), Items.APPLE), "nothing given");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.deleteTree(root);
+        }
+    }
+
+    /** A player file that does not read leaves the recorded sections as they were and {@code itemgivers} to retry. */
+    private static void itemGiverImportSkipsUnreadableFile(GameTestHelper h) {
+        Path root = NpcStoryGameTests.privateRoot(h, "item_giver_import_skips_unreadable_file_section_only");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtLegacyGiverB");
+        Set<String> before2d6 = Set.of("dialogs", "quests", "factions", "money", "transport", "mail", "banks");
+        try {
+            Path playerdata = root.resolve("playerdata");
+            Path file = playerdata.resolve(player.getUUID() + ".json");
+            Files.createDirectories(playerdata);
+            Files.writeString(file, "{ItemGiversList: [ this is not a player file");
+            player.setData(NpcAttachments.LEGACY_IMPORT, new LegacyImportRecord(5L, before2d6));
+
+            h.assertFalse(LegacyPlayerImport.importIfNew(player, playerdata), "nothing imported from a garbage file");
+            h.assertValueEqual(before2d6, importedSections(player), "the other sections still recorded as before");
+
+            Files.delete(file);
+            copyEconomyFixture(LEGACY_GIVER, file);
+            h.assertTrue(LegacyPlayerImport.importIfNew(player, playerdata), "itemgivers retried at the next login");
+            h.assertValueEqual(2, player.getData(NpcAttachments.ITEM_GIVER_DATA).index(900103), "the records imported");
+            h.assertValueEqual(ALL_SECTIONS, importedSections(player), "itemgivers recorded");
             h.succeed();
         } catch (IOException e) {
             throw new UncheckedIOException(e);

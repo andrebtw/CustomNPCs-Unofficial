@@ -1,0 +1,20 @@
+{
+	"PlayerName": "GtLegacyGiver",
+	"UUID": "2c6e9a14-7d3b-4f1e-8b5a-3e9d0c7f6a21",
+	"ItemGiversList": [
+		{
+			"Slot": 900101,
+			"Long": 1500000000000L
+		},
+		{
+			"Slot": 900102,
+			"Long": 17000L
+		}
+	],
+	"ItemGiverChained": [
+		{
+			"Slot": 900103,
+			"Integer": 2
+		}
+	]
+}

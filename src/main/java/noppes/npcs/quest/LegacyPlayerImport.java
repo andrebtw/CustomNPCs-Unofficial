@@ -35,28 +35,32 @@ import noppes.npcs.faction.PlayerFactionPoints;
 import noppes.npcs.mail.PlayerMail;
 import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.registry.NpcAttachments;
+import noppes.npcs.roles.data.PlayerItemGiverData;
 import noppes.npcs.transport.PlayerTransportData;
 import noppes.npcs.util.CategoryFolder;
 import noppes.npcs.util.LegacyItems;
 import noppes.npcs.util.NpcFiles;
 
 /**
- * Ruling 9 (2d-3), extended in 2d-4: at a player's login, the 1.12.2 player file ({@code playerdata/<uuid>/<name>.json},
- * any name, the newest wins; else the older {@code playerdata/<uuid>.json}) fills the {@code DialogData},
- * {@code QuestData}, {@code FactionData}, {@code GameData} (money), {@code TransportData} and {@code MailData}
- * attachments, and the private bank files {@code playerdata/<uuid>/banks/<id>.dat} plus the original CustomNPCs
- * {@code BankData} list of the file fill {@code bank_data} (the bank files import even when there is no {@code .json}).
+ * Ruling 9 (2d-3), extended in 2d-4 and 2d-6: at a player's login, the 1.12.2 player file
+ * ({@code playerdata/<uuid>/<name>.json}, any name, the newest wins; else the older {@code playerdata/<uuid>.json})
+ * fills the {@code DialogData}, {@code QuestData}, {@code FactionData}, {@code GameData} (money), {@code TransportData},
+ * {@code MailData} and {@code ItemGiversList}/{@code ItemGiverChained} attachments, and the private bank files
+ * {@code playerdata/<uuid>/banks/<id>.dat} plus the original CustomNPCs {@code BankData} list of the file fill
+ * {@code bank_data} (the bank files import even when there is no {@code .json}).
  *
  * <p>The {@code legacy_import} attachment ({@link LegacyImportRecord}) records the sections handled, so each section
- * is imported once, and a player imported by 2d-3 gets the new sections at the next login. A section is handled when
+ * is imported once, and a player imported earlier gets the new sections at the next login. A section is handled when
  * its file was read, whether or not the file holds its key. Dialogs, quests, faction points and money fill only an
  * attachment that is absent or holds no data; transport unlocks are added to the player's, mail is added to the
  * player's mailbox (ids kept unique, {@code TimeWillCome} converted by {@link PlayerMail#delayFromLegacy} and the
- * mail arriving at the import at the latest, so the 30-day deletion counts from the import), and a bank the player
- * already holds cells for is kept while the other banks are filled. The log names the sections imported and the parts
- * kept. Everything is read and checked before anything is set: an error is logged and leaves the player as before (the
- * next login tries again), except that a bank file that does not read only leaves {@code banks} (every bank) for the
- * next login. Each section is recorded as soon as it is set. The files are never written.
+ * mail arriving at the import at the latest, so the 30-day deletion counts from the import), item giver records are
+ * added for the givers the player has none of (each time made the import time, so cooldowns count from the import),
+ * and a bank the player already holds cells for is kept while the other banks are filled. The log names the sections
+ * imported and the parts kept. Everything is read and checked before anything is set: an error is logged and leaves
+ * the player as before (the next login tries again), except that a bank file that does not read only leaves
+ * {@code banks} (every bank) for the next login. Each section is recorded as soon as it is set. The files are never
+ * written.
  *
  * <p>Items are upgraded through {@link LegacyItems}: crafted items in {@code QuestData}'s {@code
  * ExtraData.Crafts[].Item}, {@code MailData[].MailItems[]} and the original {@code BankData[].BankInv[].BankItems
@@ -76,9 +80,10 @@ public final class LegacyPlayerImport {
     static final String MONEY = "money";
     static final String TRANSPORT = "transport";
     static final String MAIL = "mail";
+    static final String ITEM_GIVERS = "itemgivers";
     static final String BANKS = "banks";
     /** Every section, in import order. */
-    static final List<String> SECTIONS = List.of(DIALOGS, QUESTS, FACTIONS, MONEY, TRANSPORT, MAIL, BANKS);
+    static final List<String> SECTIONS = List.of(DIALOGS, QUESTS, FACTIONS, MONEY, TRANSPORT, MAIL, ITEM_GIVERS, BANKS);
 
     private LegacyPlayerImport() {}
 
@@ -227,6 +232,7 @@ public final class LegacyPlayerImport {
                         addMail(mails);
                     }
                 }
+                case ITEM_GIVERS -> addItemGivers(data);
                 default -> throw new IllegalArgumentException(section);
             }
         }
@@ -286,6 +292,42 @@ public final class LegacyPlayerImport {
             }
             stage(() -> letters.forEach(p.getData(NpcAttachments.MAIL_DATA)::add));
             imported.add("mail");
+        }
+
+        /**
+         * Adds the item giver records the player has none of: each time ({@code ItemGiversList}) becomes the import
+         * time, marked imported, since 1.12.2 dates do not count here; each chained index ({@code ItemGiverChained})
+         * is kept.
+         */
+        private void addItemGivers(CompoundTag data) {
+            PlayerItemGiverData existing = p.getExistingDataOrNull(NpcAttachments.ITEM_GIVER_DATA);
+            Set<Integer> times = new TreeSet<>();
+            for (Tag t : data.getListOrEmpty("ItemGiversList")) {
+                if (t instanceof CompoundTag entry) {
+                    int id = entry.getIntOr("Slot", 0);
+                    if (existing == null || existing.time(id).isEmpty()) {
+                        times.add(id);
+                    }
+                }
+            }
+            Map<Integer, Integer> indexes = new TreeMap<>();
+            for (Tag t : data.getListOrEmpty("ItemGiverChained")) {
+                if (t instanceof CompoundTag entry) {
+                    int id = entry.getIntOr("Slot", 0);
+                    if (existing == null || !existing.hasIndex(id)) {
+                        indexes.put(id, entry.getIntOr("Integer", 0));
+                    }
+                }
+            }
+            if (times.isEmpty() && indexes.isEmpty()) {
+                return;
+            }
+            stage(() -> {
+                PlayerItemGiverData giverData = p.getData(NpcAttachments.ITEM_GIVER_DATA);
+                times.forEach(id -> giverData.setImportedTime(id, now));
+                indexes.forEach(giverData::setIndex);
+            });
+            imported.add("item givers");
         }
 
         /**

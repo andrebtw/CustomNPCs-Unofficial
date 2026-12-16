@@ -34,6 +34,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import noppes.npcs.CustomNpcs;
 import noppes.npcs.ai.NpcJobGoal;
 import noppes.npcs.clone.CloneStore;
+import noppes.npcs.clone.CloneText;
 import noppes.npcs.clone.LegacyCloneUpgrader;
 import noppes.npcs.entity.EntityCustomNpc;
 import noppes.npcs.roles.JobFollower;
@@ -42,16 +43,25 @@ import noppes.npcs.roles.JobHealer;
 import noppes.npcs.registry.NpcAttachments;
 import noppes.npcs.roles.JobConversation;
 import noppes.npcs.roles.JobInterface;
+import noppes.npcs.roles.JobItemGiver;
+import noppes.npcs.roles.data.PlayerItemGiverData;
 import noppes.npcs.roles.JobType;
 import noppes.npcs.constants.EnumQuestCompletion;
 import noppes.npcs.constants.EnumQuestTask;
+import noppes.npcs.util.CostItems;
 import noppes.npcs.util.LegacyEntityNames;
+import noppes.npcs.util.LegacyWorldImport;
+import noppes.npcs.world.GlobalData;
 import noppes.npcs.util.NpcLines;
 
 /** Stage 2d-6: the job framework, NPC lines and the jobs' kept 1.12.2 data. Run in the 33x33 arena. */
 public final class NpcJobGameTests {
 
     static final DeferredRegister<Consumer<GameTestHelper>> FUNCTIONS =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
+    /** Tests that replace the server's {@code customnpcs_global}: run in {@link GlobalDataEnvironment}, one batch alone. */
+    static final DeferredRegister<Consumer<GameTestHelper>> GLOBAL =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
     static final String FIXTURE = "/data/customnpcs/gametest_fixture/jobs/";
@@ -97,6 +107,24 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("conversation_stops_when_speaker_fights",
                 () -> NpcJobGameTests::conversationStopsWhenSpeakerFights);
         FUNCTIONS.register("conversation_old_mode_int_loads", () -> NpcJobGameTests::conversationOldModeIntLoads);
+        FUNCTIONS.register("item_giver_gives_all", () -> NpcJobGameTests::itemGiverGivesAll);
+        FUNCTIONS.register("item_giver_random_gives_one", () -> NpcJobGameTests::itemGiverRandomGivesOne);
+        FUNCTIONS.register("item_giver_remaining_skips_owned", () -> NpcJobGameTests::itemGiverRemainingSkipsOwned);
+        FUNCTIONS.register("item_giver_not_owned_any_refuses_owner",
+                () -> NpcJobGameTests::itemGiverNotOwnedAnyRefusesOwner);
+        FUNCTIONS.register("item_giver_chained_starts_at_first_slot",
+                () -> NpcJobGameTests::itemGiverChainedStartsAtFirstSlot);
+        FUNCTIONS.register("item_giver_gives_once_while_standing", () -> NpcJobGameTests::itemGiverGivesOnceWhileStanding);
+        FUNCTIONS.register("item_giver_once_and_daily", () -> NpcJobGameTests::itemGiverOnceAndDaily);
+        FUNCTIONS.register("item_giver_full_inventory_keeps_cooldown",
+                () -> NpcJobGameTests::itemGiverFullInventoryKeepsCooldown);
+        FUNCTIONS.register("item_giver_availability_and_sight", () -> NpcJobGameTests::itemGiverAvailabilityAndSight);
+        FUNCTIONS.register("item_giver_record_survives_relogin", () -> NpcJobGameTests::itemGiverRecordSurvivesRelogin);
+        FUNCTIONS.register("item_giver_keys_round_trip", () -> NpcJobGameTests::itemGiverKeysRoundTrip);
+        FUNCTIONS.register("global_dat_raises_counter", () -> NpcJobGameTests::globalDatRaisesCounter);
+        FUNCTIONS.register("legacy_item_giver_clone_gives_upgraded_item",
+                () -> NpcJobGameTests::legacyItemGiverCloneGivesUpgradedItem);
+        GLOBAL.register("item_giver_id_assigned_on_first_tick", () -> NpcJobGameTests::itemGiverIdAssignedOnFirstTick);
     }
 
     private NpcJobGameTests() {}
@@ -918,5 +946,356 @@ public final class NpcJobGameTests {
         h.assertTrue(saved.getBooleanOr("ConversationMode", false), "an old int 1 is mode on");
         h.assertValueEqual(20, saved.getIntOr("ConversationDelay", -1), "delay kept");
         h.succeed();
+    }
+
+    // ---- item giver ----
+
+    /** One {@code igJobInventory} entry in the 1.21.11 item form. */
+    private static String giverItem(int slot, String id, int count) {
+        return "{Slot:" + slot + ", id:\"minecraft:" + id + "\", count:" + count + "}";
+    }
+
+    /**
+     * An item giver named {@code name} at {@code offset(dx, dz)} with its own id, the line "Have these {player}" and
+     * {@code items} ({@link #giverItem} entries); {@code extra} is added to the patch (", key:value...").
+     */
+    private static EntityCustomNpc giver(GameTestHelper h, String name, double dx, double dz, int id, int cooldownType,
+            int method, int cooldown, String items, String extra) {
+        var npc = NpcCombatGameTests.npc(h, dx, dz);
+        npc.display.setName(name);
+        merge(h, npc, "{NpcJob:4, ItemGiverId:" + id + ", igCooldownType:" + cooldownType + ", igGivingMethod:" + method
+                + ", igCooldown:" + cooldown + ", igLines:[{Line:\"Have these {player}\"}],"
+                + " igJobInventory:{NpcMiscInv:[" + items + "], NpcMiscInvSize:9}" + extra + "}");
+        return npc;
+    }
+
+    private static JobItemGiver giverJob(EntityCustomNpc npc) {
+        return (JobItemGiver) npc.job();
+    }
+
+    /** A survival player at {@code offset(dx, dz)} whose system messages go to {@code messages}. */
+    private static ServerPlayer visitor(GameTestHelper h, String name, double dx, double dz, List<String> messages) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name, c -> messages.add(c.getString()));
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(dx, dz)));
+        return player;
+    }
+
+    private static long count(ServerPlayer player, net.minecraft.world.item.Item item) {
+        return CostItems.count(player.getInventory(), item);
+    }
+
+    private static PlayerItemGiverData giverData(ServerPlayer player) {
+        return player.getData(NpcAttachments.ITEM_GIVER_DATA);
+    }
+
+    private static long saidBy(List<String> messages, String npcName) {
+        return messages.stream().filter(m -> m.startsWith(npcName + ": ")).count();
+    }
+
+    private static void itemGiverGivesAll(GameTestHelper h) {
+        giver(h, "GtGiverA", 0, 0, 900001, 0, 1, 600,
+                giverItem(0, "apple", 2) + "," + giverItem(1, "stick", 3), "");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = visitor(h, "GtGiverP1", 2, 0, messages);
+        h.succeedWhen(() -> {
+            h.assertValueEqual(2L, count(player, Items.APPLE), "apples given");
+            h.assertValueEqual(3L, count(player, Items.STICK), "sticks given");
+            h.assertTrue(messages.contains("GtGiverA: Have these GtGiverP1"), "the line is said: " + messages);
+            h.assertValueEqual(1L, saidBy(messages, "GtGiverA"), "one line: " + messages);
+            h.assertTrue(giverData(player).time(900001).isPresent(), "the gift is recorded");
+            NpcStoryGameTests.removePlayer(h, player);
+        });
+    }
+
+    private static void itemGiverRandomGivesOne(GameTestHelper h) {
+        giver(h, "GtGiverB", 0, 0, 900002, 0, 0, 600,
+                giverItem(0, "apple", 2) + "," + giverItem(2, "stick", 3), "");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = visitor(h, "GtGiverP2", 2, 0, messages);
+        h.succeedWhen(() -> {
+            h.assertTrue(giverData(player).time(900002).isPresent(), "waiting for the gift");
+            long apples = count(player, Items.APPLE);
+            long sticks = count(player, Items.STICK);
+            h.assertTrue(apples == 2 && sticks == 0 || apples == 0 && sticks == 3,
+                    "one of the stacks: " + apples + " apples, " + sticks + " sticks");
+            NpcStoryGameTests.removePlayer(h, player);
+        });
+    }
+
+    private static void itemGiverRemainingSkipsOwned(GameTestHelper h) {
+        giver(h, "GtGiverC", 0, 0, 900003, 0, 2, 600,
+                giverItem(0, "apple", 2) + "," + giverItem(1, "stick", 3), "");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = visitor(h, "GtGiverP3", 2, 0, messages);
+        player.getInventory().add(new ItemStack(Items.APPLE));
+        h.succeedWhen(() -> {
+            h.assertValueEqual(3L, count(player, Items.STICK), "the stack the player lacks is given");
+            h.assertValueEqual(1L, count(player, Items.APPLE), "the owned item is not given again");
+            NpcStoryGameTests.removePlayer(h, player);
+        });
+    }
+
+    private static void itemGiverNotOwnedAnyRefusesOwner(GameTestHelper h) {
+        giver(h, "GtGiverD", 0, 0, 900004, 0, 3, 600,
+                giverItem(0, "apple", 2) + "," + giverItem(1, "stick", 3), "");
+        List<String> ownerMessages = new ArrayList<>();
+        List<String> freshMessages = new ArrayList<>();
+        ServerPlayer owner = visitor(h, "GtGiverP4", 2, 0, ownerMessages);
+        owner.getInventory().add(new ItemStack(Items.STICK));
+        ServerPlayer fresh = visitor(h, "GtGiverP5", 0, 2, freshMessages);
+        h.succeedWhen(() -> {
+            h.assertValueEqual(2L, count(fresh, Items.APPLE), "a player owning none gets all: apples");
+            h.assertValueEqual(3L, count(fresh, Items.STICK), "a player owning none gets all: sticks");
+            // both were offered at the same check
+            h.assertValueEqual(0L, count(owner, Items.APPLE), "the owner gets nothing");
+            h.assertValueEqual(1L, count(owner, Items.STICK), "the owner keeps only their own stick");
+            h.assertFalse(giverData(owner).time(900004).isPresent(), "no record for the owner");
+            h.assertValueEqual(0L, saidBy(ownerMessages, "GtGiverD"), "nothing said to the owner: " + ownerMessages);
+            NpcStoryGameTests.removePlayer(h, owner);
+            NpcStoryGameTests.removePlayer(h, fresh);
+        });
+    }
+
+    /** Fixed 1.12.2 bug: index 0 was skipped, so a chained giver never gave. */
+    private static void itemGiverChainedStartsAtFirstSlot(GameTestHelper h) {
+        giver(h, "GtGiverE", 0, 0, 900005, 0, 4, 0,
+                giverItem(0, "apple", 1) + "," + giverItem(1, "stick", 1) + "," + giverItem(2, "bread", 1), "");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = visitor(h, "GtGiverP6", 2, 0, messages);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertValueEqual(1L, count(player, Items.APPLE), "first visit: slot 0"))
+                .thenExecute(() -> {
+                    h.assertValueEqual(0L, count(player, Items.STICK), "only slot 0 on the first visit");
+                    h.assertValueEqual(1, giverData(player).index(900005), "index advanced");
+                    player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(12, 0)));
+                })
+                .thenIdle(25)
+                .thenExecute(() -> player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(2, 0))))
+                .thenWaitUntil(() -> h.assertValueEqual(1L, count(player, Items.STICK), "next visit: slot 1"))
+                .thenExecute(() -> {
+                    h.assertValueEqual(1L, count(player, Items.APPLE), "slot 0 not given again");
+                    h.assertValueEqual(0L, count(player, Items.BREAD), "slot 2 not yet");
+                    h.assertValueEqual(2, giverData(player).index(900005), "index advanced again");
+                    NpcStoryGameTests.removePlayer(h, player);
+                })
+                .thenSucceed();
+    }
+
+    /** Review Focus 1: a player standing by a timer giver gets one gift; leaving and returning is still refused. */
+    private static void itemGiverGivesOnceWhileStanding(GameTestHelper h) {
+        giver(h, "GtGiverF", 0, 0, 900006, 0, 1, 600, giverItem(0, "apple", 2), "");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = visitor(h, "GtGiverP7", 2, 0, messages);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertValueEqual(2L, count(player, Items.APPLE), "the gift"))
+                .thenIdle(100)
+                .thenExecute(() -> {
+                    h.assertValueEqual(2L, count(player, Items.APPLE), "one gift while standing 100 ticks");
+                    player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(12, 0)));
+                })
+                .thenIdle(25)
+                .thenExecute(() -> player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(2, 0))))
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    h.assertValueEqual(2L, count(player, Items.APPLE), "back within the cooldown: refused");
+                    h.assertValueEqual(1L, saidBy(messages, "GtGiverF"), "one line: " + messages);
+                    NpcStoryGameTests.removePlayer(h, player);
+                })
+                .thenSucceed();
+    }
+
+    /** Ruling P2: the day change is the record set to the day before (the game time cannot be advanced). */
+    private static void itemGiverOnceAndDaily(GameTestHelper h) {
+        var once = giver(h, "GtGiverG", 0, 0, 900007, 1, 1, 0, giverItem(0, "apple", 1), "");
+        var daily = giver(h, "GtGiverH", 0, 4, 900008, 2, 1, 0, giverItem(0, "stick", 1), "");
+        // out of the 3-block offer range: only the offers below
+        ServerPlayer player = visitor(h, "GtGiverP8", 8, 2, new ArrayList<>());
+        try {
+            h.assertTrue(giverJob(once).offer(player), "once: the first visit is given");
+            h.assertFalse(giverJob(once).offer(player), "once: the second visit is refused");
+            h.assertValueEqual(1L, count(player, Items.APPLE), "once: one apple");
+
+            h.assertTrue(giverJob(daily).offer(player), "daily: the first visit is given");
+            h.assertFalse(giverJob(daily).offer(player), "daily: refused the same day");
+            long today = h.getLevel().getGameTime() / 24000L;
+            h.assertValueEqual(today, giverData(player).time(900008).orElse(-1L), "daily: recorded as the day");
+            giverData(player).setTime(900008, today - 1);
+            h.assertTrue(giverJob(daily).offer(player), "daily: given on a later day");
+            h.assertValueEqual(2L, count(player, Items.STICK), "daily: two sticks");
+            h.assertValueEqual(today, giverData(player).time(900008).orElse(-1L), "daily: recorded as today");
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    /** Review Focus 1: no free slot for every stack → nothing given and no cooldown recorded. */
+    private static void itemGiverFullInventoryKeepsCooldown(GameTestHelper h) {
+        var npc = giver(h, "GtGiverI", 0, 0, 900009, 0, 1, 600,
+                giverItem(0, "apple", 2) + "," + giverItem(1, "stick", 3), "");
+        List<String> messages = new ArrayList<>();
+        ServerPlayer player = visitor(h, "GtGiverP9", 8, 2, messages);
+        try {
+            for (int i = 0; i < 35; i++) {
+                player.getInventory().setItem(i, new ItemStack(Items.DIRT));
+            }
+            h.assertFalse(giverJob(npc).offer(player), "one free slot for two stacks: refused");
+            h.assertValueEqual(0L, count(player, Items.APPLE), "nothing given");
+            h.assertFalse(giverData(player).time(900009).isPresent(), "no cooldown recorded");
+            h.assertValueEqual(0L, saidBy(messages, "GtGiverI"), "nothing said: " + messages);
+
+            player.getInventory().setItem(0, ItemStack.EMPTY);
+            h.assertTrue(giverJob(npc).offer(player), "two free slots: given");
+            h.assertValueEqual(2L, count(player, Items.APPLE), "apples given");
+            h.assertValueEqual(3L, count(player, Items.STICK), "sticks given");
+            h.assertTrue(giverData(player).time(900009).isPresent(), "recorded after the gift");
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+        }
+        h.succeed();
+    }
+
+    private static void itemGiverAvailabilityAndSight(GameTestHelper h) {
+        giver(h, "GtGiverJ", 0, 0, 900010, 0, 1, 600, giverItem(0, "apple", 1),
+                ", igAvailability:{AvailabilityPlayerNames:[{Name:\"GtGiverP11\", Availability:1}]}");
+        for (int z = -2; z <= 2; z++) {
+            for (int y = 0; y <= 3; y++) {
+                h.setBlock(CENTER.offset(-1, y, z), Blocks.STONE);
+            }
+        }
+        List<String> messages = new ArrayList<>();
+        ServerPlayer seen = visitor(h, "GtGiverP10", 2, 0, messages);
+        ServerPlayer excluded = visitor(h, "GtGiverP11", 0, 2, messages);
+        ServerPlayer hidden = visitor(h, "GtGiverP12", -2, 0, messages);
+        h.succeedWhen(() -> {
+            h.assertValueEqual(1L, count(seen, Items.APPLE), "an available player in sight gets the gift");
+            // all three were checked at the same time
+            h.assertValueEqual(0L, count(excluded, Items.APPLE), "a player failing the availability gets nothing");
+            h.assertValueEqual(0L, count(hidden, Items.APPLE), "a player behind a wall gets nothing");
+            h.assertFalse(giverData(excluded).time(900010).isPresent(), "no record for the excluded player");
+            h.assertFalse(giverData(hidden).time(900010).isPresent(), "no record for the hidden player");
+            NpcStoryGameTests.removePlayer(h, seen);
+            NpcStoryGameTests.removePlayer(h, excluded);
+            NpcStoryGameTests.removePlayer(h, hidden);
+        });
+    }
+
+    /** Own environment: two new givers take the next ids from a fresh {@code customnpcs_global}. */
+    private static void itemGiverIdAssignedOnFirstTick(GameTestHelper h) {
+        var a = NpcCombatGameTests.npc(h, 0, 0);
+        var b = NpcCombatGameTests.npc(h, 3, 0);
+        merge(h, a, "{NpcJob:4, ItemGiverId:0}");
+        merge(h, b, "{NpcJob:4, ItemGiverId:0}");
+        h.assertValueEqual(0, giverJob(a).itemGiverId(), "no id before the first tick");
+        h.succeedWhen(() -> {
+            int idA = giverJob(a).itemGiverId();
+            int idB = giverJob(b).itemGiverId();
+            h.assertTrue(idA > 0 && idB > 0, "ids assigned: " + idA + ", " + idB);
+            h.assertTrue(idA != idB, "different ids: " + idA);
+            h.assertValueEqual(java.util.Set.of(1, 2), java.util.Set.of(idA, idB), "the fresh counter's first ids");
+            h.assertValueEqual(idA, NpcGameTests.saveNpc(h, a).getIntOr("ItemGiverId", -1), "the id is saved");
+        });
+    }
+
+    /** Review Focus 1: the record is in the player file; a re-login does not reset the cooldown. */
+    private static void itemGiverRecordSurvivesRelogin(GameTestHelper h) {
+        var npc = giver(h, "GtGiverK", 0, 0, 900011, 0, 1, 600, giverItem(0, "apple", 1), "");
+        UUID uuid = UUID.randomUUID();
+        List<String> messages = new ArrayList<>();
+        ServerPlayer first = NpcCommandGameTests.survivalServerPlayer(h, "GtGiverP13", uuid, c -> messages.add(c.getString()));
+        first.snapTo(h.absoluteVec(NpcCombatGameTests.offset(2, 0)));
+        ServerPlayer[] again = {null};
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertValueEqual(1L, count(first, Items.APPLE), "the gift"))
+                .thenExecute(() -> NpcStoryGameTests.removePlayer(h, first))
+                .thenIdle(25)
+                .thenExecute(() -> {
+                    again[0] = NpcCommandGameTests.returningSurvivalPlayer(h, "GtGiverP13", uuid, c -> {});
+                    again[0].snapTo(h.absoluteVec(NpcCombatGameTests.offset(2, 0)));
+                    h.assertTrue(giverData(again[0]).time(900011).isPresent(), "the record was loaded");
+                })
+                .thenIdle(40)
+                .thenExecute(() -> {
+                    h.assertValueEqual(1L, count(again[0], Items.APPLE), "the revisit is refused");
+                    h.assertFalse(giverJob(npc).offer(again[0]), "still in the cooldown");
+                    NpcStoryGameTests.removePlayer(h, again[0]);
+                })
+                .thenSucceed();
+    }
+
+    /** Lossless: the 1.12.2 keys are written back as read, items in the {@code NpcMiscInv} form. */
+    private static void itemGiverKeysRoundTrip(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 0, 0);
+        String patch = "{NpcJob:4, ItemGiverId:900012, igCooldownType:2, igGivingMethod:4, igCooldown:30,"
+                + " igLines:[{Line:\"a\"}, {Line:\"b\"}], igJobInventory:{NpcMiscInv:[{Slot:3, id:\"minecraft:apple\","
+                + " count:5}, {Slot:8, id:\"gtmissing:gadget\", count:1}], NpcMiscInvSize:9},"
+                + " igAvailability:{AvailabilityPlayerNames:[{Name:\"GtGiverNobody\", Availability:1}]}}";
+        merge(h, npc, patch);
+        h.assertValueEqual(JobType.ITEM_GIVER, npc.job().type(), "item giver");
+        CompoundTag saved = NpcGameTests.saveNpc(h, npc);
+        CompoundTag expected = snbt(patch);
+        expected.remove("igAvailability");
+        assertKept(h, expected, saved);
+        h.assertValueEqual("GtGiverNobody", saved.getCompoundOrEmpty("igAvailability").getListOrEmpty("AvailabilityPlayerNames")
+                .getCompoundOrEmpty(0).getStringOr("Name", ""), "availability kept");
+        assertKept(h, expected, NpcGameTests.saveNpc(h, NpcGameTests.loadNpc(h, saved)));
+        h.succeed();
+    }
+
+    /** {@code global.dat} raises the counter; never lowers it; an unreadable file is skipped. */
+    private static void globalDatRaisesCounter(GameTestHelper h) {
+        java.nio.file.Path root = NpcStoryGameTests.privateRoot(h, "global_dat_raises_counter");
+        try {
+            CompoundTag tag = CloneText.parse(fixture("global.dat.json"));
+            java.nio.file.Files.createDirectories(root);
+            net.minecraft.nbt.NbtIo.writeCompressed(tag, root.resolve("global.dat"));
+
+            GlobalData fresh = new GlobalData();
+            h.assertTrue(LegacyWorldImport.importGlobal(fresh, root), "imported");
+            h.assertValueEqual(42, fresh.nextItemGiverId(), "the next id after 41");
+
+            GlobalData ahead = new GlobalData();
+            for (int i = 0; i < 50; i++) {
+                ahead.nextItemGiverId();
+            }
+            LegacyWorldImport.importGlobal(ahead, root);
+            h.assertValueEqual(51, ahead.nextItemGiverId(), "a higher counter is kept");
+
+            java.nio.file.Files.writeString(root.resolve("global.dat"), "not gzip nbt");
+            GlobalData unread = new GlobalData();
+            h.assertFalse(LegacyWorldImport.importGlobal(unread, root), "an unreadable file is skipped");
+            h.assertValueEqual(1, unread.nextItemGiverId(), "the counter is untouched");
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        } catch (CloneText.ParseException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            NpcStoryGameTests.deleteTree(root);
+        }
+        h.succeed();
+    }
+
+    /** Exit-style: a 1.12.2 clone of an item giver gives its upgraded item ({@code minecraft:log} 1 → spruce log). */
+    private static void legacyItemGiverCloneGivesUpgradedItem(GameTestHelper h) {
+        Vec3 source = NpcCombatGameTests.offset(0, 0);
+        var store = CloneStore.of(h.getLevel().getServer());
+        List<String> messages = new ArrayList<>();
+        try {
+            var dir = h.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("customnpcs/clones/9");
+            java.nio.file.Files.createDirectories(dir);
+            java.nio.file.Files.writeString(dir.resolve("GtJobGiverClone.json"), fixture("item_giver_clone.txt"));
+            var run = NpcCommandGameTests.run(h, source, "noppes clone spawn GtJobGiverClone 9");
+            h.assertValueEqual(1, run.result(), "spawn: " + run.error());
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            store.delete(9, "GtJobGiverClone");
+        }
+        ServerPlayer player = visitor(h, "GtGiverP14", 2, 0, messages);
+        h.succeedWhen(() -> {
+            h.assertValueEqual(1L, count(player, Items.SPRUCE_LOG), "the upgraded log is given");
+            h.assertTrue(messages.contains("GtGiverClone: Take this GtGiverP14"), "the clone's line: " + messages);
+            NpcStoryGameTests.removePlayer(h, player);
+        });
     }
 }
