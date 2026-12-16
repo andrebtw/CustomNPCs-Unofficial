@@ -504,9 +504,13 @@ public class EntityCustomNpc extends PathfinderMob {
 
     /**
      * Replaces the job with {@code newJob} (made for this NPC), reset on the server, and rebuilds the goals. The old
-     * job's keys are not written again (1.12.2).
+     * job's keys are not written again (1.12.2), and on the server it is deleted first (a chunk loader that changes
+     * job releases its chunks; 1.12.2 did not).
      */
     public void setJob(JobInterface newJob) {
+        if (!level().isClientSide()) {
+            job.delete();
+        }
         job = newJob;
         if (!level().isClientSide()) {
             job.reset();

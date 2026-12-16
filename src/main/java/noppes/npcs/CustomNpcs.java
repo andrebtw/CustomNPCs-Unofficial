@@ -49,6 +49,7 @@ public final class CustomNpcs {
             NpcGameTests.register(modBus);
         }
         modBus.addListener(NpcNetwork::register);
+        modBus.addListener(noppes.npcs.world.NpcChunkTickets::register);
         modBus.addListener(this::commonSetup);
 
         NeoForge.EVENT_BUS.register(this);
@@ -66,6 +67,8 @@ public final class CustomNpcs {
         // Low priority: outbox mail is delivered after the 1.12.2 player import above (ruling P3).
         NeoForge.EVENT_BUS.addListener(EventPriority.LOW, noppes.npcs.mail.Mails::onLogin);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.mail.Mails::onPlayerTick);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.ServerTickEvent.Post e) ->
+                noppes.npcs.world.NpcChunkTickets.tick(e.getServer()));
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {
@@ -76,6 +79,7 @@ public final class CustomNpcs {
     public void onServerStarting(ServerStartingEvent event) {
         freezeNpcs = false; // not saved: a singleplayer session can open several worlds
         LOGGER.info("Custom NPCs: server starting");
+        noppes.npcs.world.NpcChunkTickets.serverStarted(event.getServer());
         DialogRegistry.get(event.getServer());
         QuestRegistry.get(event.getServer());
         noppes.npcs.util.LegacyWorldImport.run(event.getServer());
@@ -83,6 +87,7 @@ public final class CustomNpcs {
 
     @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
+        noppes.npcs.world.NpcChunkTickets.serverStopped();
         DialogRegistry.unload(event.getServer());
         QuestRegistry.unload(event.getServer());
     }

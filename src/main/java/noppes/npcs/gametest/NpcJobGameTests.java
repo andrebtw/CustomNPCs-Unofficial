@@ -41,6 +41,7 @@ import noppes.npcs.roles.JobFollower;
 import noppes.npcs.roles.JobGuard;
 import noppes.npcs.roles.JobHealer;
 import noppes.npcs.registry.NpcAttachments;
+import noppes.npcs.roles.JobChunkLoader;
 import noppes.npcs.roles.JobConversation;
 import noppes.npcs.roles.JobInterface;
 import noppes.npcs.roles.JobItemGiver;
@@ -49,6 +50,7 @@ import noppes.npcs.roles.JobType;
 import noppes.npcs.constants.EnumQuestCompletion;
 import noppes.npcs.constants.EnumQuestTask;
 import noppes.npcs.util.CostItems;
+import noppes.npcs.world.NpcChunkTickets;
 import noppes.npcs.util.LegacyEntityNames;
 import noppes.npcs.util.LegacyWorldImport;
 import noppes.npcs.world.GlobalData;
@@ -67,6 +69,12 @@ public final class NpcJobGameTests {
     static final String FIXTURE = "/data/customnpcs/gametest_fixture/jobs/";
 
     static {
+        FUNCTIONS.register("chunk_loader_forces_3x3_after_player_seen", () -> NpcJobGameTests::chunkLoaderForces3x3AfterPlayerSeen);
+        FUNCTIONS.register("chunk_loader_releases_after_timeout", () -> NpcJobGameTests::chunkLoaderReleasesAfterTimeout);
+        FUNCTIONS.register("chunk_loader_follows_npc", () -> NpcJobGameTests::chunkLoaderFollowsNpc);
+        FUNCTIONS.register("chunk_loader_releases_on_removal", () -> NpcJobGameTests::chunkLoaderReleasesOnRemoval);
+        FUNCTIONS.register("stale_ticket_released_after_start", () -> NpcJobGameTests::staleTicketReleasedAfterStart);
+        FUNCTIONS.register("future_last_seen_reads_as_now", () -> NpcJobGameTests::futureLastSeenReadsAsNow);
         FUNCTIONS.register("job_none_by_default", () -> NpcJobGameTests::jobNoneByDefault);
         FUNCTIONS.register("job_goal_needs_ai_enabled", () -> NpcJobGameTests::jobGoalNeedsAiEnabled);
         FUNCTIONS.register("bard_keys_round_trip", () -> NpcJobGameTests::bardKeysRoundTrip);
@@ -1297,5 +1305,210 @@ public final class NpcJobGameTests {
             h.assertTrue(messages.contains("GtGiverClone: Take this GtGiverP14"), "the clone's line: " + messages);
             NpcStoryGameTests.removePlayer(h, player);
         });
+    }
+
+    // ---- chunk loader ----
+
+    /** A chunk loader (NpcJob 8) at {@code offset(dx, dz)}. */
+    private static EntityCustomNpc chunkLoader(GameTestHelper h, double dx, double dz, String playerName) {
+        var npc = NpcCombatGameTests.npc(h, dx, dz);
+        merge(h, npc, "{NpcJob:8}");
+        // Only this test's own player counts: a neighbouring test's player may be within 48 blocks.
+        ((JobChunkLoader) npc.job()).watchOnly(player -> player.getName().getString().equals(playerName));
+        return npc;
+    }
+
+    /** The 3x3 chunks around the NPC's chunk. */
+    private static java.util.Set<net.minecraft.world.level.ChunkPos> around(EntityCustomNpc npc) {
+        var centre = npc.chunkPosition();
+        var set = new java.util.HashSet<net.minecraft.world.level.ChunkPos>();
+        for (int u = -1; u <= 1; u++) {
+            for (int v = -1; v <= 1; v++) {
+                set.add(new net.minecraft.world.level.ChunkPos(centre.x + u, centre.z + v));
+            }
+        }
+        return set;
+    }
+
+    /** True when the chunk holds the entity ticket of the chunk loader controller (any owner). */
+    private static boolean forced(GameTestHelper h, net.minecraft.world.level.ChunkPos pos) {
+        return NpcChunkTickets.isForced(h.getLevel(), pos);
+    }
+
+    private static void chunkLoaderForces3x3AfterPlayerSeen(GameTestHelper h) {
+        var npc = chunkLoader(h, 0, 0, "GtChunkSeen");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtChunkSeen");
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(300, 300)));
+        try {
+            h.runAfterDelay(30, () -> {
+                try {
+                    h.assertTrue(NpcChunkTickets.held(npc.getUUID()).isEmpty(), "no player near: nothing claimed");
+                    h.assertValueEqual(-1L, ((JobChunkLoader) npc.job()).lastSeen(), "never seen");
+                    player.snapTo(npc.getX() + 20, npc.getY(), npc.getZ());
+                    h.succeedWhen(() -> {
+                        h.assertValueEqual(around(npc), NpcChunkTickets.held(npc.getUUID()), "the 3x3 is claimed");
+                        for (var pos : around(npc)) {
+                            h.assertTrue(forced(h, pos), "forced " + pos);
+                        }
+                        h.assertTrue(((JobChunkLoader) npc.job()).lastSeen() > 0, "seen");
+                    });
+                } catch (RuntimeException | Error e) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                    throw e;
+                }
+            });
+        } catch (RuntimeException | Error e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void chunkLoaderReleasesAfterTimeout(GameTestHelper h) {
+        var npc = chunkLoader(h, 0, 0, "GtChunkTimeout");
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtChunkTimeout");
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(2, 2)));
+        boolean[] expired = {false};
+        h.succeedWhen(() -> {
+            try {
+                if (!expired[0]) {
+                    h.assertValueEqual(around(npc), NpcChunkTickets.held(npc.getUUID()), "claimed first");
+                    player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(300, 300)));
+                    long old = System.currentTimeMillis() - JobChunkLoader.TIMEOUT_MILLIS - 1;
+                    merge(h, npc, "{ChunkPlayerLastSeen:" + old + "L}");
+                    expired[0] = true;
+                }
+                h.assertTrue(NpcChunkTickets.held(npc.getUUID()).isEmpty(), "released after the timeout");
+                for (var pos : around(npc)) {
+                    h.assertTrue(!NpcChunkTickets.dropOwnedTicket(h.getLevel(), npc.getUUID(), pos), "ticket gone " + pos);
+                }
+            } finally {
+                if (expired[0]) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            }
+        });
+    }
+
+    private static void chunkLoaderFollowsNpc(GameTestHelper h) {
+        // From one edge of the arena to the other, 32 blocks: exactly two chunks (outside it, a neighbouring test
+        // clears the NPC).
+        var npc = chunkLoader(h, -16, 0, "GtChunkFollow");
+        npc.setNoGravity(true);
+        npc.setInvulnerable(true);
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtChunkFollow");
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(-14, 2)));
+        var first = new java.util.HashSet<net.minecraft.world.level.ChunkPos>();
+        var second = new java.util.HashSet<net.minecraft.world.level.ChunkPos>();
+        boolean[] moved = {false};
+        try {
+            h.succeedWhen(() -> {
+                try {
+                    if (!moved[0]) {
+                        h.assertValueEqual(around(npc), NpcChunkTickets.held(npc.getUUID()), "claimed first");
+                        first.addAll(around(npc));
+                        npc.teleportTo(npc.getX() + 32, npc.getY(), npc.getZ());
+                        h.assertTrue(!npc.isRemoved(), "still there");
+                        player.snapTo(npc.getX(), npc.getY(), npc.getZ());
+                        second.addAll(around(npc));
+                        moved[0] = true;
+                    }
+                    h.assertValueEqual(second, NpcChunkTickets.held(npc.getUUID()), "the new 3x3 is claimed ");
+                    for (var pos : second) {
+                        h.assertTrue(forced(h, pos), "new chunk forced " + pos);
+                    }
+                    for (var pos : first) {
+                        if (!second.contains(pos)) {
+                            h.assertTrue(!NpcChunkTickets.dropOwnedTicket(h.getLevel(), npc.getUUID(), pos),
+                                    "left behind and released " + pos);
+                        }
+                    }
+                } finally {
+                    if (moved[0]) {
+                        NpcStoryGameTests.removePlayer(h, player);
+                    }
+                }
+            });
+        } catch (RuntimeException | Error e) {
+            NpcStoryGameTests.removePlayer(h, player);
+            throw e;
+        }
+    }
+
+    private static void chunkLoaderReleasesOnRemoval(GameTestHelper h) {
+        var discarded = chunkLoader(h, -6, -6, "GtChunkRemoval");
+        var killedNpc = chunkLoader(h, -3, -6, "GtChunkRemoval");
+        var changed = chunkLoader(h, 0, -6, "GtChunkRemoval");
+        var disabled = chunkLoader(h, 3, -6, "GtChunkRemoval");
+        var cycle = chunkLoader(h, 6, -6, "GtChunkRemoval");
+        cycle.stats.setSpawnCycle(3);
+        var all = List.of(discarded, killedNpc, changed, disabled, cycle);
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtChunkRemoval");
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(0, 0)));
+        boolean[] done = {false};
+        h.succeedWhen(() -> {
+            try {
+                if (!done[0]) {
+                    for (var npc : all) {
+                        h.assertValueEqual(around(npc), NpcChunkTickets.held(npc.getUUID()), "claimed " + npc.getUUID());
+                    }
+                    done[0] = true;
+                    discarded.discard();
+                    NpcDeathGameTests.kill(h, killedNpc);
+                    merge(h, changed, "{NpcJob:0}");
+                    disabled.ai.setAiDisabled(true);
+                    NpcDeathGameTests.kill(h, disabled);
+                    NpcDeathGameTests.kill(h, cycle);
+                }
+                for (var npc : all) {
+                    h.assertTrue(NpcChunkTickets.held(npc.getUUID()).isEmpty(), "released " + npc.getUUID());
+                    for (var pos : around(npc)) {
+                        h.assertTrue(!NpcChunkTickets.dropOwnedTicket(h.getLevel(), npc.getUUID(), pos), "ticket gone " + pos);
+                    }
+                }
+            } finally {
+                if (done[0]) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            }
+        });
+    }
+
+    private static void staleTicketReleasedAfterStart(GameTestHelper h) {
+        var level = h.getLevel();
+        var server = level.getServer();
+        UUID orphan = UUID.randomUUID();
+        // A chunk of its own, far from every test, so that no other ticket can hold it.
+        var chunk = new net.minecraft.world.level.ChunkPos(1_000_000 + h.getLevel().random.nextInt(100_000), 1_000_000);
+        // A ticket as the controller's validation would have inherited it from the saved world.
+        NpcChunkTickets.CONTROLLER.forceChunk(level, orphan, chunk.x, chunk.z, true, false);
+        NpcChunkTickets.inherit(level.dimension(), orphan, java.util.Set.of(chunk));
+        try {
+            h.assertTrue(NpcChunkTickets.isForced(level, chunk), "ticket exists");
+            NpcChunkTickets.sweep(server, 100, 0);
+            h.assertTrue(NpcChunkTickets.isForced(level, chunk), "kept before " + JobChunkLoader.STALE_TICKS);
+            NpcChunkTickets.sweep(server, JobChunkLoader.STALE_TICKS + 5, 10);
+            h.assertTrue(NpcChunkTickets.isForced(level, chunk), "kept: only 595 ticks since a later start");
+            NpcChunkTickets.sweep(server, JobChunkLoader.STALE_TICKS + 5, 0);
+            h.assertTrue(!NpcChunkTickets.isForced(level, chunk), "released after the window");
+            h.assertTrue(NpcChunkTickets.held(orphan).isEmpty(), "forgotten");
+        } finally {
+            NpcChunkTickets.CONTROLLER.forceChunk(level, orphan, chunk.x, chunk.z, false, false);
+            NpcChunkTickets.release(server, orphan);
+        }
+        h.succeed();
+    }
+
+    private static void futureLastSeenReadsAsNow(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 0, 0);
+        long before = System.currentTimeMillis();
+        merge(h, npc, "{NpcJob:8, ChunkPlayerLastSeen:" + (before + 86_400_000L) + "L}");
+        long seen = ((JobChunkLoader) npc.job()).lastSeen();
+        h.assertTrue(seen >= before && seen <= System.currentTimeMillis(), "a future time reads as now: " + seen);
+        merge(h, npc, "{NpcJob:8, ChunkPlayerLastSeen:-1L}");
+        h.assertValueEqual(-1L, ((JobChunkLoader) npc.job()).lastSeen(), "never stays never");
+        merge(h, npc, "{NpcJob:8, ChunkPlayerLastSeen:12345L}");
+        h.assertValueEqual(12345L, ((JobChunkLoader) npc.job()).lastSeen(), "a past time is kept");
+        h.assertValueEqual(12345L, NpcGameTests.saveNpc(h, npc).getLongOr("ChunkPlayerLastSeen", 0L), "saved");
+        h.succeed();
     }
 }

@@ -40,7 +40,6 @@ public final class JobKept extends JobInterface {
         KEYS.put(JobType.SPAWNER, List.copyOf(spawner));
         KEYS.put(JobType.CONVERSATION, List.of("ConversationAvailability", "ConversationQuest", "ConversationDelay",
                 "ConversationRange", "ConversationMode", "ConversationLines", "ConversationQuestTitle"));
-        KEYS.put(JobType.CHUNK_LOADER, List.of("ChunkPlayerLastSeen"));
         List<String> puppet = new ArrayList<>(List.of("Puppet"));
         for (String part : new String[] {"Head", "LArm", "RArm", "Body", "LLeg", "RLeg"}) {
             puppet.add("Puppet" + part);
