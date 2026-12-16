@@ -35,6 +35,7 @@ import noppes.npcs.ai.NpcJobGoal;
 import noppes.npcs.clone.CloneStore;
 import noppes.npcs.clone.LegacyCloneUpgrader;
 import noppes.npcs.entity.EntityCustomNpc;
+import noppes.npcs.roles.JobFollower;
 import noppes.npcs.roles.JobGuard;
 import noppes.npcs.roles.JobHealer;
 import noppes.npcs.roles.JobInterface;
@@ -75,6 +76,13 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("healer_skips_mobs_when_massive_and_not_possible",
                 () -> NpcJobGameTests::healerSkipsMobsWhenMassiveAndNotPossible);
         FUNCTIONS.register("healer_keys_round_trip", () -> NpcJobGameTests::healerKeysRoundTrip);
+        FUNCTIONS.register("follower_walks_to_named_leader", () -> NpcJobGameTests::followerWalksToNamedLeader);
+        FUNCTIONS.register("follower_ignores_other_names", () -> NpcJobGameTests::followerIgnoresOtherNames);
+        FUNCTIONS.register("follower_stops_when_leader_killed", () -> NpcJobGameTests::followerStopsWhenLeaderKilled);
+        FUNCTIONS.register("follower_teleports_when_no_path", () -> NpcJobGameTests::followerTeleportsWhenNoPath);
+        FUNCTIONS.register("follower_does_not_walk_home_while_following",
+                () -> NpcJobGameTests::followerDoesNotWalkHomeWhileFollowing);
+        FUNCTIONS.register("follower_keys_round_trip", () -> NpcJobGameTests::followerKeysRoundTrip);
     }
 
     private NpcJobGameTests() {}
@@ -176,7 +184,6 @@ public final class NpcJobGameTests {
     /** Ruling P1: until its own task, each job keeps its 1.12.2 keys as they were read (guard and healer are ported). */
     private static void unportedJobKeysKept(GameTestHelper h) {
         String[] patches = {
-                "{NpcJob:5, FollowingEntityName:\"GtLeader\"}",
                 "{NpcJob:7, ConversationDelay:400, ConversationRange:20, ConversationLines:[{Slot:0, Line:\"hi\", Npc:\"a\", Sound:\"\", Delay:40}]}",
                 "{NpcJob:11, JobChestMode:2, Range:20}",
         };
@@ -616,5 +623,113 @@ public final class NpcJobGameTests {
             zombie.discard();
             pig.discard();
         });
+    }
+
+    // ---- follower ----
+
+    private static EntityCustomNpc follower(GameTestHelper h, double dx, double dz, String leaderName, int aggroRange) {
+        var npc = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(), NpcCombatGameTests.offset(dx, dz));
+        npc.stats.setAggroRange(aggroRange);
+        merge(h, npc, "{NpcJob:5, FollowingEntityName:\"" + leaderName + "\"}");
+        h.assertValueEqual(JobType.FOLLOWER, npc.job().type(), "follower job");
+        return npc;
+    }
+
+    private static EntityCustomNpc leader(GameTestHelper h, double dx, double dz, String name) {
+        var npc = NpcCombatGameTests.npc(h, dx, dz);
+        npc.display.setName(name);
+        return npc;
+    }
+
+    @Nullable
+    private static EntityCustomNpc leaderOf(EntityCustomNpc follower) {
+        return (EntityCustomNpc) ((JobFollower) follower.job()).leader();
+    }
+
+    private static void followerWalksToNamedLeader(GameTestHelper h) {
+        var leader = leader(h, 6, 0, "GtLeadA");
+        var npc = follower(h, -6, 0, "gtleada", 16);
+        h.succeedWhen(() -> {
+            h.assertTrue(leaderOf(npc) == leader, "the leader is found ignoring case: " + leaderOf(npc));
+            h.assertTrue(npc.getOwner() == leader, "the leader is the owner");
+            h.assertTrue(npc.isFollower(), "isFollower");
+            h.assertTrue(npc.followRange() == 4, "follow range 4 with an owner");
+            h.assertTrue(npc.distanceTo(leader) < 5.0f, "within 5 blocks: " + npc.distanceTo(leader));
+        });
+    }
+
+    private static void followerIgnoresOtherNames(GameTestHelper h) {
+        leader(h, 8, 0, "GtLeadC");
+        var npc = follower(h, -4, 0, "GtLeadB", 16);
+        Vec3 start = npc.position();
+        h.runAfterDelay(80, () -> {
+            h.assertTrue(leaderOf(npc) == null, "no leader: " + leaderOf(npc));
+            h.assertTrue(npc.getOwner() == null, "no owner");
+            h.assertTrue(horizontal(npc.position().subtract(start)) < 0.5d,
+                    "the follower stands: " + npc.position().distanceTo(start));
+            h.succeed();
+        });
+    }
+
+    private static void followerStopsWhenLeaderKilled(GameTestHelper h) {
+        var leader = leader(h, 3, 0, "GtLeadD");
+        var npc = follower(h, 0, 0, "GtLeadD", 16);
+        h.runAfterDelay(40, () -> {
+            h.assertTrue(leaderOf(npc) == leader, "leader found");
+            leader.kill(h.getLevel());
+            h.assertTrue(leaderOf(npc) == null, "a killed leader is dropped");
+            h.assertTrue(npc.getOwner() == null, "no owner");
+            Vec3 still = npc.position();
+            h.runAfterDelay(60, () -> {
+                h.assertTrue(leaderOf(npc) == null, "still no leader");
+                h.assertTrue(npc.position().distanceTo(still) < 0.2d, "the follower stands: " + npc.position().distanceTo(still));
+                h.assertTrue(npc.getNavigation().isDone(), "no path");
+                h.succeed();
+            });
+        });
+    }
+
+    private static void followerTeleportsWhenNoPath(GameTestHelper h) {
+        // A 6 high stone column 14 blocks east, the leader on top: no path, and 22 blocks away.
+        for (int y = 1; y <= 6; y++) {
+            h.setBlock(new net.minecraft.core.BlockPos(CENTER.getX() + 14, y, CENTER.getZ()), Blocks.STONE);
+        }
+        var leader = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(),
+                new Vec3(CENTER.getX() + 14.5, 7, CENTER.getZ() + 0.5));
+        leader.display.setName("GtLeadE");
+        var npc = follower(h, -8, 0, "GtLeadE", 30);
+        h.succeedWhen(() -> {
+            h.assertTrue(leaderOf(npc) == leader, "leader found");
+            h.assertTrue(npc.distanceTo(leader) < 4.0f, "the follower ends next to the leader: " + npc.distanceTo(leader));
+        });
+    }
+
+    private static void followerDoesNotWalkHomeWhileFollowing(GameTestHelper h) {
+        var leader = leader(h, 2, 0, "GtLeadF");
+        leader.ai.setReturnToStart(false); // or the leader walks home itself
+        var npc = follower(h, 0, 0, "GtLeadF", 16);
+        npc.ai.setReturnToStart(true);
+        Vec3 home = npc.position();
+        h.runAfterDelay(30, () -> {
+            h.assertTrue(leaderOf(npc) == leader, "leader found");
+            Vec3 away = h.absoluteVec(NpcCombatGameTests.offset(10, 0));
+            leader.teleportTo(away.x, leader.getY(), away.z);
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(npc.distanceTo(leader) < 5.0f, "stays near the leader: " + npc.distanceTo(leader));
+            h.assertTrue(horizontal(npc.position().subtract(home)) > 3.0d, "not walked home: " + npc.position());
+        });
+    }
+
+    private static double horizontal(Vec3 v) {
+        return Math.sqrt(v.x * v.x + v.z * v.z);
+    }
+
+    private static void followerKeysRoundTrip(GameTestHelper h) {
+        var npc = follower(h, 0, 0, "GtLeadG", 16);
+        CompoundTag saved = NpcGameTests.saveNpc(h, npc);
+        h.assertValueEqual("GtLeadG", saved.getStringOr("FollowingEntityName", "?"), "name kept");
+        h.assertValueEqual(5, saved.getIntOr("NpcJob", -1), "job id");
+        h.succeed();
     }
 }

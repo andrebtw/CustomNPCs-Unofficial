@@ -49,6 +49,7 @@ import noppes.npcs.ai.attack.CommanderGoal;
 import noppes.npcs.ai.attack.PounceTargetGoal;
 import noppes.npcs.ai.movement.NpcPanicGoal;
 import noppes.npcs.ai.movement.NpcMovingPathGoal;
+import noppes.npcs.ai.movement.NpcFollowGoal;
 import noppes.npcs.ai.movement.NpcReturnGoal;
 import noppes.npcs.ai.movement.NpcShelterGoal;
 import noppes.npcs.ai.movement.NpcWaterNavGoal;
@@ -302,6 +303,9 @@ public class EntityCustomNpc extends PathfinderMob {
         // 1.12.2 addRegularEntries: the job right after look (world lines are not ported), unless AIDisabled.
         if (!ai.isAiDisabled() && job.type() != JobType.NONE) {
             goalSelector.addGoal(4, new NpcJobGoal(this));
+        }
+        if (!ai.isAiDisabled()) {
+            goalSelector.addGoal(2, new NpcFollowGoal(this));
         }
         addDoorGoal();
         addShelterGoals();
@@ -626,12 +630,47 @@ public class EntityCustomNpc extends PathfinderMob {
     }
 
     /**
-     * Seam for 1.12.2 getOwner() (scene owner, follower/companion roles, follower job). Roles and
-     * jobs are not ported yet, so an NPC never has an owner.
+     * 1.12.2 getOwner(): none while AIDisabled, else the job's owner (the follower job's leader). Scene and
+     * role owners (follower, companion) join here with their stages.
      */
     @Nullable
     public LivingEntity getOwner() {
-        return null;
+        if (ai.isAiDisabled()) {
+            return null;
+        }
+        return job.owner();
+    }
+
+    /** 1.12.2 {@code followRange}: 4 with an owner, else one less than the aggro range (at least 1). */
+    public int followRange() {
+        return getOwner() != null ? 4 : Math.max(1, stats.getAggroRange() - 1);
+    }
+
+    /**
+     * 1.12.2 {@code tpTo}: puts the NPC behind {@code target} (against its horizontal facing), on the first of
+     * the 3 x 3 spots from there that has room for it; the spots are tried as 1.12.2 did (row {@code i}, depth
+     * {@code j}). Same dimension only (a leader in another dimension is not in this level, so never followed).
+     */
+    public void teleportNear(Entity target) {
+        net.minecraft.core.Direction facing = target.getDirection().getOpposite();
+        net.minecraft.core.BlockPos base = target.blockPosition().offset(facing.getStepX(), 0, facing.getStepZ());
+        for (int i = -1; i < 2; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                net.minecraft.core.BlockPos spot = facing.getStepX() == 0
+                        ? base.offset(i, 0, j * facing.getStepZ())
+                        : base.offset(j * facing.getStepX(), 0, i);
+                // calculateTopPos: climb or sink to the first free column cell above a solid one
+                for (int k = 0; k < 4; k++) {
+                    var at = spot.above(k);
+                    var box = getDimensions(getPose()).makeBoundingBox(at.getX() + 0.5d, at.getY(), at.getZ() + 0.5d);
+                    if (level().noCollision(this, box)) {
+                        teleportTo(at.getX() + 0.5d, at.getY(), at.getZ() + 0.5d);
+                        getNavigation().stop();
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /**
