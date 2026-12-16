@@ -820,12 +820,24 @@ public final class NpcJobGameTests {
     }
 
     private static void conversationModeWaitsForPlayer(GameTestHelper h) {
+        // A long conversation (five lines, 30 ticks apart) runs for 120+ ticks once started, so a sample of
+        // isWorking() every tick shows it if the mode were ignored. The player stands outside the range.
         var a = speaker(h, "GtConvE", 0, 0);
-        conversation(h, a, line(0, "hello", "GtConvE", 0), ", ConversationMode:1b");
+        conversation(h, a, line(0, "hello", "GtConvE", 0) + "," + line(1, "l1", "GtConvE", 30) + ","
+                + line(2, "l2", "GtConvE", 30) + "," + line(3, "l3", "GtConvE", 30) + "," + line(4, "l4", "GtConvE", 30),
+                ", ConversationMode:1b");
         List<String> messages = new ArrayList<>();
         ServerPlayer player = listener(h, "GtConvP3", 30, 0, messages);
-        h.runAfterDelay(80, () -> {
-            h.assertFalse(((JobConversation) a.job()).isWorking(), "not started without a player in range");
+        boolean[] startedEarly = {false};
+        boolean[] waiting = {true};
+        h.onEachTick(() -> {
+            if (waiting[0] && ((JobConversation) a.job()).isWorking()) {
+                startedEarly[0] = true;
+            }
+        });
+        h.runAfterDelay(100, () -> {
+            waiting[0] = false;
+            h.assertFalse(startedEarly[0], "mode on: not started while no player is in range");
             h.assertTrue(messages.isEmpty(), "nothing said: " + messages);
             player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(4, 0)));
             h.succeedWhen(() -> {
