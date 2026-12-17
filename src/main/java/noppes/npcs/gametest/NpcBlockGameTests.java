@@ -83,6 +83,7 @@ public final class NpcBlockGameTests {
         FUNCTIONS.register("border_turns_back_failing_player", () -> NpcBlockGameTests::borderTurnsBackFailingPlayer);
         FUNCTIONS.register("border_lets_qualifying_player_pass", () -> NpcBlockGameTests::borderLetsQualifyingPass);
         FUNCTIONS.register("border_spares_creative", () -> NpcBlockGameTests::borderSparesCreative);
+        FUNCTIONS.register("border_survives_explosion", () -> NpcBlockGameTests::borderSurvivesExplosion);
         FUNCTIONS.register("border_climbs_to_air", () -> NpcBlockGameTests::borderClimbsToAir);
         FUNCTIONS.register("border_discards_pushed_players_pearl", () -> NpcBlockGameTests::borderDiscardsPearl);
         FUNCTIONS.register("border_dismounts_riding_player", () -> NpcBlockGameTests::borderDismountsRidingPlayer);
@@ -1141,6 +1142,26 @@ public final class NpcBlockGameTests {
             NpcStoryGameTests.removePlayer(h, player);
             throw e;
         }
+    }
+
+    /**
+     * Ruling 15: the border is unbreakable, so TNT must not remove it either (blast resistance 3 600 000, as bedrock).
+     * A stone block on the far side of the TNT goes, which proves the blast happened.
+     */
+    private static void borderSurvivesExplosion(GameTestHelper h) {
+        border(h, 0, null);
+        BlockPos tntPos = BORDER_POS.east();
+        BlockPos stonePos = tntPos.east();
+        h.setBlock(stonePos, net.minecraft.world.level.block.Blocks.STONE);
+        Vec3 at = h.absoluteVec(Vec3.atCenterOf(tntPos));
+        net.minecraft.world.entity.item.PrimedTnt tnt =
+                new net.minecraft.world.entity.item.PrimedTnt(h.getLevel(), at.x, at.y, at.z, null);
+        tnt.setFuse(1);
+        h.getLevel().addFreshEntity(tnt);
+        h.succeedWhen(() -> {
+            h.assertBlock(stonePos, b -> b == net.minecraft.world.level.block.Blocks.AIR, b -> net.minecraft.network.chat.Component.literal("the blast ran"));
+            h.assertBlock(BORDER_POS, b -> b == NpcBlocks.BORDER.get(), b -> net.minecraft.network.chat.Component.literal("the border remains"));
+        });
     }
 
     /** The owner of a pearl is in another level: the pearl goes, the owner is not moved. */

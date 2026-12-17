@@ -23,10 +23,10 @@ public final class NpcBlocks {
     public static final DeferredBlock<BlockWaypoint> WAYPOINT = NpcRegistries.BLOCKS.registerBlock("npcwaypoint",
             BlockWaypoint::new, () -> Properties.of().mapColor(MapColor.METAL).sound(SoundType.METAL)
                     .strength(5.0f, 10.0f).noOcclusion());
-    /** Unbreakable ({@code -1}), resistance 10, and no loot table: it never drops. */
+    /** Unbreakable ({@code -1}), blast resistance 3 600 000 (as bedrock: TNT does not remove it) and no loot table. */
     public static final DeferredBlock<BlockBorder> BORDER = NpcRegistries.BLOCKS.registerBlock("npcborder",
             BlockBorder::new, () -> Properties.of().mapColor(MapColor.STONE).sound(SoundType.STONE)
-                    .strength(-1.0f, 10.0f).noOcclusion().noLootTable());
+                    .strength(-1.0f, 3_600_000.0f).noOcclusion().noLootTable());
     public static final DeferredBlock<BlockNpcRedstone> REDSTONE = NpcRegistries.BLOCKS.registerBlock(
             "npcredstoneblock", BlockNpcRedstone::new, () -> Properties.of().mapColor(MapColor.STONE)
                     .strength(50.0f, 2000.0f).noOcclusion());
