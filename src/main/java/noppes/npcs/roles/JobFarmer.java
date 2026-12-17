@@ -146,20 +146,19 @@ public final class JobFarmer extends JobInterface {
         walkTicks = 0;
     }
 
+    /**
+     * Starts the goal every 100 ticks to look for a ripe block, and keeps starting it while there is a target or a
+     * harvest to deliver, so the goal (with its MOVE flag) holds the NPC's movement for the whole job.
+     */
     @Override
     public boolean aiShouldExecute() {
-        if (!(npc.level() instanceof ServerLevel level)) {
+        if (!(npc.level() instanceof ServerLevel)) {
             return false;
+        }
+        if (isPlucking()) {
+            return true;
         }
         int elapsed = elapsed();
-        if (!holding.isEmpty()) {
-            deliver(level, elapsed);
-            return false;
-        }
-        if (ripe != null) {
-            pluck(level, elapsed);
-            return false;
-        }
         scanTicks += elapsed;
         if (scanTicks > SCAN_INTERVAL) {
             scanNow();
@@ -174,13 +173,25 @@ public final class JobFarmer extends JobInterface {
 
     @Override
     public boolean aiContinueExecute() {
-        return false;
+        return isPlucking();
     }
 
-    /** Picks the first ripe tracked block as the target; tracked blocks that are not ripe are forgotten until the next scan. */
+    /**
+     * Delivers what is carried, else walks to the target and harvests it, else picks the first ripe tracked block as
+     * the target (tracked blocks that are not ripe are forgotten until the next scan).
+     */
     @Override
     public void aiUpdateTask() {
         if (!(npc.level() instanceof ServerLevel level)) {
+            return;
+        }
+        int elapsed = elapsed();
+        if (!holding.isEmpty()) {
+            deliver(level, elapsed);
+            return;
+        }
+        if (ripe != null) {
+            pluck(level, elapsed);
             return;
         }
         var iterator = tracked.iterator();

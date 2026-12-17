@@ -139,6 +139,8 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("farmer_drop_and_discard_modes", () -> NpcJobGameTests::farmerDropAndDiscardModes);
         FUNCTIONS.register("farmer_takes_melon_beside_stem", () -> NpcJobGameTests::farmerTakesMelonBesideStem);
         FUNCTIONS.register("farmer_keeps_return_to_start", () -> NpcJobGameTests::farmerKeepsReturnToStart);
+        FUNCTIONS.register("farmer_wanderer_still_reaches_crop_and_chest",
+                () -> NpcJobGameTests::farmerWandererStillReachesCropAndChest);
         FUNCTIONS.register("farmer_without_chest_drops", () -> NpcJobGameTests::farmerWithoutChestDrops);
         FUNCTIONS.register("farmer_range_round_trips", () -> NpcJobGameTests::farmerRangeRoundTrips);
         GLOBAL.register("item_giver_id_assigned_on_first_tick", () -> NpcJobGameTests::itemGiverIdAssignedOnFirstTick);
@@ -1591,6 +1593,16 @@ public final class NpcJobGameTests {
                 npc.getBoundingBox().inflate(4.0d), entity -> entity.getItem().is(item));
     }
 
+    /** True when a goal of {@code type} is running on the NPC's goal selector. */
+    private static boolean running(EntityCustomNpc npc, Class<? extends net.minecraft.world.entity.ai.goal.Goal> type) {
+        for (WrappedGoal goal : npc.goalSelector.getAvailableGoals()) {
+            if (goal.isRunning() && type.isInstance(goal.getGoal())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static void farmerHarvestsRipeWheatIntoChest(GameTestHelper h) {
         var npc = farmer(h, 0, 0, 1);
         var crop = at(2, 0);
@@ -1674,9 +1686,10 @@ public final class NpcJobGameTests {
 
     private static void farmerKeepsReturnToStart(GameTestHelper h) {
         var npc = farmer(h, 0, 0, 1);
+        merge(h, npc, "{Range:12}");
         var job = (noppes.npcs.roles.JobFarmer) npc.job();
         var crop = at(3, 0);
-        var chest = at(-3, 0);
+        var chest = at(-10, 0); // far from home: a return walk would show
         wheat(h, crop, 7);
         h.setBlock(chest, Blocks.CHEST);
         job.scanNow();
@@ -1684,8 +1697,9 @@ public final class NpcJobGameTests {
         h.onEachTick(() -> {
             if (job.isPlucking()) {
                 seen[0] = true;
-                seen[1] |= npc.position().distanceTo(Vec3.atCenterOf(h.absolutePos(CENTER))) > 2.0d;
+                seen[1] |= npc.position().distanceTo(Vec3.atCenterOf(h.absolutePos(CENTER))) > 7.0d;
                 h.assertTrue(npc.ai.isReturnToStart(), "ReturnToStart stays set while working");
+                h.assertFalse(running(npc, noppes.npcs.ai.movement.NpcReturnGoal.class), "no walk home while working");
                 if (!job.holding().isEmpty()) {
                     h.assertTrue(npc.getMainHandItem().is(job.holding().getItem()), "the held item is in the main hand");
                 }
@@ -1698,6 +1712,37 @@ public final class NpcJobGameTests {
             h.assertTrue(NpcGameTests.saveNpc(h, npc).getBooleanOr("ReturnToStart", false), "the saved ReturnToStart is unchanged");
             h.assertTrue(npc.getMainHandItem().isEmpty(), "the hand is empty again");
             h.assertTrue(npc.isVeryNearAssignedPlace(), "walked home after it stopped carrying: " + npc.position());
+        });
+    }
+
+    /** The job goal holds MOVE while the farmer works, so a wandering farmer's wander goal cannot pull it off its way. */
+    private static void farmerWandererStillReachesCropAndChest(GameTestHelper h) {
+        var npc = farmer(h, 0, 0, 1);
+        npc.ai.setMovingType(1);
+        npc.ai.setWalkingRange(10);
+        npc.ai.setReturnToStart(false);
+        var crop = at(6, 0);
+        var chest = at(-6, 0);
+        wheat(h, crop, 7);
+        h.setBlock(chest, Blocks.CHEST);
+        merge(h, npc, "{Range:10}");
+        var job = (noppes.npcs.roles.JobFarmer) npc.job();
+        job.scanNow();
+        int[] idle = new int[2]; // [0] consecutive working ticks without the job goal, [1] the goal ran once
+        h.onEachTick(() -> {
+            boolean goalRuns = running(npc, noppes.npcs.ai.NpcJobGoal.class);
+            if (goalRuns) {
+                idle[1] = 1;
+            }
+            if (!job.isPlucking() || goalRuns) {
+                idle[0] = 0;
+            } else if (idle[1] == 1) {
+                h.assertTrue(++idle[0] < 3, "the job goal holds the NPC while it works");
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(wheatAge(h, crop) >= 0 && wheatAge(h, crop) < 7, "harvested: " + wheatAge(h, crop));
+            h.assertTrue(inChest(h, chest, Items.WHEAT) >= 1, "delivered to the chest");
         });
     }
 

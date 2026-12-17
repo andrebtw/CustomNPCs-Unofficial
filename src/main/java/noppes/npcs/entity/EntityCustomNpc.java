@@ -558,15 +558,15 @@ public class EntityCustomNpc extends PathfinderMob {
         markGoalsDirty();
     }
 
-    /**
-     * Shows the DataInventory gear in the vanilla slots (so the humanoid layers render it) and keeps
-     * vanilla from dropping it: NPC drops are DataInventory's job (2b-3).
-     */
     /** Shows the job's held item (or the main-hand weapon again) after the job changed it. */
     public void refreshHeldItem() {
         applyInventory();
     }
 
+    /**
+     * Shows the DataInventory gear in the vanilla slots (so the humanoid layers render it) and keeps
+     * vanilla from dropping it: NPC drops are DataInventory's job (2b-3).
+     */
     private void applyInventory() {
         if (level().isClientSide()) {
             return;
