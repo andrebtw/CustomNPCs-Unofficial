@@ -15,13 +15,13 @@ worlds: the same mod id (`customnpcs`), the same `noppes.npcs` packages for scri
 ## Progress
 
 <p align="center">
-  <img src="docs/progress.svg" alt="Port progress: about 21%. Scaffold 100%, server core 60%, networking 0%, GUIs and rendering 2%, scripting 0%." width="840">
+  <img src="docs/progress.svg" alt="Port progress: about 22%. Scaffold 100%, server core 65%, networking 0%, GUIs and rendering 2%, scripting 0%." width="840">
 </p>
 
 | Stage | What it covers | Weight | Done |
 |---|---|---:|---:|
 | 1. Scaffold | Build, mod loading, registries | 2 | 100% |
-| 2. Server core | NPC entity, its data, AI, combat, `/noppes`, world controllers, items, blocks, roles | 30 | 60% |
+| 2. Server core | NPC entity, its data, AI, combat, `/noppes`, world controllers, items, blocks, roles | 30 | 65% |
 | 3. Networking | The ~320 client/server packets | 9 | 0% |
 | 4. GUIs and rendering | Every screen, the widget toolkit, containers, model parts and animation | 44 | 2% |
 | 5. Scripting | The script API, Nashorn engine, wrappers and events | 15 | 0% |
@@ -52,6 +52,8 @@ come in stages 3 and 4.
   back (with availability conditions), redstone blocks that react to players, soulstones that store and release
   mobs, the cloner, the pather and the teleporter. They are set up with `/data merge block` and `/give`. The mailbox
   and carpentry bench can be placed but have no screen or model yet.
+- **Jobs without screens:** guard, healer, farmer, follower, chunk loader, conversation, item giver and spawner. They
+  are set up with `/data merge entity` on the 1.12.2 keys, and 1.12.2 clones keep their job.
 
 ### Moving a 1.12.2 world over
 
@@ -69,7 +71,8 @@ named in the server log.
 ## What doesn't work yet
 
 - No screens: no NPC editor, dialog window, quest log, trader, bank or mailbox screens (stages 3 and 4).
-- No NPC roles or jobs yet (trader, follower, companion, transporter, banker, guard...).
+- No NPC roles yet (trader, follower, companion, transporter, banker...), and no job editors. The bard plays no
+  music, and the puppet and builder jobs keep their data but do nothing.
 - The mounter and scripter items do nothing yet; mailbox and bench are placeholders; no crafting recipes (use the
   creative tab or `/give`); no editors for the waypoint, border, redstone, cloner or pather settings.
 - No scripting (stage 5).
@@ -87,7 +90,7 @@ Requires JDK 21.
 ./gradlew runServer          # dev server
 ```
 
-Current suite: **235 JUnit tests and 454 GameTests**, all passing.
+Current suite: **306 JUnit tests and 616 GameTests**, all passing.
 
 ## How the port is made
 

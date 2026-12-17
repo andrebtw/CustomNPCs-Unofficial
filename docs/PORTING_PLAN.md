@@ -235,7 +235,12 @@ the target, round trip of a stuck shot).
   teleporter jump feels right and never breaks blocks in survival; the teleporter's right-click does not swing or jump
   (R10); opening a door or pressing a button with the teleporter in hand does not jump; the pather's chat lines show translated; the pather's cross-level case (Task 7 dropped its GameTest, a nether
   entity never ticks in a GameTest server); the empty soulstone does not trigger vanilla interaction (villager trade,
-  animal feeding) on the client; tool clicks on an attacking NPC are claimed (R9)).
+  animal feeding) on the client; tool clicks on an attacking NPC are claimed (R9)); 2d-6 (NPC chat lines show as `<name>: text` with colours and
+`{player}` replaced, and their sounds play; a farmer shows the crop in its hand while carrying and swings when it
+harvests; a healer swings and looks at its target; a follower walks smoothly behind its leader and teleports with no
+visual glitch; a chunk loader keeps redstone running in its 3×3 chunks after you fly away; `/data merge entity
+@e[type=customnpcs:customnpc,limit=1,sort=nearest] {NpcJob:3,GuardTargets:["entity.Zombie.name"]}` works from chat; a
+bard NPC is silent (stage 4)).
 **Stage 2c (movement AI, design `docs/superpowers/specs/2026-11-10-stage-2c-movement-design.md`):**
 **2c-1 ✅ (plan `docs/superpowers/plans/2026-11-10-stage-2c1-standing-home-interaction.md`):** the home point (start
 block + `PositionOffsetX/Z / 10`, height from the 1.12.2 collision scan, cached 20 ticks) and home dimension
@@ -452,7 +457,7 @@ unlogged; `Attributes`, `ActiveEffects`, `HandItems`, `ArmorItems`, `HandDropCha
 `StartPos`, `MovingPathNew`, `HomeDimension(Id)` and the transporter and item-giver ids go through `cleanTags`; the
 entity id `customnpcs.` becomes `customnpcs:`; every other vanilla key (`Health`, `Fire`, `Air`, `CustomName`, `Tags`,
 `NoAI`, ...) is kept because 1.21.11 reads it under the same name; keys of systems not ported yet (lines, sounds, roles,
-jobs, scripts, transform, animation, puppet) stay in the file, unlogged, for the stage that ports them.
+scripts, transform, animation) stay in the file, unlogged, for the stage that ports them; the job keys are read since 2d-6 (bard, puppet and builder keep theirs).
 Fixed 1.12.2 bugs: a tab that was not a number silently became tab 0 and logged a stack trace (now a Brigadier integer
 error); `spawn` and `grid` refused position 0,0,0; `add` wrote every same-named NPC in range to one file, so the last
 write won; `del` threw an untranslated `message.mod.error`; `%` and `_` were handled differently by `add` and `spawn`.
@@ -917,12 +922,122 @@ twice, and once 531/532 with `wanderer_outside_range_walks_home` failing on tick
 other two runs). Known
 flakes seen while building 2d-5 (green on re-run): `pausing_wanderer_starts_at_1122_pace` (Task 4 gate),
 `exit_kill_loot_xp_respawn` (Task 8), `wanderer_outside_range_walks_home` (final gate run 2) and `availability_daytime_by_day` (fixed, see above).
+**2d-6 ✅ (plan `docs/superpowers/plans/2026-12-16-stage-2d6-npc-jobs.md`, design
+`docs/superpowers/specs/2026-12-16-stage-2d6-npc-jobs-design.md`):** NPC jobs that need no screen, plus the two open
+2d-4 mail bugs. `noppes.npcs.roles.JobType` (the 1.12.2 ids: 0 none, 1 bard, 2 healer, 3 guard, 4 item giver, 5
+follower, 6 spawner, 7 conversation, 8 chunk loader, 9 puppet, 10 builder, 11 farmer), `JobInterface` (the 1.12.2
+hooks) and `NpcJobGoal`; `NpcJob` on the NPC root selects the job and the job's keys live on the NPC root as in
+1.12.2. A job is set with `/data merge entity` on the 1.12.2 keys (no new commands). `NpcLines.say` sends `<name>:
+text` with `{player}`, `@p`, `@npc` and `&` handled, and plays the line's sound to that player. Ported jobs: `JobGuard`
+(`GuardTargets`, the 1.12.2 entity name table in `LegacyEntityNames`, the old animal/mob/creeper flags through
+`MobCategory`), `JobHealer` (`HealerData` and the old form), `JobFarmer` (scan, harvest, chest modes 0..2, held item
+in the main hand), `JobFollower` with the reusable `NpcFollowGoal`, `JobChunkLoader` (3×3 ticking chunks through a
+NeoForge `TicketController`, 48 blocks, 10 minutes), `JobConversation` (lines, availability, quest start),
+`JobItemGiver` (five giving methods, the `item_giver_data` attachment, `global.dat` id counter, `itemgivers` player
+import) and `JobSpawner` (both sets, clone and entity entries, helpers tracked by the spawner's UUID). The bard, puppet
+and builder keep their 1.12.2 keys verbatim and do nothing (bard and puppet stage 4, builder stage 4/5). The mail
+outbox now delivers exactly once (`OutboxId`, `OutboxReceived`, entries dropped after `PlayerEvent.SaveToFile`) and
+entries expire after 90 days. The border block's resistance is now 3 600 000 (ruling 15), so TNT no longer removes it.
+User rulings (2026-12-16, all sixteen approved): (1) the job framework as one `NpcJob` holder with the jobs as
+classes, keys on the NPC root, the root `Type` key neither read nor written; (2) NPC chat lines as a system message
+now, the bubble in stage 4; (3) the guard, healer, farmer, follower, chunk loader, conversation, item giver and
+spawner ported, as specified; (4) bard, puppet and builder keep their data and do nothing; (5) no new commands;
+(6) the follower leader rules and `getOwner()`; (7) the healer once per period; (8) the chunk loader's ticket
+validation and release rules; (9) the item giver's record, import and `global.dat` rules; (10) the spawner's keys,
+old forms and helper tracking; (11) the legacy upgrade of `igJobInventory`, `JobHolding` and spawner entries;
+(12) the mail outbox delivered exactly once; (13) outbox expiry after 90 days; (14) constants until a config slice
+(chunk loader 48 blocks and 10 minutes, item giver 3 and 10 blocks, outbox 90 days); (15) the border resistance 3 600
+000 plus `border_survives_explosion`; (16) one exit story as a GameTest.
+Controller rulings (execution): (P1) until its own task, every unported job id is a kept-keys placeholder, so no
+1.12.2 job key is lost; (P2) the daily item-giver test sets the player's record to the previous day, since no command
+or environment advances game time; (T1-a) loading the same `NpcJob` keeps the job instance and reloads its keys (a
+`/data merge` must not restart a conversation or orphan spawner helpers); (T1-b) a job change calls the old job's
+`delete()`; (T1-c) the root `Puppet` compound is kept only while `NpcJob` is 9; (T1-d) a line's sound plays even with
+blank text; (T2-a) `GuardTargets` is written in the 1.12.2 `[{Line:"..."}]` form and read in both forms; (T2-b) the
+healer treats an NPC of a hostile faction as an enemy without the `AttackOtherFactions` gate (1.12.2 had none); (T2-c)
+the healer doses on a per-effect next-dose tick (the 1.12.2 `% speed < 3` missed with vanilla's every-other-tick goal
+evaluation); (T2-d) `LegacyEntityNames` is the 1.12.2 `EntityList` name table checked against the vanilla
+`EntityIdFix` map; (T3-a) a follower teleports when there is no path that reaches its leader (a walled leader always
+yields a partial path); (T3-b) the first leader search runs at once; (T4-a, T4-b) missing conversation range, delay
+and quest keys load as 0 (1.12.2 `getInteger`), the 20, 400 and -1 defaults apply to a fresh job only; (T5-a) a
+chained giver skips empty slots, and an empty chain gives nothing, says nothing and records nothing; (T5-b) an
+`AIDisabled` giver keeps id 0; (T5-c) `global.dat` is re-read every start, raising the counter is idempotent; (T5-d)
+the `itemgivers` import fills only ids the player has no record for; (T6-a) `reset()` releases only the chunk tickets
+the instance claimed; (T6-b) "never seen" is -1; (T6-c) the test seam `JobChunkLoader.watchOnly`; (T6-d) no
+`ChuckLoaders` cap until the config slice; (T7-a) a stem's fruit is a non-air block without a block entity at the
+stem's facing; (T7-b) a missing `JobChestMode` loads as 1; (T7-c) a reloaded farmer carrying an item rescans for a
+chest once before dropping; (T7-d) the scan is a ±`Range` cube, server thread, once per 1200 ticks; (T7-e) after 400
+ticks walking to the chest the farmer inserts from where it stands; (T8-a) each alive spawner turn starts the
+cooldown (×0.9/1.1); (T8-b) `stop()` only adopts and checks helpers, the full reset stays on `reset()` and
+`killed()`; (T8-c) the one-by-one cycle continues after the highest slot still out; (T8-d) missing spawner cooldown,
+`DespawnInReset`, `IsExactOffsetSpawn` and `DespawnOnTargetLost` load as 0/false; (T8-e) `count` is not saved,
+`SpawnMaximum` is read and written back; (T8-f) an entity entry without `DataVersion` is current data, only older
+versions are upgraded; (T8-g) spawn data is built once per job instance and cached; (T8-h) an entry counts as present
+when the set has any entry, validity is checked at spawn time; (T8-i) the corrected spawn position is centred in its
+block; (T9-a) `OutboxId` is stripped from the mailbox copy and `add` always assigns a fresh id; (T9-b) expiry runs in
+each player's 200-tick check; (T9-c) the five outbox GameTests share one `MailOutboxEnvironment`; (T10-a) the exit
+test's mutation is `ONCE` → true instead of record-before-give (killed in Task 5).
+Fixed 1.12.2 bugs: the guard's old `GuardAttack*` flags added nothing (reversed `isAssignableFrom`); the farmer never
+found a first chest (so chest mode always dropped) and overwrote the saved `ReturnToStart` while harvesting; a chained
+item giver never gave (index 0 skipped and never advanced), and an empty chain started the cooldown and said its line
+(T5-a); the spawner's one-by-one type ran one past the last entry, `reset` adopted only dead entities so a reload
+orphaned every living helper, helpers were tracked by session entity id, and a helper killed at once let the spawner
+refill at once (T8-a); `HealerSettings.setTime` set the speed (API only, noted); the root `Type` key was written by
+both role and job; outbox mail was delivered twice (or lost) around a crash and never expired.
+Review fixes (2d-6): (T4) the conversation mode test was vacuous, it now samples `isWorking` every tick; (T6) the
+chunk loader's `serverStarted` cleared the inherited tickets after the validation callback had run, so they were
+forgotten and never swept (it now only records the start tick, new GameTest `inherited_ticket_survives_server_start`);
+(T7) the farmer's `MOVE` flag was nominal and the return-home test did not isolate `blocksReturnHome` (the goal now
+runs continuously while plucking, the test is isolated, a replant-removal mutation kills `farmer_harvests_once`); (T8)
+an alive turn was not gated on the aggro range and burned the cooldown, the legacy entity fixture read as current
+data, and the cooldown test killed its mutation only about 2.5% of the time (aggro gate before the cooldown, fixture
+with `HandItems`, an `isOnCooldown` hook); (T9) outbox entries without an id got a random id at load, unpersisted, so
+a crash gave a double delivery (a deterministic id, outbox left dirty); (T10) the exit test never discarded its extra
+NPCs (cleanup registered first, per-step guards). Two 2d-4 assertions changed in Task 9 (the outbox is emptied after
+the save, not at delivery).
+Mutation checks: (T1) dropping the builder keys fails `puppet_and_builder_keys_kept`; (T2) five mutations, each
+caught (e.g. `equalsIgnoreCase` → `equals` for the guard names); (T3) `equalsIgnoreCase` → `equals` fails the leader
+test; (T4) ignoring `Delay` and ignoring the mode each fail their tests; (T5) record-before-give and a chained
+`> 0` are caught; (T6) dropping `delete()` and re-adding the start-up clear are caught; (T7) the 1.12.2 chest
+comparison fails five tests, the return-home and replant mutations fail theirs; (T8) the brief's two mutations and
+three more are caught (the no-cooldown-start one only intermittently before the hook); (T9) taking at delivery fails
+three outbox tests, border resistance 10 fails `border_survives_explosion`, skipping `hasReceived` and `describeNote`
+always "dropped" are caught; (T10) `ONCE` → true fails the exit test.
+Exit test `exit_jobs_story` (Task 10): a guard kills a zombie; a healer gives a survival player regeneration; a
+conversation between two NPCs ends by starting a quest for the player; an item giver gives once and refuses the second
+time; a spawner attacked by the player spawns its clone helper targeting the player; a farmer harvests wheat into a
+chest; a follower walks to its leader; a 1.12.2 item giver clone with a 1.12.2 item in `igJobInventory` spawns with the
+job and gives the upgraded item.
+Deferred minors from 2d-6: (T1) five per-task minors in `task-1-review.md`; the death-hook killer fallback went to
+Task 8. (T2) six minors (`task-2-review.md`). (T3) five minors (`task-3-review.md`). (T4) four minors
+(`task-4-review.md`). (T5) four minors (`task-5-review.md`). (T6) no dimension-change test; `dropOwnedTicket` and
+`isForced` test helpers live in `NpcChunkTickets`; inline fully-qualified names; a redundant re-force in
+`inherited_ticket_survives_server_start`. (T7) a rejected stem fruit stays tracked and is retargeted forever; carrots
+and potatoes yield one item (1.12.2 the same); the Range-32 scan of 65³ blocks runs in one tick per farmer (stagger or
+sphere); `moveTo` re-paths every 2 ticks; the held item is lost on death or job change (1.12.2 the same); no test pins
+the `MOVE` flag; `MOVE` at priority 4 delays shelter, panic and tactic goals until the walk ends (bounded by the
+walk limit); `refreshHeldItem` sits between `applyInventory` and its javadoc. (T8) no failure-time cleanup in async
+GameTests (suite-wide); `setGameMode(SURVIVAL)` could move into `survivalServerPlayer`; the `die()` direct-entity
+fallback is untested; a missing clone is re-read from disk every turn; `LegacyEntityData` is public and could be
+marked internal; a fresh spawner starts with no cooldown (1.12.2 started at now + cooldown). (T9) an integrated-server
+owner's data lives in `level.dat`, written after the outbox, so a crash can lose that owner's outbox mail; the expiry
+log line and server-start expiry are untested; the expiry line says "dropped" for mail received but not yet saved;
+`KEPT` suffix needs a javadoc. (T10) cleanup steps not individually guarded beyond the fix; the 400-tick budget has no
+measured margin; the clone fixture name `GtGiverClone` is shared with another test; an empty `clones/9` directory is
+left. Still open from 2d-5: every minor in the 2d-5 list above (M3, the border TNT, is closed by ruling 15). Closed
+from 2d-4: the outbox crash-window duplicate and outbox expiry.
+Follow-ups: the job editors, bard music, the puppet and builder (stages 4/5), the `ChuckLoaders` cap and other
+constants in a config slice, the item-giver, conversation and healer lines' bubbles.
+Tests: JUnit 258 → 306, GameTests 532 → 616. Known flakes seen while building 2d-6 (each once, green on re-run):
+`wanderer_outside_range_walks_home`, `exit_ranged_npc_shoots_then_switches_to_melee` and `exit_kill_loot_xp_respawn`.
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
 and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; ~~**2d-4**
 transport, bank and mail (money, import of the 1.12.2 `.dat` files and player sections, `/moneynpc`, `/noppes
 transport|bank|mail`)~~ ✅; ~~**2d-5** items and blocks without screens (waypoint, border, redstone, soulstones,
-cloner, pather, teleporter, `Availability`)~~ ✅. Next: roles and jobs (trader, follower, companion, transporter,
-banker, guard...), the border regions and a config slice (currencies, mail timings, commission); items and blocks that
+cloner, pather, teleporter, `Availability`)~~ ✅; ~~**2d-6** NPC jobs (guard, healer, farmer, follower, chunk loader,
+conversation, item giver, spawner) and the mail outbox fixes~~ ✅. Next: **2d-7** roles (trader, follower, companion,
+transporter, banker, postman, auctioneer), the border regions and a config slice (currencies, mail timings, commission,
+the constants above); items and blocks that
 only open a GUI, and the mounter, scripter, recipes and mailbox/bench screens, move to stages 3/4 and 5.
 **Stage 2 exit criterion met** (wand placement, save/load, fighting, AI settings by command and by NBT); stage 2d
 continues with the slices above.
