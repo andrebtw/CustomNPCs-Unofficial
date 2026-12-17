@@ -156,6 +156,8 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("farmer_without_chest_drops", () -> NpcJobGameTests::farmerWithoutChestDrops);
         FUNCTIONS.register("farmer_range_round_trips", () -> NpcJobGameTests::farmerRangeRoundTrips);
         FUNCTIONS.register("spawner_spawns_helper_when_attacked", () -> NpcJobGameTests::spawnerSpawnsHelperWhenAttacked);
+        FUNCTIONS.register("spawner_waits_for_target_in_aggro_range",
+                () -> NpcJobGameTests::spawnerWaitsForTargetInAggroRange);
         FUNCTIONS.register("spawner_one_by_one_cycles", () -> NpcJobGameTests::spawnerOneByOneCycles);
         FUNCTIONS.register("spawner_all_spawns_every_entry", () -> NpcJobGameTests::spawnerAllSpawnsEveryEntry);
         FUNCTIONS.register("spawner_dead_set_on_death", () -> NpcJobGameTests::spawnerDeadSetOnDeath);
@@ -1943,14 +1945,18 @@ public final class NpcJobGameTests {
         hit(h, npc, player, 1.0f);
         Entity[] first = {null};
         long[] firstSeenAt = {0L};
+        boolean[] cooldownAtSpawn = {false};
         h.startSequence()
                 .thenWaitUntil(() -> {
                     var helpers = helpers(h, npc, EntityCustomNpc.class);
                     h.assertTrue(!helpers.isEmpty(), "the first helper");
+                    // Recorded once, in the tick the helper is seen (no retry until a 20-tick refresh sets it).
                     first[0] = helpers.get(0);
                     firstSeenAt[0] = System.currentTimeMillis();
+                    cooldownAtSpawn[0] = spawnerJob(npc).isOnCooldown();
                     first[0].kill(h.getLevel()); // at once, in the tick it is seen
                 })
+                .thenExecute(() -> h.assertTrue(cooldownAtSpawn[0], "the turn itself started the cooldown"))
                 .thenExecuteFor(40, () -> h.assertTrue(helpers(h, npc, EntityCustomNpc.class).isEmpty(),
                         "no new helper within 40 ticks"))
                 .thenWaitUntil(() -> {
@@ -1964,6 +1970,44 @@ public final class NpcJobGameTests {
                     NpcStoryGameTests.removePlayer(h, player);
                     helpers(h, npc, EntityCustomNpc.class).forEach(Entity::discard);
                     deleteClones(h, "GtSpawnCool");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * A target beyond the aggro range (but within SettingDistance) takes no turn: no cooldown, no cycle step; once it
+     * comes within range the first entry spawns at once.
+     */
+    private static void spawnerWaitsForTargetInAggroRange(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnNear");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:4000L, SettingWhenAlive:{SpawnType:0, DespawnOnTargetLost:1b,"
+                + " DataEntitys:[" + cloneEntry("GtSpawnNear") + "]}");
+        npc.stats.setAggroRange(4);
+        npc.ai.setOnAttack(3); // the spawner does not walk up to the player
+        var job = spawnerJob(npc);
+        var player = attacker(h, "GtSpawnP10", 10, 0);
+        hit(h, npc, player, 1.0f);
+        h.startSequence()
+                .thenExecuteFor(10, () -> {
+                    h.assertTrue(npc.distanceTo(player) > 4.0f, "precondition: the player is beyond the aggro range");
+                    h.assertTrue(helpers(h, npc, EntityCustomNpc.class).isEmpty(), "nothing spawns out of range");
+                    h.assertFalse(job.isOnCooldown(), "no turn taken, so no cooldown");
+                    h.assertValueEqual(0, job.nextSlot(false), "the cycle does not move");
+                })
+                .thenIdle(15) // past the NPC's hurt window, so the second hit gets through
+                .thenExecute(() -> {
+                    player.snapTo(npc.position().add(2.0d, 0.0d, 0.0d));
+                    hit(h, npc, player, 1.0f);
+                })
+                // The hit knocks the spawner back: the player keeps beside it.
+                .thenExecuteFor(20, () -> player.snapTo(npc.position().add(2.0d, 0.0d, 0.0d)))
+                .thenExecute(() -> {
+                    var helpers = helpers(h, npc, EntityCustomNpc.class);
+                    h.assertValueEqual(1, helpers.size(), "the first helper spawns at once in range");
+                    h.assertValueEqual(0, helpers.get(0).getPersistentData().getIntOr("NpcSpawnerSlot", -1), "slot 0");
+                    NpcStoryGameTests.removePlayer(h, player);
+                    helpers.forEach(Entity::discard);
+                    deleteClones(h, "GtSpawnNear");
                 })
                 .thenSucceed();
     }
@@ -2107,7 +2151,8 @@ public final class NpcJobGameTests {
     /** A 1.12.2 entity entry (marked {@code DataVersion} 1343 by the clone upgrade) is upgraded when it spawns. */
     private static void spawnerEntityEntryUpgradesLegacy(GameTestHelper h) {
         var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:3000L, SettingWhenAlive:{SpawnType:0, DespawnOnTargetLost:1b,"
-                + " DataEntitys:[{id:\"minecraft:zombie\", DataVersion:1343, Health:20.0f, CustomName:\"GtSpawnZombie\"}]}");
+                + " DataEntitys:[{id:\"minecraft:zombie\", DataVersion:1343, Health:20.0f, CustomName:\"GtSpawnZombie\","
+                + " HandItems:[{id:\"minecraft:red_flower\", Count:1b, Damage:0s}, {}]}]}");
         var player = attacker(h, "GtSpawnP8", 3, 0);
         hit(h, npc, player, 1.0f);
         h.succeedWhen(() -> {
@@ -2115,6 +2160,8 @@ public final class NpcJobGameTests {
             h.assertTrue(!zombies.isEmpty(), "a zombie spawned from the 1.12.2 entry");
             h.assertTrue(spawnerJob(npc).spawned(false).contains(zombies.get(0)), "tracked");
             h.assertTrue(zombies.get(0).getTarget() == player, "targets the attacker");
+            h.assertTrue(zombies.get(0).getMainHandItem().is(Items.POPPY),
+                    "the 1.12.2 HandItems red_flower is upgraded to a poppy: " + zombies.get(0).getMainHandItem());
             NpcStoryGameTests.removePlayer(h, player);
             zombies.forEach(Entity::discard);
         });

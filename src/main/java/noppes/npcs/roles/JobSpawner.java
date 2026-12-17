@@ -280,8 +280,9 @@ public final class JobSpawner extends JobInterface {
             checkSpawns();
             return;
         }
-        if (set.entries().isEmpty() || findTarget() == null || !isDead && isOnCooldown()) {
-            return;
+        LivingEntity current = set.entries().isEmpty() ? null : findTarget();
+        if (current == null || !isDead && (!inAggroRange(current) || isOnCooldown())) {
+            return; // the alive set takes a turn only with a target within aggro range, off cooldown
         }
         if (!isDead) {
             startCooldown();
@@ -308,11 +309,16 @@ public final class JobSpawner extends JobInterface {
         }
     }
 
+    private boolean inAggroRange(LivingEntity current) {
+        return npc.distanceTo(current) <= npc.stats.getAggroRange();
+    }
+
     private void startCooldown() {
         cooldown = System.currentTimeMillis() + (long) (cooldownSet * (npc.getRandom().nextFloat() < 0.5f ? 1.1d : 0.9d));
     }
 
-    private boolean isOnCooldown() {
+    /** True while the alive set waits for its cooldown (wall-clock millis). */
+    public boolean isOnCooldown() {
         return System.currentTimeMillis() < cooldown;
     }
 
@@ -333,7 +339,7 @@ public final class JobSpawner extends JobInterface {
         }
         if (!isDead) {
             LivingEntity current = findTarget();
-            if (current == null || npc.distanceTo(current) > npc.stats.getAggroRange()) {
+            if (current == null || !inAggroRange(current)) {
                 return list;
             }
         }
