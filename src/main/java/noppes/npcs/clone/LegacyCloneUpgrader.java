@@ -83,7 +83,7 @@ public final class LegacyCloneUpgrader {
     /** {@link #upgrade(CompoundTag, HolderLookup.Provider)}, logging each removed key or item once. */
     public static CompoundTag upgrade(CompoundTag legacy, String cloneName, HolderLookup.Provider registries) {
         Result result = upgrade(legacy, registries);
-        result.dropped().forEach(what -> CustomNpcs.LOGGER.warn("Clone \"{}\": dropped {}", cloneName, what));
+        result.dropped().forEach(what -> CustomNpcs.LOGGER.warn("Clone \"{}\": {}", cloneName, LegacyItems.describeNote(what)));
         return result.tag();
     }
 

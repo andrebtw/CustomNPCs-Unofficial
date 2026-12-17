@@ -131,6 +131,17 @@ public final class PlayerMail {
         return !subject().isEmpty() && !sender().isEmpty() && !tag.getCompoundOrEmpty("Message").isEmpty();
     }
 
+    /** {@code OutboxId}: set by {@link MailOutbox} while the mail waits there; empty in a mailbox. */
+    public String outboxId() { return tag.getStringOr("OutboxId", ""); }
+
+    public void setOutboxId(String id) {
+        if (id == null || id.isEmpty()) {
+            tag.remove("OutboxId");
+        } else {
+            tag.putString("OutboxId", id);
+        }
+    }
+
     public PlayerMail copy() {
         return new PlayerMail(tag);
     }

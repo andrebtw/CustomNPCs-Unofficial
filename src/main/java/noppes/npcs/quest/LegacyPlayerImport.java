@@ -547,7 +547,7 @@ public final class LegacyPlayerImport {
 
     private static void logDropped(Path file, List<String> dropped) {
         for (String d : dropped) {
-            CustomNpcs.LOGGER.warn("1.12.2 player file {}: removed {}", file, d);
+            CustomNpcs.LOGGER.warn("1.12.2 player file {}: {}", file, LegacyItems.describeNote(d));
         }
     }
 

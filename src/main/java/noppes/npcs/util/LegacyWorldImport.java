@@ -166,7 +166,7 @@ public final class LegacyWorldImport {
         List<String> dropped = new ArrayList<>();
         items.fixInventory(inv, key, dropped);
         for (String what : dropped) {
-            problems.add(where + ": dropped " + what);
+            problems.add(where + ": " + LegacyItems.describeNote(what));
         }
     }
 
@@ -248,7 +248,7 @@ public final class LegacyWorldImport {
             List<String> dropped = new ArrayList<>();
             items.fixInventory(costInv, "CostInv", dropped);
             for (String what : dropped) {
-                problems.add(file + " transport " + id + ": dropped " + what);
+                problems.add(file + " transport " + id + ": " + LegacyItems.describeNote(what));
             }
         }
         int dimension = location.getIntOr("Dimension", 0);

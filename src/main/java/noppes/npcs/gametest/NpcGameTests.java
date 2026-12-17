@@ -103,6 +103,7 @@ public final class NpcGameTests {
         FreezeResetEnvironment.TYPES.register(modBus);
         GlobalDataEnvironment.TYPES.register(modBus);
         PeacefulEnvironment.TYPES.register(modBus);
+        MailOutboxEnvironment.TYPES.register(modBus);
         NpcCombatGameTests.FUNCTIONS.register(modBus);
         NpcCommandGameTests.FUNCTIONS.register(modBus);
         NpcCloneGameTests.FUNCTIONS.register(modBus);
@@ -135,6 +136,7 @@ public final class NpcGameTests {
         NpcEconomyGameTests.FUNCTIONS.register(modBus);
         NpcEconomyGameTests.IMPORT.register(modBus);
         NpcEconomyGameTests.EXIT.register(modBus);
+        NpcEconomyGameTests.OUTBOX.register(modBus);
         NpcJobGameTests.FUNCTIONS.register(modBus);
         NpcJobGameTests.GLOBAL.register(modBus);
         NpcJobGameTests.PEACEFUL.register(modBus);
@@ -228,6 +230,11 @@ public final class NpcGameTests {
         registerAll(event, NpcJobGameTests.GLOBAL, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "fresh_global_data"),
                         new GlobalDataEnvironment()),
+                NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
+        // The mail outbox is server-wide: its tests swap and expire it in their own environment, run alone.
+        registerAll(event, NpcEconomyGameTests.OUTBOX, new TestData<>(
+                event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "fresh_mail_outbox"),
+                        new MailOutboxEnvironment()),
                 NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
         // Difficulty is server-wide: the peaceful spawner test gets its own environment, run alone.
         registerAll(event, NpcJobGameTests.PEACEFUL, new TestData<>(

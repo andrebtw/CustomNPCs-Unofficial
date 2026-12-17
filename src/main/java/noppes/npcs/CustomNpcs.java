@@ -67,6 +67,7 @@ public final class CustomNpcs {
         // Low priority: outbox mail is delivered after the 1.12.2 player import above (ruling P3).
         NeoForge.EVENT_BUS.addListener(EventPriority.LOW, noppes.npcs.mail.Mails::onLogin);
         NeoForge.EVENT_BUS.addListener(noppes.npcs.mail.Mails::onPlayerTick);
+        NeoForge.EVENT_BUS.addListener(noppes.npcs.mail.Mails::onSaveToFile);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.ServerTickEvent.Post e) ->
                 noppes.npcs.world.NpcChunkTickets.tick(e.getServer()));
     }
@@ -82,6 +83,7 @@ public final class CustomNpcs {
         noppes.npcs.world.NpcChunkTickets.serverStarted(event.getServer());
         DialogRegistry.get(event.getServer());
         QuestRegistry.get(event.getServer());
+        noppes.npcs.mail.Mails.expireOutbox(event.getServer());
         noppes.npcs.util.LegacyWorldImport.run(event.getServer());
     }
 

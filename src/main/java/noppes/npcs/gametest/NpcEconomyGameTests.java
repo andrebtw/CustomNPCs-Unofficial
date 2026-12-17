@@ -73,6 +73,10 @@ public final class NpcEconomyGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> FUNCTIONS =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /** Outbox tests: they swap and expire the server-wide outbox, so they run in {@link MailOutboxEnvironment}. */
+    static final DeferredRegister<Consumer<GameTestHelper>> OUTBOX =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     /** Tests that replace the server-wide registries: their own environment ({@code customnpcs:economy_import}). */
     static final DeferredRegister<Consumer<GameTestHelper>> IMPORT =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
@@ -129,6 +133,14 @@ public final class NpcEconomyGameTests {
         FUNCTIONS.register("returned_mail_cannot_be_returned_again", () -> NpcEconomyGameTests::returnedNotReturnedAgain);
         FUNCTIONS.register("delete_modes", () -> NpcEconomyGameTests::deleteModes);
         FUNCTIONS.register("outbox_delivers_once_at_login", () -> NpcEconomyGameTests::outboxDeliversOnceAtLogin);
+        OUTBOX.register("outbox_mail_not_redelivered_after_player_save",
+                () -> NpcEconomyGameTests::outboxMailNotRedeliveredAfterSave);
+        OUTBOX.register("outbox_mail_redelivered_when_player_file_lost",
+                () -> NpcEconomyGameTests::outboxMailRedeliveredWhenFileLost);
+        OUTBOX.register("outbox_entry_dropped_after_player_save",
+                () -> NpcEconomyGameTests::outboxEntryDroppedAfterSave);
+        OUTBOX.register("outbox_mail_expires_after_90_days", () -> NpcEconomyGameTests::outboxMailExpires);
+        OUTBOX.register("received_ids_pruned_after_expiry", () -> NpcEconomyGameTests::receivedIdsPruned);
         FUNCTIONS.register("expired_mail_removed_on_check", () -> NpcEconomyGameTests::expiredMailRemovedOnCheck);
         FUNCTIONS.register("old_outbox_mail_survives_check_after_login",
                 () -> NpcEconomyGameTests::oldOutboxMailSurvivesCheck);
@@ -1462,9 +1474,9 @@ public final class NpcEconomyGameTests {
         ServerPlayer again = null;
         try {
             h.assertValueEqual(1L, countSubject(player, "GtMailOutbox"), "delivered at login");
-            h.assertTrue(MailOutbox.get(server).take(uuid).isEmpty(), "outbox emptied");
-            NpcStoryGameTests.removePlayer(h, player);
+            NpcStoryGameTests.removePlayer(h, player); // writes the player file, which confirms the delivery
             player = null;
+            h.assertTrue(MailOutbox.get(server).waiting(uuid).isEmpty(), "outbox emptied once the file is saved");
 
             again = NpcCommandGameTests.returningSurvivalPlayer(h, "GtMailOutboxP", uuid, m -> {});
             h.assertValueEqual(1L, countSubject(again, "GtMailOutbox"), "still one mail after the next login");
@@ -1473,6 +1485,151 @@ public final class NpcEconomyGameTests {
             if (player != null) { NpcStoryGameTests.removePlayer(h, player); }
             if (again != null) { NpcStoryGameTests.removePlayer(h, again); }
             MailOutbox.get(server).take(uuid);
+        }
+    }
+
+    // ---- outbox exactly once and expiry (stage 2d-6 goals 13, 14); synchronous, in MailOutboxEnvironment ----
+
+    /** A snapshot of the outbox as the level save would write it (a crash restores this). */
+    private static MailOutbox outboxSnapshot(MinecraftServer server) {
+        var saved = MailOutbox.CODEC.encodeStart(NbtOps.INSTANCE, MailOutbox.get(server)).getOrThrow();
+        return MailOutbox.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+    }
+
+    private static void restoreOutbox(MinecraftServer server, MailOutbox snapshot) {
+        server.overworld().getDataStorage().set(MailOutbox.TYPE, snapshot);
+    }
+
+    private static void deletePlayerFile(MinecraftServer server, UUID uuid) {
+        try {
+            Files.deleteIfExists(server.getWorldPath(net.minecraft.world.level.storage.LevelResource.PLAYER_DATA_DIR)
+                    .resolve(uuid + ".dat"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static long outboxCount(MinecraftServer server, UUID uuid, String subject) {
+        return MailOutbox.get(server).waiting(uuid).stream().filter(m -> m.subject().equals(subject)).count();
+    }
+
+    /** Delivery keeps the outbox entry and the saved player file's ids stop a second copy, even if the level save is lost. */
+    private static void outboxMailNotRedeliveredAfterSave(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        UUID uuid = UUID.randomUUID();
+        Mails.send(server, uuid, new PlayerMail(mailTag("GtMailNoRedo", "Mayor")), server.overworld().getRandom());
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailNoRedoP", uuid, m -> {});
+        ServerPlayer again = null;
+        try {
+            h.assertValueEqual(1L, countSubject(player, "GtMailNoRedo"), "delivered at login");
+            h.assertValueEqual(1L, outboxCount(server, uuid, "GtMailNoRedo"), "the entry stays until the file is saved");
+            MailOutbox beforeConfirm = outboxSnapshot(server);
+            NpcStoryGameTests.removePlayer(h, player); // saves the player file
+            player = null;
+            restoreOutbox(server, beforeConfirm); // a crash before the level save: the outbox still has the entry
+            h.assertValueEqual(1L, outboxCount(server, uuid, "GtMailNoRedo"), "precondition: the entry is back");
+
+            again = NpcCommandGameTests.returningSurvivalPlayer(h, "GtMailNoRedoP", uuid, m -> {});
+            h.assertValueEqual(1L, countSubject(again, "GtMailNoRedo"), "one mail, not two");
+            h.succeed();
+        } finally {
+            if (player != null) { NpcStoryGameTests.removePlayer(h, player); }
+            if (again != null) { NpcStoryGameTests.removePlayer(h, again); }
+            MailOutbox.get(server).take(uuid);
+            deletePlayerFile(server, uuid);
+        }
+    }
+
+    /** Neither the player file nor the outbox was saved: the mail is delivered again, once. */
+    private static void outboxMailRedeliveredWhenFileLost(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        UUID uuid = UUID.randomUUID();
+        Mails.send(server, uuid, new PlayerMail(mailTag("GtMailLost", "Mayor")), server.overworld().getRandom());
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailLostP", uuid, m -> {});
+        ServerPlayer again = null;
+        try {
+            h.assertValueEqual(1L, countSubject(player, "GtMailLost"), "delivered at login");
+            MailOutbox beforeConfirm = outboxSnapshot(server);
+            NpcStoryGameTests.removePlayer(h, player);
+            player = null;
+            deletePlayerFile(server, uuid); // the file written at logout is lost ...
+            restoreOutbox(server, beforeConfirm); // ... and so is the outbox save that followed it
+
+            again = NpcCommandGameTests.returningSurvivalPlayer(h, "GtMailLostP", uuid, m -> {});
+            h.assertValueEqual(1L, countSubject(again, "GtMailLost"), "delivered once more, from the outbox");
+            h.succeed();
+        } finally {
+            if (player != null) { NpcStoryGameTests.removePlayer(h, player); }
+            if (again != null) { NpcStoryGameTests.removePlayer(h, again); }
+            MailOutbox.get(server).take(uuid);
+            deletePlayerFile(server, uuid);
+        }
+    }
+
+    /** Once the player file is written the outbox forgets the delivered mail. */
+    private static void outboxEntryDroppedAfterSave(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        UUID uuid = UUID.randomUUID();
+        Mails.send(server, uuid, new PlayerMail(mailTag("GtMailDrop", "Mayor")), server.overworld().getRandom());
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailDropP", uuid, m -> {});
+        try {
+            h.assertValueEqual(1L, outboxCount(server, uuid, "GtMailDrop"), "waiting until the save");
+            // the periodic check delivers again without a second copy
+            player.tickCount = 400;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertValueEqual(1L, countSubject(player, "GtMailDrop"), "the 200-tick check adds no second copy");
+            NpcStoryGameTests.removePlayer(h, player);
+            player = null;
+            h.assertTrue(MailOutbox.get(server).waiting(uuid).isEmpty(), "the entry is dropped after the player save");
+            h.succeed();
+        } finally {
+            if (player != null) { NpcStoryGameTests.removePlayer(h, player); }
+            MailOutbox.get(server).take(uuid);
+            deletePlayerFile(server, uuid);
+        }
+    }
+
+    /** An outbox entry sent 91 days ago is dropped at the 200-tick check with a log line; 89 days stays. */
+    private static void outboxMailExpires(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        UUID uuid = UUID.randomUUID();
+        PlayerMail old = new PlayerMail(mailTag("GtMailOutOld", "Mayor"));
+        old.setReceivedAt(System.currentTimeMillis() - 91 * DAY);
+        MailOutbox.get(server).add(uuid, old);
+        PlayerMail recent = new PlayerMail(mailTag("GtMailOutRecent", "Mayor"));
+        recent.setReceivedAt(System.currentTimeMillis() - 89 * DAY);
+        MailOutbox.get(server).add(uuid, recent);
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailOutExpireP");
+        try {
+            // the player is online, so its tick runs the check; the outbox mails belong to someone else
+            player.tickCount = 400;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertValueEqual(0L, outboxCount(server, uuid, "GtMailOutOld"), "91 days: dropped");
+            h.assertValueEqual(1L, outboxCount(server, uuid, "GtMailOutRecent"), "89 days: kept");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            MailOutbox.get(server).take(uuid);
+            deletePlayerFile(server, player.getUUID());
+        }
+    }
+
+    /** Received ids older than the outbox expiry are forgotten at the check; newer ones stay. */
+    private static void receivedIdsPruned(GameTestHelper h) {
+        MinecraftServer server = h.getLevel().getServer();
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, "GtMailPruneP");
+        try {
+            long now = System.currentTimeMillis();
+            mailbox(player).markReceived("gt-old-id", now - 91 * DAY);
+            mailbox(player).markReceived("gt-new-id", now - 89 * DAY);
+            player.tickCount = 400;
+            NeoForge.EVENT_BUS.post(new PlayerTickEvent.Post(player));
+            h.assertFalse(mailbox(player).hasReceived("gt-old-id"), "91 days: pruned");
+            h.assertTrue(mailbox(player).hasReceived("gt-new-id"), "89 days: kept");
+            h.succeed();
+        } finally {
+            NpcStoryGameTests.removePlayer(h, player);
+            deletePlayerFile(server, player.getUUID());
         }
     }
 
@@ -1496,7 +1653,7 @@ public final class NpcEconomyGameTests {
             h.assertTrue(bySubject(player, "GtMailOld") == null, "31 days: removed");
             h.assertTrue(bySubject(player, "GtMailRecent") != null, "29 days: kept");
             h.assertTrue(bySubject(player, "GtMailLate") != null, "outbox re-check delivered");
-            h.assertTrue(MailOutbox.get(server).take(player.getUUID()).isEmpty(), "outbox emptied");
+            h.assertValueEqual(1L, countSubject(player, "GtMailLate"), "delivered once");
             h.succeed();
         } finally {
             NpcStoryGameTests.removePlayer(h, player);

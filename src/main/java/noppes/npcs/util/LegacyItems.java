@@ -124,7 +124,7 @@ public final class LegacyItems {
             return Optional.of(converted);
         }
         if (loads(good)) {
-            notes.add(where + ": the upgraded " + good.getStringOr("id", "?") + " does not load; its 1.12.2 tag is kept");
+            notes.add(where + ": the upgraded " + good.getStringOr("id", "?") + " does not load; its 1.12.2 tag is " + KEPT);
             return Optional.of(good);
         }
         return Optional.empty();
@@ -132,6 +132,17 @@ public final class LegacyItems {
 
     private boolean loads(CompoundTag item) {
         return ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), item).isSuccess();
+    }
+
+    /** The ending of a note about a stack that stays: its 1.12.2 tag is kept in {@code custom_data}. */
+    private static final String KEPT = "kept in custom_data";
+
+    /**
+     * A note as a log line: a note about a stack that is kept ({@code kept in custom_data}) as it stands, any other
+     * (an item or entry that was removed) as {@code dropped <note>}. The callers' lists mix both.
+     */
+    public static String describeNote(String note) {
+        return note.endsWith(KEPT) ? note : "dropped " + note;
     }
 
     private static final String CUSTOM_DATA = "minecraft:custom_data";
@@ -182,7 +193,7 @@ public final class LegacyItems {
     }
 
     private static void note(List<String> notes, String where, String what) {
-        notes.add(where + ": the 1.12.2 " + what + " tag does not convert; it is kept in custom_data");
+        notes.add(where + ": the 1.12.2 " + what + " tag does not convert; it is " + KEPT);
     }
 
     /** Stores {@code value} as the component and removes {@code keys} from the custom data (and it, once empty). */

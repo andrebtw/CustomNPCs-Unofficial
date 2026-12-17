@@ -1,7 +1,9 @@
 package noppes.npcs.mail;
 
 import java.nio.file.Files;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nullable;
 import net.minecraft.locale.Language;
@@ -12,6 +14,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+import noppes.npcs.CustomNpcs;
 import noppes.npcs.dialog.Dialog;
 import noppes.npcs.money.PlayerMoney;
 import noppes.npcs.quest.PlayerQuests;
@@ -43,6 +46,10 @@ public final class Mails {
 
     /** 1.12.2 {@code ServerTickHandler}: mail is checked every 200 ticks. */
     static final int CHECK_TICKS = 200;
+
+    /** Outbox mail older than this is dropped (a constant until the config slice). */
+    public static final int OUTBOX_EXPIRE_DAYS = 90;
+    static final long OUTBOX_EXPIRE_MILLIS = OUTBOX_EXPIRE_DAYS * 86_400_000L;
 
     private Mails() {}
 
@@ -225,34 +232,75 @@ public final class Mails {
         }
     }
 
-    /** Every 200 ticks: outbox mail that came while the player was online, and mail 30 days past arrival goes. */
+    /**
+     * Every 200 ticks: outbox mail that came while the player was online, mail 30 days past arrival and outbox mail
+     * and received ids past the outbox expiry go.
+     */
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer player) || player.tickCount % CHECK_TICKS != 0) {
             return;
         }
         deliverWaiting(player);
+        long now = System.currentTimeMillis();
         PlayerMailData data = player.getExistingDataOrNull(NpcAttachments.MAIL_DATA);
         if (data != null) {
-            long now = System.currentTimeMillis();
             data.mails().removeIf(m -> now - m.receivedAt() - m.delay() > DELETE_AFTER_MILLIS);
+            data.pruneReceived(now - OUTBOX_EXPIRE_MILLIS);
         }
+        expireOutbox(player.level().getServer());
     }
 
     /**
-     * The outbox is emptied for the player before their mail is added. Each mail arrives now at the latest (its delay
-     * raised to the time it waited, as the 1.12.2 import does), so the 30-day deletion counts from the delivery, not
-     * from the send.
+     * Idempotent: each waiting mail whose id the player has not received is copied into the mailbox and its id
+     * recorded; the outbox entry stays until the player's file is written ({@link #onSaveToFile}). Each mail arrives
+     * now at the latest (its delay raised to the time it waited, as the 1.12.2 import does), so the 30-day deletion
+     * counts from the delivery, not from the send.
      */
     private static void deliverWaiting(ServerPlayer player) {
-        List<PlayerMail> waiting = MailOutbox.get(player.level().getServer()).take(player.getUUID());
+        List<PlayerMail> waiting = MailOutbox.get(player.level().getServer()).waiting(player.getUUID());
         if (waiting.isEmpty()) {
             return;
         }
         PlayerMailData box = mailbox(player);
         long now = System.currentTimeMillis();
         for (PlayerMail mail : waiting) {
-            mail.setDelay(Math.max(mail.delay(), now - mail.receivedAt()));
-            box.add(mail);
+            String id = mail.outboxId();
+            if (box.hasReceived(id)) {
+                continue;
+            }
+            PlayerMail copy = mail.copy();
+            copy.setOutboxId("");
+            copy.setDelay(Math.max(copy.delay(), now - copy.receivedAt()));
+            box.add(copy);
+            box.markReceived(id, now);
+        }
+    }
+
+    /**
+     * {@code PlayerEvent.SaveToFile} fires after {@code PlayerDataStorage.save} has replaced the player's file, so the
+     * received ids are on disk: the outbox drops those mails. A crash before the level save leaves the entries, which
+     * the ids in the file then skip.
+     */
+    public static void onSaveToFile(PlayerEvent.SaveToFile event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        PlayerMailData data = player.getExistingDataOrNull(NpcAttachments.MAIL_DATA);
+        if (data == null || data.received().isEmpty()) {
+            return;
+        }
+        Set<String> ids = new HashSet<>();
+        data.received().forEach(r -> ids.add(r.id()));
+        MailOutbox.get(player.level().getServer()).confirm(player.getUUID(), ids);
+    }
+
+    /** Drops outbox mail past {@link #OUTBOX_EXPIRE_DAYS}, one log line each (the player UUID, sender, money, items). */
+    public static void expireOutbox(MinecraftServer server) {
+        for (MailOutbox.Expired expired : MailOutbox.get(server).expire(System.currentTimeMillis())) {
+            PlayerMail mail = expired.mail();
+            CustomNpcs.LOGGER.info("Mail outbox: dropped mail for player {} from \"{}\" ({} coins, {} item stack(s)), "
+                    + "sent more than {} days ago", expired.player(), mail.sender(), mail.money(), mail.items().size(),
+                    OUTBOX_EXPIRE_DAYS);
         }
     }
 

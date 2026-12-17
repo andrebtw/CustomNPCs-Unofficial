@@ -99,7 +99,7 @@ public abstract class CategoryRegistry<T> {
             CompoundTag data = entry.data();
             if (entry.legacy()) {
                 LegacyCloneUpgrader.Result upgraded = upgrade(data, registries);
-                upgraded.dropped().forEach(what -> warn(kind + " " + where + ": dropped " + what));
+                upgraded.dropped().forEach(what -> warn(kind + " " + where + ": " + LegacyItems.describeNote(what)));
                 data = upgraded.tag();
             }
             item = create(id, category, data);
