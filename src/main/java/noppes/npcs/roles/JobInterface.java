@@ -7,6 +7,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import noppes.npcs.entity.EntityCustomNpc;
@@ -101,5 +102,10 @@ public abstract class JobInterface {
     /** True while the NPC must not walk home (the farmer while harvesting or carrying). */
     public boolean blocksReturnHome() {
         return false;
+    }
+
+    /** An item the job shows in the NPC's main hand (the vanilla slot only; {@code Weapons} is untouched); empty for none. */
+    public ItemStack heldItem() {
+        return ItemStack.EMPTY;
     }
 }

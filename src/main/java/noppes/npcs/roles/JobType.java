@@ -56,6 +56,7 @@ public enum JobType {
             case FOLLOWER -> new JobFollower(npc);
             case CONVERSATION -> new JobConversation(npc);
             case CHUNK_LOADER -> new JobChunkLoader(npc);
+            case FARMER -> new JobFarmer(npc);
             default -> new JobKept(npc, this);
         };
     }

@@ -562,6 +562,11 @@ public class EntityCustomNpc extends PathfinderMob {
      * Shows the DataInventory gear in the vanilla slots (so the humanoid layers render it) and keeps
      * vanilla from dropping it: NPC drops are DataInventory's job (2b-3).
      */
+    /** Shows the job's held item (or the main-hand weapon again) after the job changed it. */
+    public void refreshHeldItem() {
+        applyInventory();
+    }
+
     private void applyInventory() {
         if (level().isClientSide()) {
             return;
@@ -588,7 +593,10 @@ public class EntityCustomNpc extends PathfinderMob {
 
     private ItemStack inventoryStack(EquipmentSlot slot) {
         return switch (slot) {
-            case MAINHAND -> inventory.getWeapon(DataInventory.MAIN_HAND);
+            case MAINHAND -> {
+                ItemStack held = job.heldItem(); // e.g. the farmer's harvest
+                yield held.isEmpty() ? inventory.getWeapon(DataInventory.MAIN_HAND) : held;
+            }
             case OFFHAND -> inventory.getWeapon(DataInventory.OFF_HAND);
             case HEAD -> inventory.getArmor(DataInventory.HEAD);
             case CHEST -> inventory.getArmor(DataInventory.CHEST);

@@ -133,6 +133,14 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("global_dat_raises_counter", () -> NpcJobGameTests::globalDatRaisesCounter);
         FUNCTIONS.register("legacy_item_giver_clone_gives_upgraded_item",
                 () -> NpcJobGameTests::legacyItemGiverCloneGivesUpgradedItem);
+        FUNCTIONS.register("farmer_harvests_ripe_wheat_into_chest", () -> NpcJobGameTests::farmerHarvestsRipeWheatIntoChest);
+        FUNCTIONS.register("farmer_harvests_once", () -> NpcJobGameTests::farmerHarvestsOnce);
+        FUNCTIONS.register("farmer_leaves_unripe", () -> NpcJobGameTests::farmerLeavesUnripe);
+        FUNCTIONS.register("farmer_drop_and_discard_modes", () -> NpcJobGameTests::farmerDropAndDiscardModes);
+        FUNCTIONS.register("farmer_takes_melon_beside_stem", () -> NpcJobGameTests::farmerTakesMelonBesideStem);
+        FUNCTIONS.register("farmer_keeps_return_to_start", () -> NpcJobGameTests::farmerKeepsReturnToStart);
+        FUNCTIONS.register("farmer_without_chest_drops", () -> NpcJobGameTests::farmerWithoutChestDrops);
+        FUNCTIONS.register("farmer_range_round_trips", () -> NpcJobGameTests::farmerRangeRoundTrips);
         GLOBAL.register("item_giver_id_assigned_on_first_tick", () -> NpcJobGameTests::itemGiverIdAssignedOnFirstTick);
     }
 
@@ -1536,6 +1544,213 @@ public final class NpcJobGameTests {
         merge(h, npc, "{NpcJob:8, ChunkPlayerLastSeen:12345L}");
         h.assertValueEqual(12345L, ((JobChunkLoader) npc.job()).lastSeen(), "a past time is kept");
         h.assertValueEqual(12345L, NpcGameTests.saveNpc(h, npc).getLongOr("ChunkPlayerLastSeen", 0L), "saved");
+        h.succeed();
+    }
+
+    // ---- farmer ----
+
+    /** A farmer (NpcJob 11) at {@code offset(dx, dz)} with {@code Range:4}, standing and returning home. */
+    private static EntityCustomNpc farmer(GameTestHelper h, double dx, double dz, int mode) {
+        var npc = NpcCombatGameTests.npc(h, dx, dz);
+        merge(h, npc, "{NpcJob:11, JobChestMode:" + mode + ", Range:4}");
+        npc.ai.setReturnToStart(true);
+        h.assertValueEqual(JobType.FARMER, npc.job().type(), "farmer job");
+        return npc;
+    }
+
+    private static net.minecraft.core.BlockPos at(int dx, int dz) {
+        return new net.minecraft.core.BlockPos(CENTER.getX() + dx, CENTER.getY(), CENTER.getZ() + dz);
+    }
+
+    /** Wet farmland under {@code pos} and a wheat crop of {@code age} on it. */
+    private static void wheat(GameTestHelper h, net.minecraft.core.BlockPos pos, int age) {
+        h.setBlock(pos.below(), Blocks.FARMLAND.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.FarmBlock.MOISTURE, 7));
+        h.setBlock(pos, Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE, age));
+    }
+
+    private static int wheatAge(GameTestHelper h, net.minecraft.core.BlockPos pos) {
+        var state = h.getBlockState(pos);
+        return state.is(Blocks.WHEAT) ? state.getValue(net.minecraft.world.level.block.CropBlock.AGE) : -1;
+    }
+
+    private static long inChest(GameTestHelper h, net.minecraft.core.BlockPos pos, net.minecraft.world.item.Item item) {
+        var chest = h.getBlockEntity(pos, net.minecraft.world.level.block.entity.ChestBlockEntity.class);
+        long total = 0;
+        for (int i = 0; i < chest.getContainerSize(); i++) {
+            if (chest.getItem(i).is(item)) {
+                total += chest.getItem(i).getCount();
+            }
+        }
+        return total;
+    }
+
+    private static List<net.minecraft.world.entity.item.ItemEntity> itemsNear(GameTestHelper h, EntityCustomNpc npc,
+            net.minecraft.world.item.Item item) {
+        return h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                npc.getBoundingBox().inflate(4.0d), entity -> entity.getItem().is(item));
+    }
+
+    private static void farmerHarvestsRipeWheatIntoChest(GameTestHelper h) {
+        var npc = farmer(h, 0, 0, 1);
+        var crop = at(2, 0);
+        var chest = at(-2, 0);
+        wheat(h, crop, 7);
+        h.setBlock(chest, Blocks.CHEST);
+        ((noppes.npcs.roles.JobFarmer) npc.job()).scanNow();
+        h.succeedWhen(() -> {
+            h.assertTrue(wheatAge(h, crop) >= 0 && wheatAge(h, crop) < 7, "the crop is replanted unripe: " + wheatAge(h, crop));
+            h.assertTrue(inChest(h, chest, Items.WHEAT) >= 1, "the chest holds wheat");
+        });
+    }
+
+    private static void farmerHarvestsOnce(GameTestHelper h) {
+        var npc = farmer(h, 0, 0, 1);
+        var crop = at(2, 0);
+        var chest = at(-2, 0);
+        wheat(h, crop, 7);
+        h.setBlock(chest, Blocks.CHEST);
+        ((noppes.npcs.roles.JobFarmer) npc.job()).scanNow();
+        h.runAfterDelay(320, () -> {
+            h.assertValueEqual(1L, inChest(h, chest, Items.WHEAT), "exactly one harvest's wheat in the chest");
+            h.assertTrue(wheatAge(h, crop) >= 0 && wheatAge(h, crop) <= 2, "the crop stays young: " + wheatAge(h, crop));
+            h.assertTrue(((noppes.npcs.roles.JobFarmer) npc.job()).holding().isEmpty(), "nothing carried");
+            h.assertTrue(itemsNear(h, npc, Items.WHEAT).isEmpty(), "nothing dropped");
+            h.succeed();
+        });
+    }
+
+    private static void farmerLeavesUnripe(GameTestHelper h) {
+        var npc = farmer(h, 0, 0, 1);
+        var ripe = at(-3, 0);
+        var young = at(2, 0);
+        var chest = at(0, 3);
+        wheat(h, ripe, 7);
+        wheat(h, young, 3);
+        h.setBlock(chest, Blocks.CHEST);
+        ((noppes.npcs.roles.JobFarmer) npc.job()).scanNow();
+        h.succeedWhen(() -> {
+            h.assertTrue(inChest(h, chest, Items.WHEAT) >= 1, "the ripe crop was harvested");
+            h.assertTrue(wheatAge(h, young) >= 3 && wheatAge(h, young) < 7, "the unripe crop is untouched: " + wheatAge(h, young));
+        });
+    }
+
+    private static void farmerDropAndDiscardModes(GameTestHelper h) {
+        var dropper = farmer(h, -10, -10, 2);
+        var dropCrop = at(-8, -10);
+        var discarder = farmer(h, 10, 10, 0);
+        var discardCrop = at(12, 10);
+        wheat(h, dropCrop, 7);
+        wheat(h, discardCrop, 7);
+        ((noppes.npcs.roles.JobFarmer) dropper.job()).scanNow();
+        ((noppes.npcs.roles.JobFarmer) discarder.job()).scanNow();
+        h.runAfterDelay(320, () -> {
+            h.assertTrue(wheatAge(h, dropCrop) < 7, "drop mode harvested");
+            h.assertTrue(!itemsNear(h, dropper, Items.WHEAT).isEmpty(), "mode 2 drops the wheat at the NPC");
+            h.assertTrue(wheatAge(h, discardCrop) < 7, "discard mode harvested");
+            h.assertTrue(itemsNear(h, discarder, Items.WHEAT).isEmpty(), "mode 0 drops nothing");
+            h.assertTrue(((noppes.npcs.roles.JobFarmer) discarder.job()).holding().isEmpty(), "mode 0 holds nothing");
+            h.succeed();
+        });
+    }
+
+    private static void farmerTakesMelonBesideStem(GameTestHelper h) {
+        var npc = farmer(h, 0, 0, 1);
+        var stem = at(2, 0);
+        var melon = at(3, 0);
+        var chest = at(-2, 0);
+        h.setBlock(stem.below(), Blocks.FARMLAND.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.FarmBlock.MOISTURE, 7));
+        h.setBlock(stem, Blocks.ATTACHED_MELON_STEM.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.AttachedStemBlock.FACING, net.minecraft.core.Direction.EAST));
+        h.setBlock(melon, Blocks.MELON);
+        h.setBlock(chest, Blocks.CHEST);
+        ((noppes.npcs.roles.JobFarmer) npc.job()).scanNow();
+        h.succeedWhen(() -> {
+            h.assertTrue(h.getBlockState(melon).isAir(), "the melon block is gone");
+            h.assertTrue(inChest(h, chest, Items.MELON) >= 1, "the melon block is in the chest");
+        });
+    }
+
+    private static void farmerKeepsReturnToStart(GameTestHelper h) {
+        var npc = farmer(h, 0, 0, 1);
+        var job = (noppes.npcs.roles.JobFarmer) npc.job();
+        var crop = at(3, 0);
+        var chest = at(-3, 0);
+        wheat(h, crop, 7);
+        h.setBlock(chest, Blocks.CHEST);
+        job.scanNow();
+        boolean[] seen = new boolean[2]; // plucked at all, walked away from home while doing so
+        h.onEachTick(() -> {
+            if (job.isPlucking()) {
+                seen[0] = true;
+                seen[1] |= npc.position().distanceTo(Vec3.atCenterOf(h.absolutePos(CENTER))) > 2.0d;
+                h.assertTrue(npc.ai.isReturnToStart(), "ReturnToStart stays set while working");
+                if (!job.holding().isEmpty()) {
+                    h.assertTrue(npc.getMainHandItem().is(job.holding().getItem()), "the held item is in the main hand");
+                }
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(seen[0] && seen[1], "the farmer worked away from home without walking back: " + seen[0] + seen[1]);
+            h.assertFalse(job.isPlucking(), "finished");
+            h.assertTrue(inChest(h, chest, Items.WHEAT) >= 1, "delivered");
+            h.assertTrue(NpcGameTests.saveNpc(h, npc).getBooleanOr("ReturnToStart", false), "the saved ReturnToStart is unchanged");
+            h.assertTrue(npc.getMainHandItem().isEmpty(), "the hand is empty again");
+            h.assertTrue(npc.isVeryNearAssignedPlace(), "walked home after it stopped carrying: " + npc.position());
+        });
+    }
+
+    private static void farmerWithoutChestDrops(GameTestHelper h) {
+        var npc = farmer(h, 0, 0, 1);
+        var crop = at(2, 0);
+        wheat(h, crop, 7);
+        ((noppes.npcs.roles.JobFarmer) npc.job()).scanNow();
+        h.succeedWhen(() -> {
+            h.assertTrue(wheatAge(h, crop) < 7, "harvested");
+            h.assertTrue(!itemsNear(h, npc, Items.WHEAT).isEmpty(), "no chest: the wheat is dropped");
+        });
+    }
+
+    private static void farmerRangeRoundTrips(GameTestHelper h) {
+        var npc = NpcCombatGameTests.npc(h, 0, 0);
+        merge(h, npc, "{NpcJob:11, JobChestMode:2, Range:40}");
+        var saved = NpcGameTests.saveNpc(h, npc);
+        h.assertValueEqual(32, saved.getIntOr("Range", -1), "Range clamped to 32");
+        h.assertValueEqual(2, saved.getIntOr("JobChestMode", -1), "JobChestMode kept");
+        merge(h, npc, "{Range:1}");
+        h.assertValueEqual(2, NpcGameTests.saveNpc(h, npc).getIntOr("Range", -1), "Range clamped to 2");
+        var plain = NpcCombatGameTests.npc(h, 4, 0);
+        merge(h, plain, "{NpcJob:11}");
+        h.assertValueEqual(16, NpcGameTests.saveNpc(h, plain).getIntOr("Range", -1), "default Range");
+        h.assertValueEqual(1, NpcGameTests.saveNpc(h, plain).getIntOr("JobChestMode", -1), "default mode is chest");
+
+        // A 1.12.2 clone: its JobHolding red_flower is upgraded to a poppy when it spawns.
+        Vec3 source = NpcCombatGameTests.offset(-6, 6);
+        var store = CloneStore.of(h.getLevel().getServer());
+        try {
+            var dir = h.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("customnpcs/clones/9");
+            java.nio.file.Files.createDirectories(dir);
+            java.nio.file.Files.writeString(dir.resolve("GtFarmerClone.json"), fixture("farmer_clone.txt"));
+            var run = NpcCommandGameTests.run(h, source, "noppes clone spawn GtFarmerClone 9");
+            h.assertValueEqual(1, run.result(), "spawn: " + run.error());
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } finally {
+            store.delete(9, "GtFarmerClone");
+        }
+        var clones = h.getLevel().getEntitiesOfClass(EntityCustomNpc.class, new AABB(h.absoluteVec(source), h.absoluteVec(source)).inflate(2.0d),
+                other -> other.display.getName().equals("GtFarmerClone"));
+        h.assertTrue(!clones.isEmpty(), "the clone spawned");
+        var clone = clones.get(0);
+        var job = (noppes.npcs.roles.JobFarmer) clone.job();
+        h.assertTrue(job.holding().is(Items.POPPY), "the 1.12.2 item is upgraded: " + job.holding());
+        h.assertValueEqual(3, job.holding().getCount(), "count kept");
+        h.assertTrue(clone.getMainHandItem().is(Items.POPPY), "shown in the hand");
+        var cloneSaved = NpcGameTests.saveNpc(h, clone);
+        h.assertValueEqual("minecraft:poppy", cloneSaved.getCompoundOrEmpty("JobHolding").getStringOr("id", ""), "saved upgraded");
+        h.assertValueEqual(16, cloneSaved.getIntOr("Range", -1), "a 1.12.2 farmer without Range gets 16");
+        clone.discard();
         h.succeed();
     }
 }

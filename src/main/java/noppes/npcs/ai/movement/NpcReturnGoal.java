@@ -49,7 +49,7 @@ public final class NpcReturnGoal extends Goal {
     @Override
     public boolean canUse() {
         if (npc.getOwner() != null || npc.isFollower() || npc.isPassenger() || !npc.ai.isReturnToStart() || npc.isKilled()
-                || !npc.getNavigation().isDone() || npc.isInteracting()) {
+                || !npc.getNavigation().isDone() || npc.isInteracting() || npc.job().blocksReturnHome()) {
             return false;
         }
         if (NpcShelterGoal.blocksReturn(npc)) { // 1.12.2: no return to an exposed home while sheltering
@@ -92,6 +92,7 @@ public final class NpcReturnGoal extends Goal {
         return npc.getHealth() > 0.0f && !npc.isFollower() && !npc.isKilled()
                 && (!npc.isAttacking() || leashed && npc.getTarget() == null)
                 && !npc.isVeryNearAssignedPlace() && !npc.isInteracting() && !npc.isPassenger()
+                && !npc.job().blocksReturnHome()
                 && (!npc.getNavigation().isDone() || !wasAttacked || isTooFar())
                 && totalTicks <= MAX_TOTAL_TICKS && retreating;
     }

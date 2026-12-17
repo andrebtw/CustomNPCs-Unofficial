@@ -1,0 +1,31 @@
+{
+	"id": "customnpcs:customnpc",
+	"Pos": [
+		10.5d,
+		64.0d,
+		-4.5d
+	],
+	"Rotation": [
+		0.0f,
+		0.0f
+	],
+	"Dimension": 0,
+	"UUIDMost": -6085463410524437101L,
+	"UUIDLeast": -5446476452446215201L,
+	"Health": 20.0f,
+	"ModRev": 18,
+	"Name": "GtFarmerClone",
+	"Title": "",
+	"Texture": "customnpcs:textures/entity/humanmale/steve.png",
+	"MaxHealth": 20.0d,
+	"AggroRange": 16,
+	"Role": 0,
+	"NpcJob": 11,
+	"Type": 11,
+	"JobChestMode": 2,
+	"JobHolding": {
+		"id": "minecraft:red_flower",
+		"Count": 3b,
+		"Damage": 0s
+	}
+}

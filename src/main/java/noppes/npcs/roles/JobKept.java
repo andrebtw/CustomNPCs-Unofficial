@@ -50,7 +50,6 @@ public final class JobKept extends JobInterface {
         puppet.addAll(List.of("PuppetStanding", "PuppetAttacking", "PuppetMoving", "PuppetAnimate", "PuppetAnimationSpeed"));
         KEYS.put(JobType.PUPPET, List.copyOf(puppet));
         KEYS.put(JobType.BUILDER, List.of("BuildX", "BuildY", "BuildZ", "Placing"));
-        KEYS.put(JobType.FARMER, List.of("JobChestMode", "JobHolding", "Range"));
     }
 
     private final JobType type;
