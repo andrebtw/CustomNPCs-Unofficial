@@ -26,18 +26,6 @@ public final class JobKept extends JobInterface {
         KEYS.put(JobType.ITEM_GIVER, List.of("igCooldownType", "igGivingMethod", "igCooldown", "ItemGiverId", "igLines",
                 "igJobInventory", "igAvailability"));
         KEYS.put(JobType.FOLLOWER, List.of("FollowingEntityName"));
-        List<String> spawner = new ArrayList<>(List.of("SpawnerId", "SettingWhenAlive", "SettingWhenDead",
-                "SettingDistance", "SpawnerCooldownSetting", "IsExactOffsetSpawn", "DespawnInReset",
-                // 1.12.2 "OLD" form
-                "SpawnerWhenAlive", "SpawnerWhenDead", "OffsetWhenAlive", "OffsetWhenDead", "DataEntitysWhenAlive",
-                "DataEntitysWhenDead", "DespawnOnTargetLostWhenAlive", "DespawnOnTargetLostWhenDead",
-                // 1.12.2 "very OLD" form
-                "SpawnerDoesntDie", "SpawnerType", "SpawnerXOffset", "SpawnerYOffset", "SpawnerZOffset",
-                "DespawnOnTargetLost"));
-        for (int i = 1; i < 7; i++) {
-            spawner.add("SpawnerNBT" + i);
-        }
-        KEYS.put(JobType.SPAWNER, List.copyOf(spawner));
         KEYS.put(JobType.CONVERSATION, List.of("ConversationAvailability", "ConversationQuest", "ConversationDelay",
                 "ConversationRange", "ConversationMode", "ConversationLines", "ConversationQuestTitle"));
         List<String> puppet = new ArrayList<>(List.of("Puppet"));

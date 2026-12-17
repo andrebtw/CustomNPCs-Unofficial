@@ -907,7 +907,7 @@ public class EntityCustomNpc extends PathfinderMob {
             getNavigation().stop();
             clearFire();
             removeAllEffects();
-            job.aiDeathExecute(source.getEntity());
+            job.aiDeathExecute(source.getEntity() != null ? source.getEntity() : source.getDirectEntity());
         }
         super.die(source);
     }

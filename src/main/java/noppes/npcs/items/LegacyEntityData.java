@@ -15,21 +15,21 @@ import noppes.npcs.clone.LegacyCloneUpgrader;
 import noppes.npcs.util.LegacyItems;
 
 /**
- * Upgrades the entity data a soulstone or mob cloner stored as 1.12.2 wrote it ({@code LegacyItems} leaves it as is
- * until the item is used, because the upgrade needs the registries): an NPC through {@link LegacyCloneUpgrader}, any
- * other entity through the vanilla DataFixer {@code ENTITY} reference.
+ * Upgrades the entity data a soulstone, mob cloner or spawner entry stored as 1.12.2 wrote it ({@code LegacyItems}
+ * leaves it as is until the item is used, because the upgrade needs the registries): an NPC through
+ * {@link LegacyCloneUpgrader}, any other entity through the vanilla DataFixer {@code ENTITY} reference.
  */
-final class LegacyEntityData {
+public final class LegacyEntityData {
 
     private LegacyEntityData() {}
 
     /** The data version stored data is current at. */
-    static int currentVersion() {
+    public static int currentVersion() {
         return SharedConstants.getCurrentVersion().dataVersion().version();
     }
 
     /** True when data written at {@code version} needs no upgrade: a later version is read as current. */
-    static boolean isCurrent(int version) {
+    public static boolean isCurrent(int version) {
         return version >= currentVersion();
     }
 
@@ -38,7 +38,7 @@ final class LegacyEntityData {
      * data version it was written at (0: 1.12.2's). {@code entity} is not changed.
      */
     @Nullable
-    static CompoundTag upgrade(CompoundTag entity, int version, String name, HolderLookup.Provider registries) {
+    public static CompoundTag upgrade(CompoundTag entity, int version, String name, HolderLookup.Provider registries) {
         int from = version > 0 ? version : LegacyItems.LEGACY_DATA_VERSION;
         CompoundTag named = entity.copy();
         // Only 1.12.2 data is cleaned by the clone upgrader; an NPC this port wrote at a later (older than current)

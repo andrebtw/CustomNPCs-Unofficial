@@ -102,6 +102,7 @@ public final class NpcGameTests {
         FUNCTIONS.register(modBus);
         FreezeResetEnvironment.TYPES.register(modBus);
         GlobalDataEnvironment.TYPES.register(modBus);
+        PeacefulEnvironment.TYPES.register(modBus);
         NpcCombatGameTests.FUNCTIONS.register(modBus);
         NpcCommandGameTests.FUNCTIONS.register(modBus);
         NpcCloneGameTests.FUNCTIONS.register(modBus);
@@ -136,6 +137,8 @@ public final class NpcGameTests {
         NpcEconomyGameTests.EXIT.register(modBus);
         NpcJobGameTests.FUNCTIONS.register(modBus);
         NpcJobGameTests.GLOBAL.register(modBus);
+        NpcJobGameTests.PEACEFUL.register(modBus);
+        NpcJobGameTests.WALL_CLOCK.register(modBus);
         modBus.addListener(NpcGameTests::registerInstances);
     }
 
@@ -196,6 +199,8 @@ public final class NpcGameTests {
         registerAll(event, NpcItemGameTests.FUNCTIONS, arena);
         registerAll(event, NpcBlockGameTests.FUNCTIONS, arena);
         registerAll(event, NpcJobGameTests.FUNCTIONS, arena);
+        registerAll(event, NpcJobGameTests.WALL_CLOCK,
+                new TestData<>(env, NpcCombatGameTests.ARENA, NpcJobGameTests.WALL_CLOCK_TICKS, 0, true));
         registerAll(event, NpcBlockGameTests.NOON, noon);
         registerAll(event, NpcBlockGameTests.MIDNIGHT, midnight);
         // Replacing the server's transport registry is server-wide: its own environment, run alone.
@@ -223,6 +228,11 @@ public final class NpcGameTests {
         registerAll(event, NpcJobGameTests.GLOBAL, new TestData<>(
                 event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "fresh_global_data"),
                         new GlobalDataEnvironment()),
+                NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
+        // Difficulty is server-wide: the peaceful spawner test gets its own environment, run alone.
+        registerAll(event, NpcJobGameTests.PEACEFUL, new TestData<>(
+                event.registerEnvironment(Identifier.fromNamespaceAndPath(CustomNpcs.MODID, "peaceful"),
+                        new PeacefulEnvironment()),
                 NpcCombatGameTests.ARENA, NpcCombatGameTests.MAX_TICKS, 0, true));
     }
 

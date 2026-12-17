@@ -66,6 +66,18 @@ public final class NpcJobGameTests {
     static final DeferredRegister<Consumer<GameTestHelper>> GLOBAL =
             DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
 
+    /**
+     * Tests that wait on wall-clock millis: the GameTest server ticks as fast as it can (thousands of ticks a second
+     * when little else runs), so the arena with {@link #WALL_CLOCK_TICKS}; they succeed as soon as the time has passed.
+     */
+    static final DeferredRegister<Consumer<GameTestHelper>> WALL_CLOCK =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+    static final int WALL_CLOCK_TICKS = 100_000;
+
+    /** Tests that need peaceful difficulty: run in {@link PeacefulEnvironment}, one batch alone. */
+    static final DeferredRegister<Consumer<GameTestHelper>> PEACEFUL =
+            DeferredRegister.create(Registries.TEST_FUNCTION, CustomNpcs.MODID);
+
     static final String FIXTURE = "/data/customnpcs/gametest_fixture/jobs/";
 
     static {
@@ -143,7 +155,17 @@ public final class NpcJobGameTests {
                 () -> NpcJobGameTests::farmerWandererStillReachesCropAndChest);
         FUNCTIONS.register("farmer_without_chest_drops", () -> NpcJobGameTests::farmerWithoutChestDrops);
         FUNCTIONS.register("farmer_range_round_trips", () -> NpcJobGameTests::farmerRangeRoundTrips);
+        FUNCTIONS.register("spawner_spawns_helper_when_attacked", () -> NpcJobGameTests::spawnerSpawnsHelperWhenAttacked);
+        FUNCTIONS.register("spawner_one_by_one_cycles", () -> NpcJobGameTests::spawnerOneByOneCycles);
+        FUNCTIONS.register("spawner_all_spawns_every_entry", () -> NpcJobGameTests::spawnerAllSpawnsEveryEntry);
+        FUNCTIONS.register("spawner_dead_set_on_death", () -> NpcJobGameTests::spawnerDeadSetOnDeath);
+        FUNCTIONS.register("spawner_despawns_helper_without_target", () -> NpcJobGameTests::spawnerDespawnsHelperWithoutTarget);
+        FUNCTIONS.register("spawner_adopts_living_helpers_after_reload",
+                () -> NpcJobGameTests::spawnerAdoptsLivingHelpersAfterReload);
+        FUNCTIONS.register("spawner_entity_entry_upgrades_legacy", () -> NpcJobGameTests::spawnerEntityEntryUpgradesLegacy);
         GLOBAL.register("item_giver_id_assigned_on_first_tick", () -> NpcJobGameTests::itemGiverIdAssignedOnFirstTick);
+        WALL_CLOCK.register("spawner_respects_cooldown", () -> NpcJobGameTests::spawnerRespectsCooldown);
+        PEACEFUL.register("spawner_skips_monsters_in_peaceful", () -> NpcJobGameTests::spawnerSkipsMonstersInPeaceful);
     }
 
     private NpcJobGameTests() {}
@@ -1796,6 +1818,326 @@ public final class NpcJobGameTests {
         h.assertValueEqual("minecraft:poppy", cloneSaved.getCompoundOrEmpty("JobHolding").getStringOr("id", ""), "saved upgraded");
         h.assertValueEqual(16, cloneSaved.getIntOr("Range", -1), "a 1.12.2 farmer without Range gets 16");
         clone.discard();
+        h.succeed();
+    }
+
+    // ---- spawner ----
+
+    /** Clone data of a plain NPC named {@code name}, written to tab 1 of the clone store. */
+    private static void spawnerClone(GameTestHelper h, String name) {
+        var template = h.spawn(noppes.npcs.registry.NpcEntities.CUSTOM_NPC.get(), new net.minecraft.core.BlockPos(2, 1, 2));
+        template.display.setName(name);
+        var out = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+                net.minecraft.util.ProblemReporter.DISCARDING, h.getLevel().registryAccess());
+        template.saveWithoutId(out);
+        template.discard();
+        CompoundTag data = out.buildResult();
+        data.putString("id", "customnpcs:customnpc");
+        CloneStore.cleanTags(data);
+        try {
+            CloneStore.of(h.getLevel().getServer()).write(1, name, data);
+        } catch (IOException | CloneStore.InvalidNameException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void deleteClones(GameTestHelper h, String... names) {
+        var store = CloneStore.of(h.getLevel().getServer());
+        for (String name : names) {
+            store.delete(1, name);
+        }
+    }
+
+    private static String cloneEntry(String name) {
+        return "{tab:1, name:\"" + name + "\"}";
+    }
+
+    /** A spawner (NpcJob 6) at {@code offset(dx, dz)}; {@code keys} are its 1.12.2 keys. */
+    private static EntityCustomNpc spawner(GameTestHelper h, double dx, double dz, String keys) {
+        var npc = NpcCombatGameTests.npc(h, dx, dz);
+        npc.advanced.setFactionId(1); // neutral: a player's hit gets through
+        npc.stats.setRespawnTime(1000);
+        merge(h, npc, "{NpcJob:6, DespawnInReset:1b, SettingDistance:60, " + keys + "}");
+        h.assertValueEqual(JobType.SPAWNER, npc.job().type(), "spawner job");
+        return npc;
+    }
+
+    private static noppes.npcs.roles.JobSpawner spawnerJob(EntityCustomNpc npc) {
+        return (noppes.npcs.roles.JobSpawner) npc.job();
+    }
+
+    /** A survival player beside the spawner that takes no damage (the NPCs fight back). */
+    private static ServerPlayer attacker(GameTestHelper h, String name, double dx, double dz) {
+        ServerPlayer player = NpcCommandGameTests.survivalServerPlayer(h, name);
+        player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(dx, dz)));
+        player.addEffect(new net.minecraft.world.effect.MobEffectInstance(MobEffects.RESISTANCE, 100000, 4));
+        // The mock login gives the player the abilities of the level's game mode; NPCs never target invulnerable ones.
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+        h.assertFalse(EntityCustomNpc.isUntargetablePlayer(player), "precondition: the NPCs may target the player");
+        return player;
+    }
+
+    private static void hit(GameTestHelper h, EntityCustomNpc npc, ServerPlayer player, float damage) {
+        h.assertTrue(npc.hurtServer(h.getLevel(), npc.damageSources().playerAttack(player), damage), "the player hits");
+    }
+
+    /** True when {@code entity} carries {@code npc}'s spawner data (its UUID as owner). */
+    private static boolean spawnedBy(Entity entity, EntityCustomNpc npc) {
+        return entity.getPersistentData().read("NpcSpawnerOwner", net.minecraft.core.UUIDUtil.CODEC)
+                .filter(npc.getUUID()::equals).isPresent();
+    }
+
+    /** The living entities of {@code type} near {@code npc} that it spawned. */
+    private static <T extends Entity> List<T> helpers(GameTestHelper h, EntityCustomNpc npc, Class<T> type) {
+        return h.getLevel().getEntitiesOfClass(type, npc.getBoundingBox().inflate(16.0d),
+                entity -> entity.isAlive() && spawnedBy(entity, npc));
+    }
+
+    private static String helperName(Entity entity) {
+        return entity instanceof EntityCustomNpc helper ? helper.display.getName() : entity.getType().toString();
+    }
+
+    private static void spawnerSpawnsHelperWhenAttacked(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnHelp");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:3000L, SettingWhenAlive:{SpawnType:0, Offset:[I;2,0,2],"
+                + " DespawnOnTargetLost:1b, DataEntitys:[" + cloneEntry("GtSpawnHelp") + "]}");
+        var player = attacker(h, "GtSpawnP1", 3, 0);
+        long start = h.getTick();
+        long[] firstSeen = {-1L};
+        hit(h, npc, player, 1.0f);
+        h.succeedWhen(() -> {
+            var helpers = helpers(h, npc, EntityCustomNpc.class);
+            h.assertTrue(!helpers.isEmpty(), "a helper spawned");
+            if (firstSeen[0] < 0) {
+                firstSeen[0] = h.getTick();
+            }
+            h.assertTrue(firstSeen[0] - start <= 60, "a helper within 60 ticks: " + (firstSeen[0] - start));
+            var helper = helpers.get(0);
+            h.assertValueEqual("GtSpawnHelp", helper.display.getName(), "the clone");
+            h.assertTrue(helper.getTarget() == player, "the helper targets the attacker: " + helper.getTarget());
+            h.assertValueEqual(4, helper.stats.getSpawnCycle(), "SpawnCycle 4");
+            h.assertValueEqual(0, helper.stats.getRespawnTime(), "RespawnTime 0");
+            h.assertFalse(helper.ai.isReturnToStart(), "ReturnToStart false");
+            h.assertValueEqual(0, helper.ai.getOnAttack(), "OnAttack 0");
+            CompoundTag data = helper.getPersistentData();
+            h.assertValueEqual(spawnerJob(npc).id(), data.getStringOr("NpcSpawnerId", ""), "NpcSpawnerId");
+            h.assertValueEqual(0, data.getIntOr("NpcSpawnerSlot", -1), "NpcSpawnerSlot");
+            h.assertFalse(data.getBooleanOr("NpcSpawnerDead", true), "NpcSpawnerDead");
+            h.assertTrue(spawnerJob(npc).spawned(false).contains(helper), "tracked by the spawner");
+            h.assertTrue(helper.distanceTo(npc) < 8.0f, "near the spawner: " + helper.distanceTo(npc));
+            NpcStoryGameTests.removePlayer(h, player);
+            helpers.forEach(Entity::discard);
+            deleteClones(h, "GtSpawnHelp");
+        });
+    }
+
+    /**
+     * Review Focus 3: a helper killed at once is not replaced before the cooldown (wall-clock millis, x0.9..1.1) runs
+     * out. The GameTest server ticks as fast as it can, so the wait is measured in millis, not ticks.
+     */
+    private static void spawnerRespectsCooldown(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnCool");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:4000L, SettingWhenAlive:{SpawnType:0,"
+                + " DespawnOnTargetLost:1b, DataEntitys:[" + cloneEntry("GtSpawnCool") + "]}");
+        var player = attacker(h, "GtSpawnP2", 3, 0);
+        hit(h, npc, player, 1.0f);
+        Entity[] first = {null};
+        long[] firstSeenAt = {0L};
+        h.startSequence()
+                .thenWaitUntil(() -> {
+                    var helpers = helpers(h, npc, EntityCustomNpc.class);
+                    h.assertTrue(!helpers.isEmpty(), "the first helper");
+                    first[0] = helpers.get(0);
+                    firstSeenAt[0] = System.currentTimeMillis();
+                    first[0].kill(h.getLevel()); // at once, in the tick it is seen
+                })
+                .thenExecuteFor(40, () -> h.assertTrue(helpers(h, npc, EntityCustomNpc.class).isEmpty(),
+                        "no new helper within 40 ticks"))
+                .thenWaitUntil(() -> {
+                    h.assertTrue(!helpers(h, npc, EntityCustomNpc.class).isEmpty(), "a new helper after the cooldown");
+                    long waited = System.currentTimeMillis() - firstSeenAt[0];
+                    // The cooldown started when the first helper spawned: at least 0.9 x 4000 ms, less a margin.
+                    h.assertTrue(waited >= 3400L, "the new helper waited for the cooldown: " + waited + " ms");
+                })
+                .thenExecute(() -> {
+                    h.assertValueEqual(1, helpers(h, npc, EntityCustomNpc.class).size(), "one helper per turn");
+                    NpcStoryGameTests.removePlayer(h, player);
+                    helpers(h, npc, EntityCustomNpc.class).forEach(Entity::discard);
+                    deleteClones(h, "GtSpawnCool");
+                })
+                .thenSucceed();
+    }
+
+    /** Fixed 1.12.2 off-by-one: one-by-one goes A, B, C and back to A, with no empty turn after C. */
+    private static void spawnerOneByOneCycles(GameTestHelper h) {
+        String[] names = {"GtSpawnCycA", "GtSpawnCycB", "GtSpawnCycC"};
+        for (String name : names) {
+            spawnerClone(h, name);
+        }
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:0L, SettingWhenAlive:{SpawnType:0, DespawnOnTargetLost:1b,"
+                + " DataEntitys:[" + cloneEntry(names[0]) + ", " + cloneEntry(names[1]) + ", " + cloneEntry(names[2]) + "]}");
+        var job = spawnerJob(npc);
+        var player = attacker(h, "GtSpawnP3", 3, 0);
+        hit(h, npc, player, 1.0f);
+        List<String> order = new ArrayList<>();
+        java.util.Set<UUID> seen = new java.util.HashSet<>();
+        int[] nextAfterC = {-1};
+        h.succeedWhen(() -> {
+            for (Entity entity : List.copyOf(job.spawned(false))) {
+                if (entity.isAlive() && seen.add(entity.getUUID())) {
+                    order.add(helperName(entity));
+                    if (order.size() == 3) {
+                        nextAfterC[0] = job.nextSlot(false);
+                    }
+                    if (order.size() < 4) {
+                        entity.kill(h.getLevel());
+                    }
+                }
+            }
+            h.assertTrue(order.size() >= 4, "four turns: " + order);
+            h.assertValueEqual(List.of(names[0], names[1], names[2], names[0]), order.subList(0, 4), "the cycle");
+            h.assertValueEqual(0, nextAfterC[0], "after the last entry the next turn is the first");
+            NpcStoryGameTests.removePlayer(h, player);
+            helpers(h, npc, EntityCustomNpc.class).forEach(Entity::discard);
+            deleteClones(h, names);
+        });
+    }
+
+    private static void spawnerAllSpawnsEveryEntry(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnAllA");
+        spawnerClone(h, "GtSpawnAllB");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:3000L, SettingWhenAlive:{SpawnType:1, DespawnOnTargetLost:1b,"
+                + " DataEntitys:[" + cloneEntry("GtSpawnAllA") + ", " + cloneEntry("GtSpawnAllB") + "]}");
+        var player = attacker(h, "GtSpawnP4", 3, 0);
+        hit(h, npc, player, 1.0f);
+        h.succeedWhen(() -> {
+            var names = spawnerJob(npc).spawned(false).stream().map(NpcJobGameTests::helperName).toList();
+            h.assertTrue(names.contains("GtSpawnAllA") && names.contains("GtSpawnAllB"), "every entry spawned: " + names);
+            for (var helper : helpers(h, npc, EntityCustomNpc.class)) {
+                h.assertTrue(helper.getTarget() == player, "each targets the attacker");
+            }
+            NpcStoryGameTests.removePlayer(h, player);
+            helpers(h, npc, EntityCustomNpc.class).forEach(Entity::discard);
+            deleteClones(h, "GtSpawnAllA", "GtSpawnAllB");
+        });
+    }
+
+    private static void spawnerDeadSetOnDeath(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnDead");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:3000L, SettingWhenDead:{SpawnType:0, DespawnOnTargetLost:1b,"
+                + " DataEntitys:[" + cloneEntry("GtSpawnDead") + "]}");
+        var player = attacker(h, "GtSpawnP5", 3, 0);
+        h.assertTrue(helpers(h, npc, EntityCustomNpc.class).isEmpty(), "nothing before the death");
+        hit(h, npc, player, 1000.0f);
+        h.succeedWhen(() -> {
+            h.assertTrue(npc.isKilled(), "the spawner is killed");
+            var helpers = helpers(h, npc, EntityCustomNpc.class);
+            h.assertTrue(!helpers.isEmpty(), "the dead set spawned");
+            var helper = helpers.get(0);
+            h.assertValueEqual("GtSpawnDead", helper.display.getName(), "the dead-set clone");
+            h.assertTrue(helper.getPersistentData().getBooleanOr("NpcSpawnerDead", false), "marked dead set");
+            h.assertTrue(helper.getTarget() == player, "targets the killer: " + helper.getTarget());
+            NpcStoryGameTests.removePlayer(h, player);
+            helpers.forEach(Entity::discard);
+            deleteClones(h, "GtSpawnDead");
+        });
+    }
+
+    private static void spawnerDespawnsHelperWithoutTarget(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnLost");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:3000L, SettingWhenAlive:{SpawnType:0, DespawnOnTargetLost:1b,"
+                + " DataEntitys:[" + cloneEntry("GtSpawnLost") + "]}");
+        var player = attacker(h, "GtSpawnP6", 3, 0);
+        hit(h, npc, player, 1.0f);
+        Entity[] helper = {null};
+        h.startSequence()
+                .thenWaitUntil(() -> {
+                    var helpers = helpers(h, npc, EntityCustomNpc.class);
+                    h.assertTrue(!helpers.isEmpty(), "a helper");
+                    helper[0] = helpers.get(0);
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    h.assertFalse(helper[0].isRemoved(), "kept while the target is there");
+                    NpcStoryGameTests.removePlayer(h, player);
+                })
+                .thenWaitUntil(() -> {
+                    h.assertTrue(helper[0].isRemoved(), "the helper is removed when its target is gone");
+                    h.assertFalse(spawnerJob(npc).spawned(false).contains(helper[0]), "no longer tracked");
+                })
+                .thenExecute(() -> deleteClones(h, "GtSpawnLost"))
+                .thenSucceed();
+    }
+
+    /** Review Focus 3: a reloaded spawner tracks its living helper and spawns no second one. */
+    private static void spawnerAdoptsLivingHelpersAfterReload(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnKeep");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:3000L, SettingWhenAlive:{SpawnType:0, DespawnOnTargetLost:1b,"
+                + " DataEntitys:[" + cloneEntry("GtSpawnKeep") + "]}");
+        var player = attacker(h, "GtSpawnP7", 3, 0);
+        hit(h, npc, player, 1.0f);
+        Entity[] helper = {null};
+        EntityCustomNpc[] copy = {null};
+        h.startSequence()
+                .thenWaitUntil(() -> {
+                    var helpers = helpers(h, npc, EntityCustomNpc.class);
+                    h.assertTrue(!helpers.isEmpty(), "a helper");
+                    helper[0] = helpers.get(0);
+                })
+                .thenExecute(() -> {
+                    CompoundTag saved = NpcGameTests.saveNpc(h, npc);
+                    npc.discard();
+                    copy[0] = NpcGameTests.loadNpc(h, saved);
+                    h.assertTrue(h.getLevel().addFreshEntity(copy[0]), "the reloaded spawner is added");
+                    h.assertValueEqual(npc.getUUID(), copy[0].getUUID(), "same spawner");
+                })
+                .thenExecuteFor(60, () -> {
+                    h.assertTrue(helper[0].isAlive(), "the living helper is kept");
+                    h.assertValueEqual(1, helpers(h, copy[0], EntityCustomNpc.class).size(), "no second helper");
+                })
+                .thenExecute(() -> {
+                    h.assertTrue(spawnerJob(copy[0]).spawned(false).contains(helper[0]), "the reloaded spawner tracks it");
+                    NpcStoryGameTests.removePlayer(h, player);
+                    helpers(h, copy[0], EntityCustomNpc.class).forEach(Entity::discard);
+                    deleteClones(h, "GtSpawnKeep");
+                })
+                .thenSucceed();
+    }
+
+    /** A 1.12.2 entity entry (marked {@code DataVersion} 1343 by the clone upgrade) is upgraded when it spawns. */
+    private static void spawnerEntityEntryUpgradesLegacy(GameTestHelper h) {
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:3000L, SettingWhenAlive:{SpawnType:0, DespawnOnTargetLost:1b,"
+                + " DataEntitys:[{id:\"minecraft:zombie\", DataVersion:1343, Health:20.0f, CustomName:\"GtSpawnZombie\"}]}");
+        var player = attacker(h, "GtSpawnP8", 3, 0);
+        hit(h, npc, player, 1.0f);
+        h.succeedWhen(() -> {
+            var zombies = helpers(h, npc, net.minecraft.world.entity.monster.zombie.Zombie.class);
+            h.assertTrue(!zombies.isEmpty(), "a zombie spawned from the 1.12.2 entry");
+            h.assertTrue(spawnerJob(npc).spawned(false).contains(zombies.get(0)), "tracked");
+            h.assertTrue(zombies.get(0).getTarget() == player, "targets the attacker");
+            NpcStoryGameTests.removePlayer(h, player);
+            zombies.forEach(Entity::discard);
+        });
+    }
+
+    /** Peaceful environment: an NPC entry spawns, a monster entry does not. */
+    private static void spawnerSkipsMonstersInPeaceful(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnCalm");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:60000L, SettingWhenAlive:{SpawnType:0, DespawnOnTargetLost:1b,"
+                + " DataEntitys:[" + cloneEntry("GtSpawnCalm") + ", {id:\"minecraft:zombie\"}]}");
+        var player = attacker(h, "GtSpawnP9", 3, 0);
+        hit(h, npc, player, 1.0f);
+        var job = spawnerJob(npc);
+        var monsters = job.spawnEntity(1, false);
+        h.assertTrue(monsters.isEmpty(), "no zombie in peaceful: " + monsters);
+        var npcs = job.spawnEntity(0, false);
+        h.assertValueEqual(1, npcs.size(), "the NPC entry spawns in peaceful");
+        h.assertTrue(npcs.get(0) instanceof EntityCustomNpc, "an NPC: " + npcs.get(0));
+        h.assertTrue(job.spawned(false).stream().noneMatch(e -> e instanceof net.minecraft.world.entity.monster.Monster),
+                "no monster tracked");
+        NpcStoryGameTests.removePlayer(h, player);
+        job.spawned(false).forEach(Entity::discard);
+        deleteClones(h, "GtSpawnCalm");
         h.succeed();
     }
 }
