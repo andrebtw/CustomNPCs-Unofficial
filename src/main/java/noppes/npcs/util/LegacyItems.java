@@ -134,7 +134,10 @@ public final class LegacyItems {
         return ItemStack.CODEC.parse(registries.createSerializationContext(NbtOps.INSTANCE), item).isSuccess();
     }
 
-    /** The ending of a note about a stack that stays: its 1.12.2 tag is kept in {@code custom_data}. */
+    /**
+     * The ending of a note about a stack that stays: its 1.12.2 tag is kept in {@code custom_data}. Every kept-stack
+     * note must end with this, or {@link #describeNote} logs it as dropped.
+     */
     private static final String KEPT = "kept in custom_data";
 
     /**

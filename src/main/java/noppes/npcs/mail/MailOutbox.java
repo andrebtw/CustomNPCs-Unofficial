@@ -87,6 +87,7 @@ public final class MailOutbox extends SavedData {
 
     private static MailOutbox fromTag(CompoundTag tag) {
         MailOutbox outbox = new MailOutbox();
+        boolean assigned = false;
         for (Tag t : tag.getListOrEmpty("Outbox")) {
             if (!(t instanceof CompoundTag entry)) { continue; }
             UUID uuid;
@@ -99,11 +100,17 @@ public final class MailOutbox extends SavedData {
             for (Tag m : entry.getListOrEmpty("MailData")) {
                 if (!(m instanceof CompoundTag tagMail)) { continue; }
                 PlayerMail mail = new PlayerMail(tagMail);
-                if (mail.outboxId().isEmpty()) { mail.setOutboxId(UUID.randomUUID().toString()); }
+                if (mail.outboxId().isEmpty()) {
+                    // stable across reloads of the same file: a random id would not match the one a player file
+                    // saved before a crash recorded; the position keeps two identical mails apart
+                    String key = uuid + "#" + mails.size() + "#" + mail.receivedAt();
+                    mail.setOutboxId(UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
+                    assigned = true;
+                }
                 mails.add(mail);
             }
         }
-        outbox.setDirty(false);
+        outbox.setDirty(assigned); // the ids reach the disk at the next level save
         return outbox;
     }
 

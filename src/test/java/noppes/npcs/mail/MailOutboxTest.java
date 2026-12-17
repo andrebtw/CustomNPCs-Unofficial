@@ -74,6 +74,30 @@ class MailOutboxTest {
         assertEquals(id, reload(loaded).waiting(player).get(0).outboxId(), "the id survives a save");
     }
 
+    private static CompoundTag idLessTag(UUID player, PlayerMail... mails) {
+        CompoundTag entry = new CompoundTag();
+        entry.putString("UUID", player.toString());
+        ListTag list = new ListTag();
+        for (PlayerMail m : mails) { list.add(m.save()); }
+        entry.put("MailData", list);
+        ListTag outbox = new ListTag();
+        outbox.add(entry);
+        CompoundTag tag = new CompoundTag();
+        tag.put("Outbox", outbox);
+        return tag;
+    }
+
+    @Test
+    void ids_assigned_at_load_are_the_same_on_every_load_and_distinct_per_mail() {
+        UUID player = UUID.randomUUID();
+        CompoundTag tag = idLessTag(player, mail("same", NOW), mail("same", NOW));
+        List<PlayerMail> first = MailOutbox.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow().waiting(player);
+        List<PlayerMail> second = MailOutbox.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow().waiting(player);
+        assertEquals(first.get(0).outboxId(), second.get(0).outboxId(), "stable across loads");
+        assertEquals(first.get(1).outboxId(), second.get(1).outboxId(), "stable across loads");
+        assertNotEquals(first.get(0).outboxId(), first.get(1).outboxId(), "identical mails do not collide");
+    }
+
     @Test
     void confirm_drops_only_the_listed_ids() {
         MailOutbox outbox = new MailOutbox();
