@@ -165,6 +165,7 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("spawner_adopts_living_helpers_after_reload",
                 () -> NpcJobGameTests::spawnerAdoptsLivingHelpersAfterReload);
         FUNCTIONS.register("spawner_entity_entry_upgrades_legacy", () -> NpcJobGameTests::spawnerEntityEntryUpgradesLegacy);
+        FUNCTIONS.register("exit_jobs_story", () -> NpcJobGameTests::exitJobsStory);
         GLOBAL.register("item_giver_id_assigned_on_first_tick", () -> NpcJobGameTests::itemGiverIdAssignedOnFirstTick);
         WALL_CLOCK.register("spawner_respects_cooldown", () -> NpcJobGameTests::spawnerRespectsCooldown);
         PEACEFUL.register("spawner_skips_monsters_in_peaceful", () -> NpcJobGameTests::spawnerSkipsMonstersInPeaceful);
@@ -2186,5 +2187,124 @@ public final class NpcJobGameTests {
         job.spawned(false).forEach(Entity::discard);
         deleteClones(h, "GtSpawnCalm");
         h.succeed();
+    }
+
+    // ---- exit ----
+
+    /**
+     * Stage exit (spec goal 16): one arena, one survival player, every job at work. Each job sits in its own corner,
+     * the player at the middle (the healer and both item givers reach it, the others are gated by their own NPCs).
+     */
+    private static void exitJobsStory(GameTestHelper h) {
+        String category = "GtExitQuest";
+        List<String> messages = new ArrayList<>();
+        var quests = NpcStoryGameTests.quests(h);
+        var cloneStore = CloneStore.of(h.getLevel().getServer());
+        ServerPlayer player = null;
+        boolean[] cleaned = {false};
+        Runnable[] cleanup = {null};
+        try {
+            // guard kills the listed zombie
+            var guard = guard(h, -12, -12, "GuardTargets:[{Line:\"entity.Zombie.name\"}]");
+            var zombie = still(h.spawn(EntityType.ZOMBIE, NpcCombatGameTests.offset(-7, -12)));
+            // healer
+            healer(h, 5, 0, heal(10, 6, 20, 0, false, true, false));
+            // conversation ends by starting the quest
+            var talkA = speaker(h, "GtExitA", -8, -6);
+            speaker(h, "GtExitB", -4, -6);
+            var quest = quests.save(category, NpcStoryGameTests.newQuest("GtExitQ", EnumQuestCompletion.Instant,
+                    NpcStoryGameTests.objective(EnumQuestTask.MANUAL, "GtExitQ", 1)));
+            conversation(h, talkA, line(0, "hello", "GtExitA", 0) + "," + line(1, "hi", "GtExitB", 10),
+                    ", ConversationQuest:" + quest.id);
+            // item giver, once, gives all
+            giver(h, "GtExitGiver", 2, 0, 900201, 1, 1, 600, giverItem(0, "apple", 2) + "," + giverItem(1, "stick", 3), "");
+            // the 1.12.2 clone of an item giver
+            var dir = h.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("customnpcs/clones/9");
+            java.nio.file.Files.createDirectories(dir);
+            java.nio.file.Files.writeString(dir.resolve("GtExitGiverClone.json"), fixture("item_giver_clone.txt"));
+            var run = NpcCommandGameTests.run(h, NpcCombatGameTests.offset(-2, 0), "noppes clone spawn GtExitGiverClone 9");
+            h.assertValueEqual(1, run.result(), "spawn: " + run.error());
+            // spawner with a clone helper
+            spawnerClone(h, "GtExitHelper");
+            var spawner = spawner(h, 0, 4, "SpawnerCooldownSetting:3000L, SettingWhenAlive:{SpawnType:0, Offset:[I;2,0,2],"
+                    + " DespawnOnTargetLost:1b, DataEntitys:[" + cloneEntry("GtExitHelper") + "]}");
+            // farmer
+            var farmer = farmer(h, 10, 10, 1);
+            var crop = at(12, 10);
+            var chest = at(8, 10);
+            wheat(h, crop, 7);
+            h.setBlock(chest, Blocks.CHEST);
+            ((noppes.npcs.roles.JobFarmer) farmer.job()).scanNow();
+            // follower
+            var leader = leader(h, -4, 12, "GtExitLead");
+            var follower = follower(h, -12, 12, "GtExitLead", 16);
+
+            ServerPlayer p = visitor(h, "GtExitJobs", 0, 0, messages);
+            player = p;
+            p.addEffect(new net.minecraft.world.effect.MobEffectInstance(MobEffects.RESISTANCE, 100000, 4));
+            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            h.assertFalse(EntityCustomNpc.isUntargetablePlayer(p), "precondition: the NPCs may target the player");
+            hit(h, spawner, p, 1.0f);
+            cleanup[0] = () -> {
+                if (cleaned[0]) {
+                    return;
+                }
+                cleaned[0] = true;
+                quests.deleteCategory(category);
+                cloneStore.delete(9, "GtExitGiverClone");
+                deleteClones(h, "GtExitHelper");
+                helpers(h, spawner, Entity.class).forEach(Entity::discard);
+                for (EntityCustomNpc npc : new EntityCustomNpc[] {guard, talkA, spawner, farmer, leader, follower}) {
+                    npc.discard();
+                }
+                zombie.discard();
+                NpcStoryGameTests.removePlayer(h, p);
+            };
+            h.runAfterDelay(NpcCombatGameTests.MAX_TICKS - 5, () -> cleanup[0].run());
+            h.startSequence()
+                    .thenWaitUntil(() -> {
+                        h.assertFalse(zombie.isAlive(), "the guard kills the zombie");
+                        h.assertTrue(p.hasEffect(MobEffects.REGENERATION), "the healer gives regeneration");
+                        h.assertTrue(p.getData(NpcAttachments.QUEST_DATA).active().containsKey(quest.id),
+                                "the conversation starts the quest");
+                        h.assertValueEqual(2L, count(p, Items.APPLE), "the item giver's apples");
+                        h.assertValueEqual(3L, count(p, Items.STICK), "the item giver's sticks");
+                        var helpers = helpers(h, spawner, EntityCustomNpc.class);
+                        h.assertTrue(!helpers.isEmpty() && helpers.get(0).getTarget() == p,
+                                "the spawner's helper targets the player: " + helpers);
+                        h.assertTrue(inChest(h, chest, Items.WHEAT) >= 1, "the farmer stores wheat in the chest");
+                        h.assertTrue(leaderOf(follower) == leader && follower.distanceTo(leader) < 5.0f,
+                                "the follower walks to its leader: " + follower.distanceTo(leader));
+                        h.assertValueEqual(1L, count(p, Items.SPRUCE_LOG), "the 1.12.2 clone gives a spruce log");
+                    })
+                    .thenExecute(() -> p.snapTo(h.absoluteVec(NpcCombatGameTests.offset(0, -12))))
+                    .thenIdle(25)
+                    .thenExecute(() -> p.snapTo(h.absoluteVec(NpcCombatGameTests.offset(0, 0))))
+                    .thenIdle(40)
+                    .thenExecute(() -> {
+                        try {
+                            h.assertValueEqual(2L, count(p, Items.APPLE), "the second visit gives nothing");
+                            h.assertValueEqual(3L, count(p, Items.STICK), "the second visit gives nothing more");
+                            h.assertValueEqual(1L, saidBy(messages, "GtExitGiver"), "said once: " + messages);
+                        } finally {
+                            cleanup[0].run();
+                        }
+                    })
+                    .thenSucceed();
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        } catch (RuntimeException | Error e) {
+            if (cleanup[0] != null) {
+                cleanup[0].run();
+            } else {
+                quests.deleteCategory(category);
+                cloneStore.delete(9, "GtExitGiverClone");
+                deleteClones(h, "GtExitHelper");
+                if (player != null) {
+                    NpcStoryGameTests.removePlayer(h, player);
+                }
+            }
+            throw e;
+        }
     }
 }
