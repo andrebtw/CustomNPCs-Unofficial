@@ -938,16 +938,29 @@ import) and `JobSpawner` (both sets, clone and entity entries, helpers tracked b
 and builder keep their 1.12.2 keys verbatim and do nothing (bard and puppet stage 4, builder stage 4/5). The mail
 outbox now delivers exactly once (`OutboxId`, `OutboxReceived`, entries dropped after `PlayerEvent.SaveToFile`) and
 entries expire after 90 days. The border block's resistance is now 3 600 000 (ruling 15), so TNT no longer removes it.
-User rulings (2026-12-16, all sixteen approved): (1) the job framework as one `NpcJob` holder with the jobs as
-classes, keys on the NPC root, the root `Type` key neither read nor written; (2) NPC chat lines as a system message
-now, the bubble in stage 4; (3) the guard, healer, farmer, follower, chunk loader, conversation, item giver and
-spawner ported, as specified; (4) bard, puppet and builder keep their data and do nothing; (5) no new commands;
-(6) the follower leader rules and `getOwner()`; (7) the healer once per period; (8) the chunk loader's ticket
-validation and release rules; (9) the item giver's record, import and `global.dat` rules; (10) the spawner's keys,
-old forms and helper tracking; (11) the legacy upgrade of `igJobInventory`, `JobHolding` and spawner entries;
-(12) the mail outbox delivered exactly once; (13) outbox expiry after 90 days; (14) constants until a config slice
-(chunk loader 48 blocks and 10 minutes, item giver 3 and 10 blocks, outbox 90 days); (15) the border resistance 3 600
-000 plus `border_survives_explosion`; (16) one exit story as a GameTest.
+User rulings (2026-12-16, all sixteen approved): (1) scope: the job framework, guard, healer, farmer, follower job
+(with `NpcFollowGoal`), chunk loader, conversation, item giver (player record, import section, `global.dat` counter),
+spawner, NPC chat lines, the two 2d-4 mail bugs and the 2d-5 T9 note wording; bard, puppet and builder kept as data;
+roles (2d-7), screens, packets, bubbles, NPC interact/killed/world lines and scripts out; (2) jobs set by `/data merge
+entity` on the 1.12.2 keys, no new commands; (3) job keys on the NPC root, `NpcJob` the only selector, the root `Type`
+key neither read nor written, the old job's keys dropped at the next save after a change; (4) bard, puppet and builder
+keep their keys verbatim and do nothing until stage 4 (builder 4/5); (5) NPC lines are chat lines now (`<name>: text`,
+the 1.12.2 substitutions, the sound to that player), the NPC's own interact lines not ported; (6) guard entries keep the
+1.12.2 `entity.<Name>.name` strings and also accept entity type ids, the old animal/mob/creeper flags convert through
+`MobCategory`; (7) healer `PotionID` stays the 1.12.2 vanilla id, applied once per `Speed` period; (8) farmer:
+synchronous scan every 1200 ticks, the crop item the first loot drop that is not the seed, the first chest found,
+`ReturnToStart` never written while harvesting, the held item in the vanilla main-hand slot only; (9) the follower job
+walks to its named leader with `NpcFollowGoal`, the leader kept until removed, killed or beyond `NpcNavRange`; (10)
+chunk loader: a NeoForge `TicketController` with entity-owned ticking tickets (3×3), 48 blocks and 10 minutes of wall
+clock, tickets kept at world load and released when the NPC has not claimed them within 600 ticks, a future
+`ChunkPlayerLastSeen` read as now; (11) conversation and item giver as 1.12.2 with the chained giver fixed, the id
+assigned on the first server tick from `customnpcs_global`, `global.dat` and the player record imported with every
+time counted from the import; (12) spawner as 1.12.2, helpers tracked by the spawner's UUID, the one-by-one
+off-by-one and dead-only adoption fixed, entity entries upgraded at spawn through `LegacyEntityData`; (13) the mail
+outbox delivered exactly once (`OutboxId`, `OutboxReceived`, entries dropped on `PlayerEvent.SaveToFile`) and expiring
+90 days after sending; (14) of the 2d-5 deferred minors only T9 (the misleading "dropped"/"removed" prefix on
+kept-stack notes) is taken; (15) YES: the border block becomes TNT-proof (resistance 3 600 000, plus
+`border_survives_explosion`); (16) progress card server core 60% → 65%, overall ~21% → ~22%.
 Controller rulings (execution): (P1) until its own task, every unported job id is a kept-keys placeholder, so no
 1.12.2 job key is lost; (P2) the daily item-giver test sets the player's record to the previous day, since no command
 or environment advances game time; (T1-a) loading the same `NpcJob` keeps the job instance and reloads its keys (a
@@ -1008,9 +1021,24 @@ conversation between two NPCs ends by starting a quest for the player; an item g
 time; a spawner attacked by the player spawns its clone helper targeting the player; a farmer harvests wheat into a
 chest; a follower walks to its leader; a 1.12.2 item giver clone with a 1.12.2 item in `igJobInventory` spawns with the
 job and gives the upgraded item.
-Deferred minors from 2d-6: (T1) five per-task minors in `task-1-review.md`; the death-hook killer fallback went to
-Task 8. (T2) six minors (`task-2-review.md`). (T3) five minors (`task-3-review.md`). (T4) four minors
-(`task-4-review.md`). (T5) four minors (`task-5-review.md`). (T6) no dimension-change test; `dropOwnedTicket` and
+Deferred minors from 2d-6: (T1) `die()` passes `source.getEntity()` as the killer where 1.12.2 fell back to the
+direct entity (taken in Task 8, still untested); `NpcLines.format` substitutes `&` last, so a player name containing
+`&` is rewritten (1.12.2 the same); `JobInterface.root(in)` copies the whole root compound on every load; the job
+hooks test discards entities inside a retried assertion block; `unported_job_keys_kept` locks the placeholder
+behaviour. (T2) `LegacyNamesTest` pins only five names and none of the post-1.10 ones (`VindicationIllager`,
+`EvocationFangs`, `Llama`, `Parrot`, `Vex`...), so a wrong-but-valid mapping would pass; the guard's old-flag expansion
+is O(n·m) and builds ids before testing `wanted`; an unused `npc` local and out-of-order imports in a guard test; a
+reflowed over-long line in the `NpcAttackSelector` class doc; the healer updates `nextDose` even when the goal start
+is skipped. (T3) `followerStopsWhenLeaderKilled` starts the follower inside `followRange`, so only the leader and owner
+asserts bite; no test that a leader hitting its follower is refused; `teleportNear` uses inline fully-qualified names
+and can teleport over a drop into mid-air (1.12.2 the same); a dead FOLLOWER entry in `JobKept` and an out-of-order
+import. (T4) cleanup runs only on success in the conversation tests (suite-wide pattern); no test that the quest
+starts once, nor that `ConversationQuestTitle` is saved; `aiShouldExecute` does not advance `nextCheck` on true, so a
+refused start rescans twice per call; blank lines and import order. (T5) no test of two NPCs sharing one giver id (a
+timer giver with cooldown 0 could pay twice in one millisecond, 1.12.2 the same); a player is marked checked even when
+a gift is refused, so must leave 10 blocks to be offered again (1.12.2 wording), and the full-inventory retry is tested
+only through direct `offer` calls; an oversized stack is given as is (1.12.2); a dead ITEM_GIVER entry in `JobKept`.
+(T6) no dimension-change test; `dropOwnedTicket` and
 `isForced` test helpers live in `NpcChunkTickets`; inline fully-qualified names; a redundant re-force in
 `inherited_ticket_survives_server_start`. (T7) a rejected stem fruit stays tracked and is retargeted forever; carrots
 and potatoes yield one item (1.12.2 the same); the Range-32 scan of 65³ blocks runs in one tick per farmer (stagger or
