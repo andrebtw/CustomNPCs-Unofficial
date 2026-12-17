@@ -70,9 +70,12 @@ public final class NpcChunkTickets {
         UNCLAIMED.add(owner);
     }
 
+    /**
+     * Server starting. Only records the start tick: the controller's validation has already run by now (vanilla's
+     * {@code loadLevel} precedes {@code ServerStartingEvent}) and its inherited tickets must survive until the sweep.
+     * State is cleared in {@link #serverStopped}.
+     */
     public static void serverStarted(MinecraftServer server) {
-        HELD.clear();
-        UNCLAIMED.clear();
         startTick = server.getTickCount();
     }
 

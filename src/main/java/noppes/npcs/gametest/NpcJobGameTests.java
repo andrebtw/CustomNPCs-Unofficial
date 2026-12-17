@@ -74,6 +74,7 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("chunk_loader_follows_npc", () -> NpcJobGameTests::chunkLoaderFollowsNpc);
         FUNCTIONS.register("chunk_loader_releases_on_removal", () -> NpcJobGameTests::chunkLoaderReleasesOnRemoval);
         FUNCTIONS.register("stale_ticket_released_after_start", () -> NpcJobGameTests::staleTicketReleasedAfterStart);
+        FUNCTIONS.register("inherited_ticket_survives_server_start", () -> NpcJobGameTests::inheritedTicketSurvivesServerStart);
         FUNCTIONS.register("future_last_seen_reads_as_now", () -> NpcJobGameTests::futureLastSeenReadsAsNow);
         FUNCTIONS.register("job_none_by_default", () -> NpcJobGameTests::jobNoneByDefault);
         FUNCTIONS.register("job_goal_needs_ai_enabled", () -> NpcJobGameTests::jobGoalNeedsAiEnabled);
@@ -1471,6 +1472,32 @@ public final class NpcJobGameTests {
                 }
             }
         });
+    }
+
+    /**
+     * The real order: validation inherits the saved tickets inside {@code loadLevel}, then {@code ServerStartingEvent}
+     * fires {@code serverStarted}. The inherited ticket must still be tracked, and the sweep must release it.
+     */
+    private static void inheritedTicketSurvivesServerStart(GameTestHelper h) {
+        var level = h.getLevel();
+        var server = level.getServer();
+        UUID orphan = UUID.randomUUID();
+        var chunk = new net.minecraft.world.level.ChunkPos(1_000_000 + h.getLevel().random.nextInt(100_000), 2_000_000);
+        NpcChunkTickets.CONTROLLER.forceChunk(level, orphan, chunk.x, chunk.z, true, false);
+        try {
+            NpcChunkTickets.inherit(level.dimension(), orphan, java.util.Set.of(chunk)); // what validate does
+            NpcChunkTickets.serverStarted(server); // ServerStartingEvent, after validation
+            h.assertValueEqual(java.util.Set.of(chunk.toLong()), NpcChunkTickets.held(orphan).stream()
+                    .map(net.minecraft.world.level.ChunkPos::toLong).collect(java.util.stream.Collectors.toSet()),
+                    "the inherited ticket is still tracked after server start");
+            NpcChunkTickets.sweep(server, JobChunkLoader.STALE_TICKS + 5, 0);
+            h.assertTrue(!NpcChunkTickets.isForced(level, chunk), "the sweep released the inherited ticket");
+            h.assertTrue(NpcChunkTickets.held(orphan).isEmpty(), "forgotten after the sweep");
+        } finally {
+            NpcChunkTickets.CONTROLLER.forceChunk(level, orphan, chunk.x, chunk.z, false, false);
+            NpcChunkTickets.release(server, orphan);
+        }
+        h.succeed();
     }
 
     private static void staleTicketReleasedAfterStart(GameTestHelper h) {
