@@ -996,7 +996,7 @@ item giver never gave (index 0 skipped and never advanced), and an empty chain s
 (T5-a); the spawner's one-by-one type ran one past the last entry, `reset` adopted only dead entities so a reload
 orphaned every living helper, helpers were tracked by session entity id, and a helper killed at once let the spawner
 refill at once (T8-a); `HealerSettings.setTime` set the speed (API only, noted); the root `Type` key was written by
-both role and job; outbox mail was delivered twice (or lost) around a crash and never expired.
+both role and job.
 Review fixes (2d-6): (T4) the conversation mode test was vacuous, it now samples `isWorking` every tick; (T6) the
 chunk loader's `serverStarted` cleared the inherited tickets after the validation callback had run, so they were
 forgotten and never swept (it now only records the start tick, new GameTest `inherited_ticket_survives_server_start`);
@@ -1007,7 +1007,14 @@ data, and the cooldown test killed its mutation only about 2.5% of the time (agg
 with `HandItems`, an `isOnCooldown` hook); (T9) outbox entries without an id got a random id at load, unpersisted, so
 a crash gave a double delivery (a deterministic id, outbox left dirty); (T10) the exit test never discarded its extra
 NPCs (cleanup registered first, per-step guards). Two 2d-4 assertions changed in Task 9 (the outbox is emptied after
-the save, not at delivery).
+the save, not at delivery). Port defects fixed in 2d-6 (found in 2d-4 code, not 1.12.2 bugs): outbox mail was
+delivered twice (or lost) around a crash and never expired. Final-review fixes (2d-6): (I-1) a working farmer could not
+fight, flee or take shelter, because its job goal held `MOVE` for the whole harvest (the farmer's job goal now stands
+down while the NPC is attacking, `farmer_fights_back_while_harvesting`; ledger ruling FR-a); (I-2) spawner adoption ran
+once per load, so helpers whose chunks loaded later were orphaned and a second set spawned (adoption is re-checked before
+each turn, `spawner_adopts_helpers_that_load_late`); (I-3) the three chunk-ticket release tests removed the ticket they
+checked and healed on retry (a non-destructive `NpcChunkTickets.ownsTicket` probe; dropping the `forceChunk(false)` loop
+in `release` now fails them); a helper's four `NpcSpawner*` keys are stripped by `CloneStore.cleanTags`.
 Mutation checks: (T1) dropping the builder keys fails `puppet_and_builder_keys_kept`; (T2) five mutations, each
 caught (e.g. `equalsIgnoreCase` → `equals` for the guard names); (T3) `equalsIgnoreCase` → `equals` fails the leader
 test; (T4) ignoring `Delay` and ignoring the mode each fail their tests; (T5) record-before-give and a chained
@@ -1056,7 +1063,7 @@ left. Still open from 2d-5: every minor in the 2d-5 list above (M3, the border T
 from 2d-4: the outbox crash-window duplicate and outbox expiry.
 Follow-ups: the job editors, bard music, the puppet and builder (stages 4/5), the `ChuckLoaders` cap and other
 constants in a config slice, the item-giver, conversation and healer lines' bubbles.
-Tests: JUnit 258 → 306, GameTests 532 → 616. Known flakes seen while building 2d-6 (each once, green on re-run):
+Tests: JUnit 258 → 307, GameTests 532 → 618. Known flakes seen while building 2d-6 (each once, green on re-run):
 `wanderer_outside_range_walks_home`, `exit_ranged_npc_shoots_then_switches_to_melee` and `exit_kill_loot_xp_respawn`.
 Next slices: ~~**2d-2** clones~~ ✅; ~~**2d-3** dialogs
 and quests (controllers, import of the 1.12.2 `customnpcs/` folder, `/noppes dialog|quest`)~~ ✅; ~~**2d-4**

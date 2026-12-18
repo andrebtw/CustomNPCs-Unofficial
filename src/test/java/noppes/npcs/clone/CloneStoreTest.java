@@ -278,4 +278,22 @@ class CloneStoreTest {
         assertFalse(tag.contains("TransporterId"));
         assertFalse(tag.contains("TransformRole"));
     }
+
+    @Test
+    void clean_tags_strips_spawner_keys_from_neoforge_data() {
+        CompoundTag neo = new CompoundTag();
+        neo.putString("NpcSpawnerId", "abc");
+        neo.putInt("NpcSpawnerSlot", 2);
+        neo.putBoolean("NpcSpawnerDead", false);
+        neo.putIntArray("NpcSpawnerOwner", new int[] {1, 2, 3, 4});
+        neo.putString("Other", "kept");
+        CompoundTag tag = new CompoundTag();
+        tag.put("NeoForgeData", neo);
+        CloneStore.cleanTags(tag);
+        CompoundTag after = tag.getCompoundOrEmpty("NeoForgeData");
+        for (String key : List.of("NpcSpawnerId", "NpcSpawnerSlot", "NpcSpawnerDead", "NpcSpawnerOwner")) {
+            assertFalse(after.contains(key), key + " is stripped");
+        }
+        assertEquals("kept", after.getStringOr("Other", ""), "other persistent data stays");
+    }
 }

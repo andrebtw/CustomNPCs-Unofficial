@@ -90,7 +90,7 @@ Requires JDK 21.
 ./gradlew runServer          # dev server
 ```
 
-Current suite: **306 JUnit tests and 616 GameTests**, all passing.
+Current suite: **307 JUnit tests and 618 GameTests**, all passing.
 
 ## How the port is made
 

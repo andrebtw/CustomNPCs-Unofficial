@@ -155,6 +155,9 @@ public final class JobFarmer extends JobInterface {
         if (!(npc.level() instanceof ServerLevel)) {
             return false;
         }
+        if (npc.isAttacking()) {
+            return false; // stands down while fighting: the goal's MOVE flag would keep the tactic goals off the NPC
+        }
         if (isPlucking()) {
             return true;
         }
@@ -173,7 +176,7 @@ public final class JobFarmer extends JobInterface {
 
     @Override
     public boolean aiContinueExecute() {
-        return isPlucking();
+        return isPlucking() && !npc.isAttacking();
     }
 
     /**

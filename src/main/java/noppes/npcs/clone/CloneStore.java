@@ -246,6 +246,9 @@ public final class CloneStore {
             "UUIDLeast", "Riding", "StartPosNew", "StartPos", "HomeDimension", "HomeDimensionId", "MovingPathNew",
             "leash", "fall_distance", "Fire", "HurtTime", "last_hurt_by_player", "last_hurt_by_player_memory_time",
             "last_hurt_by_mob", "ticks_since_last_hurt_by_mob");
+    /** A spawned helper's spawner keys (in {@code NeoForgeData}): a clone of it must not look like the spawner's own. */
+    private static final List<String> SPAWNER_KEYS = List.of("NpcSpawnerId", "NpcSpawnerSlot", "NpcSpawnerDead",
+            "NpcSpawnerOwner");
     private static final List<String> AI_KEYS = List.of("StartPosNew", "StartPos", "MovingPathNew");
 
     /** 1.12.2 {@code cleanTags} plus the port's own position and home keys: a clone carries no place or identity. */
@@ -260,6 +263,7 @@ public final class CloneStore {
         tag.getCompound("TransformRole").ifPresent(role -> role.putInt("TransporterId", -1));
         tag.getCompound("TransformJob").ifPresent(job -> job.putInt("ItemGiverId", 0));
         tag.getCompound("TransformAI").ifPresent(ai -> AI_KEYS.forEach(ai::remove));
+        tag.getCompound("NeoForgeData").ifPresent(data -> SPAWNER_KEYS.forEach(data::remove));
         entityId(tag).ifPresent(id -> tag.putString("id", id));
     }
 }

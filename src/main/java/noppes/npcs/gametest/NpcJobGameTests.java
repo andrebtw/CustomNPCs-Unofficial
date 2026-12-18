@@ -154,6 +154,7 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("farmer_wanderer_still_reaches_crop_and_chest",
                 () -> NpcJobGameTests::farmerWandererStillReachesCropAndChest);
         FUNCTIONS.register("farmer_without_chest_drops", () -> NpcJobGameTests::farmerWithoutChestDrops);
+        FUNCTIONS.register("farmer_fights_back_while_harvesting", () -> NpcJobGameTests::farmerFightsBackWhileHarvesting);
         FUNCTIONS.register("farmer_range_round_trips", () -> NpcJobGameTests::farmerRangeRoundTrips);
         FUNCTIONS.register("spawner_spawns_helper_when_attacked", () -> NpcJobGameTests::spawnerSpawnsHelperWhenAttacked);
         FUNCTIONS.register("spawner_waits_for_target_in_aggro_range",
@@ -164,6 +165,8 @@ public final class NpcJobGameTests {
         FUNCTIONS.register("spawner_despawns_helper_without_target", () -> NpcJobGameTests::spawnerDespawnsHelperWithoutTarget);
         FUNCTIONS.register("spawner_adopts_living_helpers_after_reload",
                 () -> NpcJobGameTests::spawnerAdoptsLivingHelpersAfterReload);
+        FUNCTIONS.register("spawner_adopts_helpers_that_load_late",
+                () -> NpcJobGameTests::spawnerAdoptsHelpersThatLoadLate);
         FUNCTIONS.register("spawner_entity_entry_upgrades_legacy", () -> NpcJobGameTests::spawnerEntityEntryUpgradesLegacy);
         FUNCTIONS.register("exit_jobs_story", () -> NpcJobGameTests::exitJobsStory);
         GLOBAL.register("item_giver_id_assigned_on_first_tick", () -> NpcJobGameTests::itemGiverIdAssignedOnFirstTick);
@@ -1415,7 +1418,7 @@ public final class NpcJobGameTests {
                 }
                 h.assertTrue(NpcChunkTickets.held(npc.getUUID()).isEmpty(), "released after the timeout");
                 for (var pos : around(npc)) {
-                    h.assertTrue(!NpcChunkTickets.dropOwnedTicket(h.getLevel(), npc.getUUID(), pos), "ticket gone " + pos);
+                    h.assertTrue(!NpcChunkTickets.ownsTicket(h.getLevel(), npc.getUUID(), pos), "ticket gone " + pos);
                 }
             } finally {
                 if (expired[0]) {
@@ -1454,7 +1457,7 @@ public final class NpcJobGameTests {
                     }
                     for (var pos : first) {
                         if (!second.contains(pos)) {
-                            h.assertTrue(!NpcChunkTickets.dropOwnedTicket(h.getLevel(), npc.getUUID(), pos),
+                            h.assertTrue(!NpcChunkTickets.ownsTicket(h.getLevel(), npc.getUUID(), pos),
                                     "left behind and released " + pos);
                         }
                     }
@@ -1498,7 +1501,7 @@ public final class NpcJobGameTests {
                 for (var npc : all) {
                     h.assertTrue(NpcChunkTickets.held(npc.getUUID()).isEmpty(), "released " + npc.getUUID());
                     for (var pos : around(npc)) {
-                        h.assertTrue(!NpcChunkTickets.dropOwnedTicket(h.getLevel(), npc.getUUID(), pos), "ticket gone " + pos);
+                        h.assertTrue(!NpcChunkTickets.ownsTicket(h.getLevel(), npc.getUUID(), pos), "ticket gone " + pos);
                     }
                 }
             } finally {
@@ -1769,6 +1772,35 @@ public final class NpcJobGameTests {
             h.assertTrue(wheatAge(h, crop) >= 0 && wheatAge(h, crop) < 7, "harvested: " + wheatAge(h, crop));
             h.assertTrue(inChest(h, chest, Items.WHEAT) >= 1, "delivered to the chest");
         });
+    }
+
+    /** I-1: the farmer's job goal holds MOVE while it works, so it must stand down while the NPC fights. */
+    private static void farmerFightsBackWhileHarvesting(GameTestHelper h) {
+        var npc = farmer(h, 0, 0, 1);
+        npc.advanced.setFactionId(1); // neutral: a player's hit gets through
+        h.setBlock(at(-8, 0), Blocks.CHEST);
+        merge(h, npc, "{Range:10, JobHolding:{id:\"minecraft:wheat\",count:1}}");
+        var job = (noppes.npcs.roles.JobFarmer) npc.job();
+        h.assertTrue(job.isPlucking(), "precondition: the farmer is carrying a harvest");
+        var player = attacker(h, "GtFarmFight", 3, 0);
+        h.startSequence()
+                .thenWaitUntil(() -> h.assertTrue(running(npc, noppes.npcs.ai.NpcJobGoal.class), "the job goal works"))
+                .thenExecute(() -> hit(h, npc, player, 1.0f))
+                .thenWaitUntil(() -> {
+                    h.assertTrue(running(npc, noppes.npcs.ai.attack.AbstractTacticGoal.class),
+                            "the tactic goal runs while the farmer is hit");
+                    h.assertTrue(job.isPlucking(), "and it runs before the harvest is delivered");
+                })
+                .thenExecuteFor(20, () -> {
+                    h.assertTrue(running(npc, noppes.npcs.ai.attack.AbstractTacticGoal.class),
+                            "the tactic goal keeps running (the job goal does not take MOVE back)");
+                    h.assertFalse(running(npc, noppes.npcs.ai.NpcJobGoal.class), "the job goal stands down while it fights");
+                })
+                .thenExecute(() -> {
+                    h.assertTrue(job.isPlucking(), "the harvest is kept for after the fight");
+                    NpcStoryGameTests.removePlayer(h, player);
+                })
+                .thenSucceed();
     }
 
     private static void farmerWithoutChestDrops(GameTestHelper h) {
@@ -2145,6 +2177,53 @@ public final class NpcJobGameTests {
                     NpcStoryGameTests.removePlayer(h, player);
                     helpers(h, copy[0], EntityCustomNpc.class).forEach(Entity::discard);
                     deleteClones(h, "GtSpawnKeep");
+                })
+                .thenSucceed();
+    }
+
+    /** I-2: helpers whose chunks load after the spawner's first AI ticks are adopted before a turn spawns. */
+    private static void spawnerAdoptsHelpersThatLoadLate(GameTestHelper h) {
+        spawnerClone(h, "GtSpawnLate");
+        var npc = spawner(h, 0, 0, "SpawnerCooldownSetting:3000L, SettingWhenAlive:{SpawnType:0, DespawnOnTargetLost:0b,"
+                + " DataEntitys:[" + cloneEntry("GtSpawnLate") + "]}");
+        var player = attacker(h, "GtSpawnP9", 3, 0);
+        hit(h, npc, player, 1.0f);
+        Entity[] helper = {null};
+        CompoundTag[] savedHelper = {null};
+        EntityCustomNpc[] copy = {null};
+        EntityCustomNpc[] lateHelper = {null};
+        h.startSequence()
+                .thenWaitUntil(() -> {
+                    var helpers = helpers(h, npc, EntityCustomNpc.class);
+                    h.assertTrue(!helpers.isEmpty(), "a helper");
+                    helper[0] = helpers.get(0);
+                })
+                .thenExecute(() -> {
+                    CompoundTag saved = NpcGameTests.saveNpc(h, npc);
+                    savedHelper[0] = NpcGameTests.saveNpc(h, (EntityCustomNpc) helper[0]);
+                    npc.discard();
+                    helper[0].discard();
+                    copy[0] = NpcGameTests.loadNpc(h, saved);
+                    h.assertTrue(h.getLevel().addFreshEntity(copy[0]), "the reloaded spawner is added");
+                    // out of aggro range, so no turn spawns before the helper loads
+                    player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(300, 300)));
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    lateHelper[0] = NpcGameTests.loadNpc(h, savedHelper[0]);
+                    h.assertTrue(h.getLevel().addFreshEntity(lateHelper[0]), "the helper loads late");
+                    player.snapTo(h.absoluteVec(NpcCombatGameTests.offset(3, 0)));
+                    hit(h, copy[0], player, 1.0f);
+                })
+                .thenExecuteFor(60, () -> {
+                    h.assertTrue(lateHelper[0].isAlive(), "the late helper is kept");
+                    h.assertValueEqual(1, helpers(h, copy[0], EntityCustomNpc.class).size(), "no second helper");
+                })
+                .thenExecute(() -> {
+                    h.assertTrue(spawnerJob(copy[0]).spawned(false).contains(lateHelper[0]), "the late helper is tracked");
+                    NpcStoryGameTests.removePlayer(h, player);
+                    helpers(h, copy[0], EntityCustomNpc.class).forEach(Entity::discard);
+                    deleteClones(h, "GtSpawnLate");
                 })
                 .thenSucceed();
     }

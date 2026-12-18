@@ -190,4 +190,16 @@ public final class NpcChunkTickets {
     public static boolean dropOwnedTicket(ServerLevel level, UUID owner, ChunkPos pos) {
         return CONTROLLER.forceChunk(level, owner, pos.x, pos.z, false, false);
     }
+
+    /**
+     * Test helper: says whether {@code owner} still holds a controller ticket on the chunk, without changing it (a
+     * ticket found by the probe is put back, so a leak stays visible to retried assertions).
+     */
+    public static boolean ownsTicket(ServerLevel level, UUID owner, ChunkPos pos) {
+        boolean owned = dropOwnedTicket(level, owner, pos);
+        if (owned) {
+            CONTROLLER.forceChunk(level, owner, pos.x, pos.z, true, false);
+        }
+        return owned;
+    }
 }

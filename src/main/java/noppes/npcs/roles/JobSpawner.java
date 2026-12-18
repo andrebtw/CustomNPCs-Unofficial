@@ -280,6 +280,11 @@ public final class JobSpawner extends JobInterface {
             checkSpawns();
             return;
         }
+        adoptPending = true; // helpers of other chunks may have loaded since the last look
+        adoptIfPending();
+        if (!set.spawned.isEmpty()) {
+            return;
+        }
         LivingEntity current = set.entries().isEmpty() ? null : findTarget();
         if (current == null || !isDead && (!inAggroRange(current) || isOnCooldown())) {
             return; // the alive set takes a turn only with a target within aggro range, off cooldown
